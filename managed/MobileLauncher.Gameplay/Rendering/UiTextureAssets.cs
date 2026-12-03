@@ -14,11 +14,17 @@ internal static class UiTextureAssets
     private static readonly Dictionary<string, Asset<Texture2D>> Textures = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, string> Aliases =
         JsonConvert.DeserializeObject<Dictionary<string, string>>(ReadText("Assets/asset-aliases.json"));
-    internal static string Root => Environment.GetEnvironmentVariable("TML_MOBILE_CONTROL_ART");
+    private static readonly string RootDirectory = Environment.GetEnvironmentVariable("TML_MOBILE_CONTROL_ART");
+    internal static string Root => RootDirectory;
     private static readonly string DrawnRoot = Environment.GetEnvironmentVariable("TML_DRAWN_CONTROL_ART");
     private static readonly string LayoutRoot = Environment.GetEnvironmentVariable("TML_LAYOUT_CONTROL_ART");
     private static readonly Dictionary<string, string> Paths = new(StringComparer.Ordinal);
-    internal static bool Available => Directory.Exists(DrawnRoot) || Directory.Exists(Root);
+    private static readonly Dictionary<string, bool> AssetExists = new(StringComparer.Ordinal);
+    // Prepared once before CoreCLR startup; caching avoids per-frame Directory.Exists() stat() syscalls.
+    private static readonly bool IsAvailable =
+        (!string.IsNullOrEmpty(DrawnRoot) && Directory.Exists(DrawnRoot)) ||
+        (!string.IsNullOrEmpty(RootDirectory) && Directory.Exists(RootDirectory));
+    internal static bool Available => IsAvailable;
 
     internal static Stream Open(string name)
     {
@@ -47,7 +53,9 @@ internal static class UiTextureAssets
 
     internal static bool HasAsset(string path)
     {
-        return Available && File.Exists(Resolve(path));
+        if (!Available) return false;
+        if (AssetExists.TryGetValue(path, out bool exists)) return exists;
+        return AssetExists[path] = File.Exists(Resolve(path));
     }
 
     internal static Asset<Texture2D> Request(string path, AssetRequestMode mode = AssetRequestMode.ImmediateLoad)
@@ -63,5 +71,6 @@ internal static class UiTextureAssets
         foreach (var asset in Textures.Values) asset.Dispose();
         Textures.Clear();
         Paths.Clear();
+        AssetExists.Clear();
     }
 }

@@ -22,7 +22,7 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 	private const MobileInterfaceRegion DifficultyRegion = MobileInterfaceRegion.CalamityDifficulty;
 	private const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
 	private sealed record Meter(Type Ui, string Prefix, string Texture, int Frames, Func<bool> Visible, int TouchPadding,
-		FieldInfo TextureField, Func<float> GetPosX, Func<float> GetPosY, Action<float> SetPosX, Action<float> SetPosY,
+		Func<Texture2D> GetTexture, Func<float> GetPosX, Func<float> GetPosY, Action<float> SetPosX, Action<float> SetPosY,
 		Func<float> GetScale, Action<float> SetScale);
 	private static readonly List<Meter> meters = new();
 	private readonly List<IDisposable> hooks = new();
@@ -104,6 +104,15 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 		il.Emit(OpCodes.Ret);
 		return (Func<object, T>)method.CreateDelegate(typeof(Func<object, T>));
 	}
+	private static Func<Texture2D> StaticTextureGetter(FieldInfo field) {
+		if (!field.IsStatic || !typeof(Texture2D).IsAssignableFrom(field.FieldType))
+			return () => field.GetValue(null) as Texture2D;
+		var method = new DynamicMethod($"Get_{field.DeclaringType?.Name}_{field.Name}", typeof(Texture2D), Type.EmptyTypes, field.DeclaringType, skipVisibility: true);
+		ILGenerator il = method.GetILGenerator();
+		il.Emit(OpCodes.Ldsfld, field);
+		il.Emit(OpCodes.Ret);
+		return (Func<Texture2D>)method.CreateDelegate(typeof(Func<Texture2D>));
+	}
 	private static Func<bool> ConfigBool(string name) {
 		PropertyInfo property = configType.GetProperty(name, Flags);
 		return property?.CanRead == true && property.PropertyType == typeof(bool)
@@ -156,7 +165,7 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 			if (type?.GetMethod("Draw", Flags, null, new[] { typeof(SpriteBatch), typeof(Player) }, null) is { IsStatic: true }
 				&& type.GetField(texture, Flags) is FieldInfo textureField && posX != null && posY != null) {
 				PropertyInfo scale = FindScaleProperty(prefix);
-				meters.Add(new(type, prefix, texture, frames, visible, touchPadding, textureField,
+				meters.Add(new(type, prefix, texture, frames, visible, touchPadding, StaticTextureGetter(textureField),
 					ConfigFloat(posX), ConfigFloat(posY), ConfigFloatSetter(posX), ConfigFloatSetter(posY),
 					ConfigFloat(scale), ConfigFloatSetter(scale)));
 			}
@@ -330,7 +339,7 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 	}
 	private static Rectangle Bounds(Meter meter)
 	{
-		if (meter.TextureField?.GetValue(null) is not Texture2D texture) return default;
+		if (meter.GetTexture?.Invoke() is not Texture2D texture) return default;
 		Vector2 center = new(meter.GetPosX() * .01f * PlayerInput.RealScreenWidth, meter.GetPosY() * .01f * PlayerInput.RealScreenHeight);
 		float scale = meter.GetScale?.Invoke() ?? 1f;
 		Vector2 size = new Vector2(texture.Width, texture.Height / meter.Frames) * (Main.UIScale * scale);

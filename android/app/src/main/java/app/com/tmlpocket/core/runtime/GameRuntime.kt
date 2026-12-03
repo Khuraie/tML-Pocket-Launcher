@@ -1,5 +1,6 @@
 package app.com.tmlpocket.core.runtime
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.system.Os
@@ -69,6 +70,7 @@ object GameRuntime {
         setEnvironment("DOTNET_GCDynamicAdaptationMode", "0")
         setEnvironment("DOTNET_gcServer", "0")
         setEnvironment("DOTNET_gcConcurrent", "1")
+        configureManagedGcLimits(context, gcConserveMemory)
         setEnvironment("DOTNET_TieredCompilation", "1")
         setEnvironment("DOTNET_TieredPGO", "1")
         configureXiaomiStartup(context, forStore = false)
@@ -114,6 +116,45 @@ object GameRuntime {
             val hint = recordStartupFailure(context, result, forStore = false)
             error(strings.getString(R.string.runtime_coreclr_failure, result, detail, hint))
         }
+    }
+
+    // Android's Linux page-cache/zram accounting makes CoreCLR read ~95% system memory pressure
+    // even with gigabytes available, shrinking Gen0 to ~500 KB and forcing panic Gen2 GCs.
+    private fun configureManagedGcLimits(context: Context, gcConserveMemory: String) {
+        val activityManager = context.getSystemService(ActivityManager::class.java) ?: return
+        val memInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memInfo)
+        val totalMem = memInfo.totalMem
+        if (totalMem <= 0L) return
+
+        val mib = 1024L * 1024L
+        val gib = 1024L * mib
+        val hardLimitBytes = if (totalMem >= 4L * gib) {
+            minOf(totalMem * 55L / 100L, totalMem - 2L * gib, 6L * gib).coerceAtLeast(1536L * mib)
+        } else {
+            (totalMem * 50L / 100L).coerceAtLeast(512L * mib)
+        }
+        val hardLimitHex = hardLimitBytes.toString(16)
+        setEnvironment("DOTNET_GCHeapHardLimit", hardLimitHex)
+
+        // Respect explicit managed memory conservation modes ("balanced"/"aggressive") so tight-RAM
+        // users who opt in do not raise the GC high-memory threshold or Gen0 floor.
+        var highMemHex = "default"
+        var gen0Hex = "default"
+        if (gcConserveMemory == "0") {
+            highMemHex = "62" // 0x62 = 98%
+            setEnvironment("DOTNET_GCHighMemPercent", highMemHex)
+            val gen0 = when {
+                totalMem >= 6L * gib -> "800000" // 8 MiB Gen0 floor
+                totalMem >= 4L * gib -> "400000" // 4 MiB Gen0 floor
+                else -> null
+            }
+            if (gen0 != null) {
+                gen0Hex = gen0
+                setEnvironment("DOTNET_GCgen0size", gen0)
+            }
+        }
+        Log.i(TAG, "CoreCLR GC limits: conserve=$gcConserveMemory hardLimit=0x$hardLimitHex highMemPct=$highMemHex gen0Size=$gen0Hex")
     }
 
     internal fun loadAndroidCryptoProvider(runtimeRoot: String) {
