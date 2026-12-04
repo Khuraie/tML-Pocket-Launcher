@@ -43,6 +43,7 @@ import java.io.File
 import java.io.InterruptedIOException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -112,6 +113,7 @@ internal class LauncherController(private val context: Context) {
     private var storeState = JSONObject()
     @Volatile private var rendererOptions = emptyList<RendererPluginOption>()
     @Volatile private var cachedPreferences: JSONObject? = null
+    private val preferencesVersion = AtomicLong(0L)
     private val deviceTotalRamMiB: Long by lazy {
         runCatching {
             val am = context.getSystemService(ActivityManager::class.java) ?: return@runCatching 0L
@@ -158,17 +160,19 @@ internal class LauncherController(private val context: Context) {
         val instance = data.optString("activeInstance")
         if (closed || busy) return
         worker.execute {
+            val prefsVersion = preferencesVersion.get()
             val freshPrefs = runCatching { settings.read() }.getOrNull()
             val installed = if (instance.isEmpty()) null else runCatching { mods.list() }.onFailure {
                 Log.w("tMLPocketLauncher", "Could not refresh installed mods on resume", it)
             }.getOrNull()
             main.post {
                 if (closed) return@post
-                if (freshPrefs != null) cachedPreferences = freshPrefs
+                val prefsUpdated = freshPrefs != null && preferencesVersion.get() == prefsVersion
+                if (prefsUpdated) cachedPreferences = freshPrefs
                 if (!busy && installed != null && data.optString("activeInstance") == instance) {
                     data.put("mods", installed)
                 }
-                if (freshPrefs != null || installed != null) emit()
+                if (prefsUpdated || installed != null) emit()
             }
         }
     }
@@ -340,7 +344,12 @@ internal class LauncherController(private val context: Context) {
                             "所选渲染器不可用，请刷新渲染器列表"
                         }
                     }
-                    settings.save(patch).also { cachedPreferences = it }
+                    preferencesVersion.incrementAndGet()
+                    try {
+                        settings.save(patch).also { cachedPreferences = it }
+                    } finally {
+                        preferencesVersion.incrementAndGet()
+                    }
                 })
                 emit()
                 return
@@ -986,7 +995,7 @@ internal class LauncherController(private val context: Context) {
             val refreshed = runCatching {
                 when {
                     failedDuringTransfer || concurrentLaunch != null || handedOff -> null
-                    refreshModsOnly -> JSONObject().put("mods", mods.list())
+                    refreshModsOnly -> JSONObject().put("mods", mods.list()) to null
                     else -> readState()
                 }
             }
@@ -1006,9 +1015,12 @@ internal class LauncherController(private val context: Context) {
             }
             main.post {
                 if (closed) return@post
-                refreshed.getOrNull()?.let { updated ->
+                refreshed.getOrNull()?.let { (updated, prefsUpdate) ->
                     if (refreshModsOnly) data.put("mods", updated.getJSONArray("mods"))
                     else data = updated
+                    if (prefsUpdate != null && preferencesVersion.get() == prefsUpdate.first) {
+                        cachedPreferences = prefsUpdate.second
+                    }
                 }
                 operationBusy = false
                 val failure = result.exceptionOrNull()
@@ -1061,7 +1073,7 @@ internal class LauncherController(private val context: Context) {
         return fetch(client, release)
     }
 
-    private fun readState(): JSONObject {
+    private fun readState(): Pair<JSONObject, Pair<Long, JSONObject>> {
         val userData = gameStorage.userData()
         if (!gameRunning()) {
             if (gameStorage.sharedEnabled) instances.ensureModsDirectory(instances.activeId())
@@ -1072,7 +1084,8 @@ internal class LauncherController(private val context: Context) {
             migratedTouchMod = userData
         }
         val packages = installer.launcherStatus(instances.versionId())
-        val preferences = settings.read().also { cachedPreferences = it }
+        val prefsVersion = preferencesVersion.get()
+        val preferences = settings.read()
         val runtime =
             runCatching {
                     context.assets.open(DotnetRuntime.select(preferences.optString("dotnetRuntime")).archive).close()
@@ -1080,7 +1093,7 @@ internal class LauncherController(private val context: Context) {
                     true
                 }
                 .getOrDefault(false)
-        return packages
+        val state = packages
             .put("modDevelopmentInstalled", modDevelopment.installed)
             .put("ready", packages.getBoolean("ready") && runtime)
             .put("instances", instances.list())
@@ -1091,6 +1104,7 @@ internal class LauncherController(private val context: Context) {
             .put("patches", patches.list())
             .put("appVersion", app.com.tmlpocket.BuildConfig.VERSION_NAME)
             .put("discordPresenceAvailable", app.com.tmlpocket.BuildConfig.DISCORD_APP_ID != 0L)
+        return state to (prefsVersion to preferences)
     }
 
     private fun prepareMobileTerraria(cancelled: () -> Boolean, info: PackageInfo) {

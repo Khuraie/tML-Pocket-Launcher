@@ -462,12 +462,17 @@ object AndroidBridge {
         val activity = currentActivity() ?: return -1
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return -1
-        val intent = try {
-            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+        val uri = try {
+            Uri.parse(trimmed)
         } catch (_: Exception) {
             return -1
         }
+        if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+            return -1
+        }
+        val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
         activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
             try {
                 activity.startActivity(intent)
             } catch (failure: Exception) {

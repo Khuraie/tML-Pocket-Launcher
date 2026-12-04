@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
 import android.os.Process
+import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
@@ -25,6 +26,9 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -56,6 +60,8 @@ class GameActivity : SDLActivity() {
     }
     private var overlay: GameOverlay? = null
     private var toolsOverlay: GameToolsOverlay? = null
+    private var startupView: View? = null
+    private var startupStatusText: TextView? = null
     private var noticeBanner: GameNoticeView? = null
     private val hideNoticeBanner = Runnable { noticeBanner?.visibility = View.GONE }
     private val startupHistory = ArrayDeque<String>()
@@ -133,6 +139,38 @@ class GameActivity : SDLActivity() {
             requestHighRefresh()
         }
         toolsOverlay = GameToolsOverlay(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            val density = resources.displayMetrics.density
+            val padH = (24 * density).roundToInt()
+            val padTop = (16 * density).roundToInt()
+            val label = TextView(this).apply {
+                setTextColor(0xFFE6ECDF.toInt())
+                textSize = 14f
+                gravity = Gravity.CENTER
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(padH, padTop, padH, 0)
+            }
+            val container = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(0xFF0C1419.toInt())
+                addView(
+                    ProgressBar(this@GameActivity),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+                addView(
+                    label,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+            }
+            startupStatusText = label
+            startupView = container
+            addContentView(
+                container,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+        }
         val strings = launcherSettings.localizedContext(preferences)
         updateStartupStatus(strings.getString(R.string.launch_prepare), -1)
         AndroidBridge.attach(this)
@@ -237,6 +275,7 @@ class GameActivity : SDLActivity() {
         recordStartupDetail(detail)
         overlay?.recordDetail(detail)
         val status = if (progressPercent in 0..99) "$detail ($progressPercent%)" else detail
+        startupStatusText?.text = status
         launchProgress?.send(0, Bundle().apply { putString("detail", status) })
     }
 
@@ -252,9 +291,16 @@ class GameActivity : SDLActivity() {
         crashSession?.let { GameCrashReports.stage(this, it, detail) }
     }
 
+    private fun removeStartupView() {
+        (startupView?.parent as? ViewGroup)?.removeView(startupView)
+        startupView = null
+        startupStatusText = null
+    }
+
     fun hideStartupStatus() {
         crashSession?.let { GameCrashReports.firstFrame(this, it) }
         startupVisible = false
+        removeStartupView()
         if (bridgeAttached) AndroidBridge.setStartupLoading(false)
         updateGameWindowVisibility()
         launchProgress?.send(RESULT_FIRST_FRAME, null)
@@ -266,6 +312,7 @@ class GameActivity : SDLActivity() {
         val overlayInteractive = overlay?.interactive == true
         val visible = !startupVisible || failed || overlayInteractive
         toolsOverlay?.visibility = if (!startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
+        startupView?.visibility = if (startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
         mSurface?.let { it.translationX = if (visible) 0f else it.width.toFloat() }
     }
 
@@ -473,6 +520,7 @@ class GameActivity : SDLActivity() {
 
     override fun onDestroy() {
         if (!failed) crashSession?.let { GameCrashReports.normalExit(this, it) }
+        removeStartupView()
         toolsOverlay?.closeMenu()
         failureDismissed?.countDown()
         noticeBanner?.removeCallbacks(hideNoticeBanner)

@@ -34,6 +34,7 @@ object DiscordPresence {
     private val lifecycleLock = Any()
     private var thread: HandlerThread? = null
     @Volatile private var handler: Handler? = null
+    private var stopping = false
     private var defaultDetails = ""
     private var defaultState = ""
     private var details = ""
@@ -42,14 +43,13 @@ object DiscordPresence {
     private var lastLiveUpdateElapsedMs = 0L
     private var pendingDetails: String? = null
     private var pendingState: String? = null
-    private var pendingResetTimestamp = false
     private var pendingLiveRunnable: Runnable? = null
     @Volatile private var hidden = false
 
     fun start(activity: Activity, tmlVersion: String?) {
         if (BuildConfig.DISCORD_APP_ID == 0L) return
         synchronized(lifecycleLock) {
-            if (handler != null) return
+            if (handler != null || stopping) return
             if (!LauncherSettings(activity).read().optBoolean("discordPresence", true)) return
 
             val initClass = runCatching {
@@ -74,7 +74,6 @@ object DiscordPresence {
             lastLiveUpdateElapsedMs = 0L
             pendingDetails = null
             pendingState = null
-            pendingResetTimestamp = false
             pendingLiveRunnable = null
             hidden = false
 
@@ -84,24 +83,29 @@ object DiscordPresence {
             handler = h
 
             h.post {
+                if (handler !== h) return@post
                 if (!nativeStart(BuildConfig.DISCORD_APP_ID)) {
                     stop()
                     return@post
                 }
+                if (handler !== h) return@post
                 defaultState = formatModsLine(readEnabledMods(appContext))
                 state = defaultState
-                nativeUpdate(
-                    APP_NAME,
-                    details,
-                    state,
-                    BuildConfig.DISCORD_LARGE_IMAGE,
-                    APP_NAME,
-                    startedAt,
-                )
+                if (!hidden) {
+                    nativeUpdate(
+                        APP_NAME,
+                        details,
+                        state,
+                        BuildConfig.DISCORD_LARGE_IMAGE,
+                        APP_NAME,
+                        startedAt,
+                    )
+                }
                 h.post(object : Runnable {
                     override fun run() {
+                        if (handler !== h) return
                         nativeRunCallbacks()
-                        h.postDelayed(this, CALLBACK_INTERVAL_MS)
+                        if (handler === h) h.postDelayed(this, CALLBACK_INTERVAL_MS)
                     }
                 })
             }
@@ -113,6 +117,7 @@ object DiscordPresence {
         if (!hidden) return
         hidden = false
         h.post {
+            if (handler !== h) return@post
             nativeUpdate(
                 APP_NAME,
                 details,
@@ -128,7 +133,10 @@ object DiscordPresence {
         val h = handler ?: return
         if (hidden) return
         hidden = true
-        h.post { nativeClear() }
+        h.post {
+            if (handler !== h) return@post
+            nativeClear()
+        }
     }
 
     /** Updates live gameplay details/state from MobileLauncher.Gameplay (throttled & coalesced on worker thread). */
@@ -137,6 +145,7 @@ object DiscordPresence {
         val cleanDetails = liveDetails.trim().take(MAX_FIELD_LENGTH)
         val cleanState = liveState.trim().take(MAX_FIELD_LENGTH)
         h.post {
+            if (handler !== h) return@post
             val nextDetails = cleanDetails.ifEmpty { defaultDetails }
             val nextState = cleanState.ifEmpty { defaultState }
             if (!resetTimestamp && pendingLiveRunnable == null && nextDetails == details && nextState == state) return@post
@@ -148,14 +157,13 @@ object DiscordPresence {
                 pendingState = nextState
                 if (pendingLiveRunnable == null) {
                     val flush = Runnable {
+                        if (handler !== h) return@Runnable
                         pendingLiveRunnable = null
                         val flushedDetails = pendingDetails ?: return@Runnable
                         val flushedState = pendingState ?: return@Runnable
-                        val flushedReset = pendingResetTimestamp
                         pendingDetails = null
                         pendingState = null
-                        pendingResetTimestamp = false
-                        applyLiveUpdate(flushedDetails, flushedState, flushedReset, SystemClock.elapsedRealtime())
+                        applyLiveUpdate(flushedDetails, flushedState, false, SystemClock.elapsedRealtime())
                     }
                     pendingLiveRunnable = flush
                     h.postDelayed(flush, remainingMs)
@@ -166,7 +174,6 @@ object DiscordPresence {
             pendingLiveRunnable = null
             pendingDetails = null
             pendingState = null
-            pendingResetTimestamp = false
             applyLiveUpdate(nextDetails, nextState, resetTimestamp, now)
         }
     }
@@ -195,25 +202,34 @@ object DiscordPresence {
             val currentThread = thread
             handler = null
             thread = null
+            stopping = true
             current to currentThread
         }
         h.removeCallbacksAndMessages(null)
         val main = Handler(Looper.getMainLooper())
         val done = AtomicBoolean(false)
         val finish = Runnable { if (done.compareAndSet(false, true)) then() }
-        h.post {
-            pendingLiveRunnable = null
-            pendingDetails = null
-            pendingState = null
-            pendingResetTimestamp = false
-            nativeClear()
-            repeat(FLUSH_ROUNDS) {
-                nativeRunCallbacks()
-                SystemClock.sleep(FLUSH_STEP_MS)
+        val posted = h.post {
+            try {
+                pendingLiveRunnable = null
+                pendingDetails = null
+                pendingState = null
+                nativeClear()
+                repeat(FLUSH_ROUNDS) {
+                    nativeRunCallbacks()
+                    SystemClock.sleep(FLUSH_STEP_MS)
+                }
+            } finally {
+                synchronized(lifecycleLock) { stopping = false }
+                main.post(finish)
             }
-            main.post(finish)
         }
-        main.postDelayed(finish, FLUSH_TIMEOUT_MS)
+        if (!posted) {
+            synchronized(lifecycleLock) { stopping = false }
+            main.post(finish)
+        } else {
+            main.postDelayed(finish, FLUSH_TIMEOUT_MS)
+        }
         worker?.quitSafely()
     }
 

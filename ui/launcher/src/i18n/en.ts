@@ -57,10 +57,14 @@ const english: Record<string, string> = {
     'Android closed the game at ~{peakMib} MiB RAM. Low-RAM options are already on — try disabling heavy mods or closing background apps.',
   '游戏进程在占用约 {peakMib} MiB 时被系统回收。开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。':
     'Android closed the game at ~{peakMib} MiB RAM. Turning on ASTC texture compression and aggressive GC greatly reduces memory crashes.',
+  '游戏进程在占用约 {peakMib} MiB 时被系统回收。当前渲染器不支持 ASTC，切回 OpenGL ES 3 并开启纹理压缩与激进内存回收可大幅降低闪退。':
+    'Android closed the game at ~{peakMib} MiB RAM. The current renderer does not support ASTC — switching back to OpenGL ES 3 with texture compression and aggressive GC greatly reduces memory crashes.',
   '游戏进程因系统内存不足退出。已开启低内存优化，建议关闭部分大型模组或后台应用。':
     'Android closed the game due to low memory. Low-RAM options are already on — try disabling heavy mods or closing background apps.',
   '游戏进程因系统内存不足退出。开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。':
     'Android closed the game due to low memory. Turning on ASTC texture compression and aggressive GC greatly reduces memory crashes.',
+  '游戏进程因系统内存不足退出。当前渲染器不支持 ASTC，切回 OpenGL ES 3 并开启纹理压缩与激进内存回收可大幅降低闪退。':
+    'Android closed the game due to low memory. The current renderer does not support ASTC — switching back to OpenGL ES 3 with texture compression and aggressive GC greatly reduces memory crashes.',
   '一键开启低内存优化（ASTC + 激进回收）': 'Enable Low-RAM Fix (ASTC + Aggressive GC)',
   '已开启 ASTC 纹理压缩与激进内存回收': 'Enabled ASTC texture compression and aggressive GC',
   检测到存储空间或运行时解压异常: 'Storage or runtime extraction error detected',

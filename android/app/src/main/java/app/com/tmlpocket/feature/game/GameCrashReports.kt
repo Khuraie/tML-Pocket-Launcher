@@ -173,7 +173,7 @@ internal object GameCrashReports {
 
     fun hasPendingSession(context: Context): Boolean {
         val session = read(File(root(context), "current")).trim()
-        if (session.isBlank()) return false
+        if (session.isBlank() || !session.matches(SESSION_REGEX)) return false
         return !File(directory(context, session), "handled").exists()
     }
 
@@ -182,7 +182,7 @@ internal object GameCrashReports {
 
     fun collectResult(context: Context): CollectResult {
         val session = read(File(root(context), "current")).trim()
-        if (session.isBlank()) return CollectResult.NoPendingSession
+        if (session.isBlank() || !session.matches(SESSION_REGEX)) return CollectResult.NoPendingSession
         val folder = directory(context, session)
         if (File(folder, "handled").exists()) return CollectResult.NoPendingSession
         val metadata = JSONObject(read(File(folder, "session.json")))

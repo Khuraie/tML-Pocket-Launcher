@@ -219,7 +219,7 @@ internal fun PerformanceSettings(ui:LauncherUi) {
             val mobilePerfEnabled = ui.state.optJSONArray("patches").objects()
                 .any { it.optString("id") == "mobile-perf" && it.optBoolean("enabled") }
             if (!mobilePerfEnabled) {
-                Text(ui.t("提示：未启用可选补丁「性能优化套件」时，仅生效 CPU 调度与基础 GC 预算；ADPF 帧目标、温控策略与低延迟 GC 需要启用该补丁。"),
+                Text(ui.t("提示：未启用可选补丁「性能优化套件」时，CPU 调度、基础 GC 预算与 ADPF 帧目标始终生效；温控降负载步进与低延迟 GC 调优需要启用该补丁。"),
                     boxStyle, fontSize=11.sp, lineHeight=16.sp, color=colors.onSurfaceVariant)
             }
             Text(ui.t("性能模式仅调整 CPU 调度、ADPF 帧目标、温控策略与 GC 预算，不会改动分辨率、刷新率、ASTC 或渲染器。按实例保存，下次启动游戏生效。"),
