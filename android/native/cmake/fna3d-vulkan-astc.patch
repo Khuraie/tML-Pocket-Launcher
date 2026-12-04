@@ -1,5 +1,5 @@
 diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
-index 26dc9af..25ec88b 100644
+index 47a160e..0f937f3 100644
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
 @@ -30,6 +30,7 @@
@@ -20,16 +20,17 @@ index 26dc9af..25ec88b 100644
  } SDLGPU_TextureHandle;
  
  typedef struct SDLGPU_Renderbuffer /* Cast from FNA3D_Renderbuffer* */
-@@ -547,6 +551,8 @@ typedef struct SDLGPU_Renderer
- 	SDL_GPUCopyPass *copyPass;
+@@ -548,6 +552,9 @@ typedef struct SDLGPU_Renderer
  	SDL_Mutex *copyPassMutex;
  	SDLGPU_TextureHandle *pendingTextureDisposals;
+ 	SDLGPU_TextureHandle *pendingTextureDisposalsTail;
++	SDL_AtomicInt pendingTextureReplacements;
 +	TmlAstcEncoder *astcEncoder;
 +	uint8_t loggedAstcUpload;
  	/* Readbacks and resets may replace the render command buffer during presentation. */
  	SDL_Mutex *presentMutex;
  	bool diagnostics;
-@@ -2518,6 +2524,31 @@ static SDL_GPUSampler* SDLGPU_INTERNAL_FetchSamplerState(
+@@ -2519,6 +2526,31 @@ static SDL_GPUSampler* SDLGPU_INTERNAL_FetchSamplerState(
  	return sampler;
  }
  
@@ -61,7 +62,7 @@ index 26dc9af..25ec88b 100644
  static void SDLGPU_VerifyVertexSampler(
  	FNA3D_Renderer *driverData,
  	int32_t index,
-@@ -2553,6 +2584,11 @@ static void SDLGPU_VerifyVertexSampler(
+@@ -2554,6 +2586,11 @@ static void SDLGPU_VerifyVertexSampler(
  		SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 1);
  	}
  #endif
@@ -73,7 +74,7 @@ index 26dc9af..25ec88b 100644
  	if (textureHandle->texture != renderer->vertexTextureSamplerBindings[index].texture)
  	{
  		renderer->vertexTextureSamplerBindings[index].texture = textureHandle->texture;
-@@ -2606,6 +2642,11 @@ static void SDLGPU_VerifySampler(
+@@ -2607,6 +2644,11 @@ static void SDLGPU_VerifySampler(
  		SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 1);
  	}
  #endif
@@ -85,7 +86,58 @@ index 26dc9af..25ec88b 100644
  	if (textureHandle->texture != renderer->fragmentTextureSamplerBindings[index].texture)
  	{
  		renderer->fragmentTextureSamplerBindings[index].texture = textureHandle->texture;
-@@ -3263,22 +3304,39 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+@@ -3038,6 +3080,38 @@ static void SDLGPU_INTERNAL_BindFragmentSamplers(
+ 	renderer->boundFragmentSamplerSlots = slotCount;
+ }
+ 
++static void SDLGPU_INTERNAL_ApplyPendingTextureReplacements(SDLGPU_Renderer *renderer)
++{
++	SDLGPU_TextureHandle *cur;
++	uint32_t i;
++	SDL_LockMutex(renderer->copyPassMutex);
++	SDL_SetAtomicInt(&renderer->pendingTextureReplacements, 0);
++	for (cur = renderer->pendingTextureDisposals; cur != NULL; cur = cur->nextDisposal)
++	{
++		if (cur->texture == NULL || cur->replacementTexture == NULL)
++		{
++			continue;
++		}
++		for (i = 0; i < MAX_VERTEXTEXTURE_SAMPLERS; i += 1)
++		{
++			if (renderer->vertexTextureSamplerBindings[i].texture == cur->texture)
++			{
++				renderer->vertexTextureSamplerBindings[i].texture = cur->replacementTexture;
++				renderer->needVertexSamplerBind = 1;
++			}
++		}
++		for (i = 0; i < MAX_TEXTURE_SAMPLERS; i += 1)
++		{
++			if (renderer->fragmentTextureSamplerBindings[i].texture == cur->texture)
++			{
++				renderer->fragmentTextureSamplerBindings[i].texture = cur->replacementTexture;
++				renderer->needFragmentSamplerBind = 1;
++			}
++		}
++	}
++	SDL_UnlockMutex(renderer->copyPassMutex);
++}
++
+ /* Actually bind all deferred state before drawing! */
+ static void SDLGPU_INTERNAL_BindDeferredState(
+ 	SDLGPU_Renderer *renderer,
+@@ -3045,6 +3119,11 @@ static void SDLGPU_INTERNAL_BindDeferredState(
+ 	SDL_GPUBuffer *indexBuffer, /* can be NULL */
+ 	SDL_GPUIndexElementSize indexElementSize
+ ) {
++	if (SDL_GetAtomicInt(&renderer->pendingTextureReplacements))
++	{
++		SDLGPU_INTERNAL_ApplyPendingTextureReplacements(renderer);
++	}
++
+ 	if (SDL_GetAtomicInt(&renderer->pendingTextureCycleRebind))
+ 	{
+ 		SDL_SetAtomicInt(&renderer->pendingTextureCycleRebind, 0);
+@@ -3264,22 +3343,39 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
  			}
  		}
  	}
@@ -137,7 +189,7 @@ index 26dc9af..25ec88b 100644
  		}
  	}
  	if (renderer->nextRenderPassDepthStencilAttachment == handle)
-@@ -3302,10 +3360,14 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+@@ -3303,10 +3399,14 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
  			}
  		}
  	}
@@ -156,7 +208,7 @@ index 26dc9af..25ec88b 100644
  	SDL_free(handle);
  }
  
-@@ -3399,6 +3461,9 @@ static SDLGPU_TextureHandle* SDLGPU_INTERNAL_CreateTextureWithHandle(
+@@ -3400,6 +3500,9 @@ static SDLGPU_TextureHandle* SDLGPU_INTERNAL_CreateTextureWithHandle(
  #ifdef SDL_PLATFORM_ANDROID
  	SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 0);
  #endif
@@ -166,7 +218,7 @@ index 26dc9af..25ec88b 100644
  
  	return textureHandle;
  }
-@@ -3584,6 +3649,8 @@ static FNA3D_Texture* SDLGPU_CreateTexture2D(
+@@ -3585,6 +3688,8 @@ static FNA3D_Texture* SDLGPU_CreateTexture2D(
  	int32_t levelCount,
  	uint8_t isRenderTarget
  ) {
@@ -175,7 +227,7 @@ index 26dc9af..25ec88b 100644
  	SDL_GPUTextureUsageFlags usageFlags = SDL_GPU_TEXTUREUSAGE_SAMPLER;
  
  	if (isRenderTarget)
-@@ -3591,8 +3658,35 @@ static FNA3D_Texture* SDLGPU_CreateTexture2D(
+@@ -3592,8 +3697,35 @@ static FNA3D_Texture* SDLGPU_CreateTexture2D(
  		usageFlags |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
  	}
  
@@ -213,7 +265,7 @@ index 26dc9af..25ec88b 100644
  		(uint32_t) width,
  		(uint32_t) height,
  		1,
-@@ -3602,6 +3696,7 @@ static FNA3D_Texture* SDLGPU_CreateTexture2D(
+@@ -3603,6 +3735,7 @@ static FNA3D_Texture* SDLGPU_CreateTexture2D(
  		usageFlags,
  		SDL_GPU_SAMPLECOUNT_1
  	);
@@ -221,7 +273,15 @@ index 26dc9af..25ec88b 100644
  }
  
  static FNA3D_Texture* SDLGPU_CreateTexture3D(
-@@ -3941,6 +4036,188 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -3786,6 +3919,7 @@ static void SDLGPU_INTERNAL_DrainTextureDisposals(SDLGPU_Renderer *renderer)
+ 	handle = renderer->pendingTextureDisposals;
+ 	renderer->pendingTextureDisposals = NULL;
+ 	renderer->pendingTextureDisposalsTail = NULL;
++	SDL_SetAtomicInt(&renderer->pendingTextureReplacements, 0);
+ 	buf = renderer->pendingBufferDisposals;
+ 	renderer->pendingBufferDisposals = NULL;
+ 	eff = renderer->pendingEffectDisposals;
+@@ -3955,6 +4089,203 @@ static void SDLGPU_INTERNAL_SetTextureData(
  	SDL_UnlockMutex(renderer->copyPassMutex);
  }
  
@@ -243,7 +303,22 @@ index 26dc9af..25ec88b 100644
 +	}
 +	tombstone->texture = oldTexture;
 +	tombstone->replacementTexture = replacementTexture;
-+	SDLGPU_INTERNAL_QueueTextureDisposal(renderer, tombstone);
++	tombstone->nextDisposal = NULL;
++	SDL_LockMutex(renderer->copyPassMutex);
++	if (renderer->pendingTextureDisposalsTail != NULL)
++	{
++		renderer->pendingTextureDisposalsTail->nextDisposal = tombstone;
++	}
++	else
++	{
++		renderer->pendingTextureDisposals = tombstone;
++	}
++	renderer->pendingTextureDisposalsTail = tombstone;
++	if (replacementTexture != NULL)
++	{
++		SDL_SetAtomicInt(&renderer->pendingTextureReplacements, 1);
++	}
++	SDL_UnlockMutex(renderer->copyPassMutex);
 +}
 +
 +static uint8_t SDLGPU_INTERNAL_TryUploadAstc(
@@ -410,7 +485,7 @@ index 26dc9af..25ec88b 100644
  static void SDLGPU_SetTextureData2D(
  	FNA3D_Renderer *driverData,
  	FNA3D_Texture *texture,
-@@ -3952,8 +4229,53 @@ static void SDLGPU_SetTextureData2D(
+@@ -3966,8 +4297,53 @@ static void SDLGPU_SetTextureData2D(
  	void* data,
  	int32_t dataLength
  ) {
@@ -464,7 +539,7 @@ index 26dc9af..25ec88b 100644
  	bool cycleTexture = (x == 0) && (y == 0) && (level == 0) &&
  		(w == textureHandle->createInfo.width) &&
  		(h == textureHandle->createInfo.height) &&
-@@ -4691,10 +5013,39 @@ static void SDLGPU_GetTextureData2D(
+@@ -4705,10 +5081,39 @@ static void SDLGPU_GetTextureData2D(
  	void* data,
  	int32_t dataLength
  ) {
@@ -505,7 +580,7 @@ index 26dc9af..25ec88b 100644
  		textureHandle->texture,
  		(uint32_t) x,
  		(uint32_t) y,
-@@ -5568,6 +5919,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
+@@ -5596,6 +6001,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
  	SDL_UnlockMutex(renderer->presentMutex);
  	SDL_DestroyMutex(renderer->copyPassMutex);
  	SDL_DestroyMutex(renderer->presentMutex);
@@ -513,7 +588,7 @@ index 26dc9af..25ec88b 100644
  
  	if (renderer->textureDownloadBuffer != NULL)
  	{
-@@ -5890,6 +6242,25 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -5918,6 +6324,25 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  		SDL_GPU_TEXTURETYPE_2D,
  		SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
  	);
@@ -539,7 +614,7 @@ index 26dc9af..25ec88b 100644
  	renderer->supportsBaseVertex = 1; /* FIXME: moltenVK fix */
  
  	/* Set up dummy resources */
-@@ -6036,6 +6407,7 @@ fail:
+@@ -6064,6 +6489,7 @@ fail:
  	SDL_DestroyGPUDevice(device);
  	SDL_DestroyMutex(renderer->copyPassMutex);
  	SDL_DestroyMutex(renderer->presentMutex);

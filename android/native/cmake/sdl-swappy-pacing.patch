@@ -1,8 +1,8 @@
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index 2db277a..756d08a 100644
+index b4fe30f..321b87d 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
-@@ -34,6 +34,73 @@
+@@ -34,6 +34,80 @@
  #include "../SDL_sysgpu.h"
  #include "../../events/SDL_windowevents_c.h"
  
@@ -29,6 +29,13 @@ index 2db277a..756d08a 100644
 +    TmlSwappyVkDestroySwapchainFn destroySwapchain;
 +    TmlSwappyVkDestroyDeviceFn destroyDevice;
 +} VulkanSwappyBridge;
++
++static inline Uint64 VULKAN_INTERNAL_SwapchainToU64(VkSwapchainKHR swapchain)
++{
++    Uint64 raw = 0;
++    SDL_memcpy(&raw, &swapchain, sizeof(swapchain));
++    return raw;
++}
 +
 +static const VulkanSwappyBridge *VULKAN_INTERNAL_GetSwappyBridge(void)
 +{
@@ -76,7 +83,7 @@ index 2db277a..756d08a 100644
  #define VULKAN_INTERNAL_clamp(val, min, max) SDL_max(min, SDL_min(val, max))
  
  // Global Vulkan Loader Entry Points
-@@ -760,6 +827,9 @@ typedef struct WindowData
+@@ -760,6 +834,9 @@ typedef struct WindowData
      SDL_GPUFence *inFlightFences[MAX_FRAMES_IN_FLIGHT];
  
      Uint32 frameCounter;
@@ -86,7 +93,7 @@ index 2db277a..756d08a 100644
  } WindowData;
  
  typedef struct SwapchainSupportDetails
-@@ -3282,6 +3352,17 @@ static void VULKAN_INTERNAL_DestroySwapchain(
+@@ -3282,6 +3359,17 @@ static void VULKAN_INTERNAL_DestroySwapchain(
      windowData->textureContainers = NULL;
  
      if (windowData->swapchain) {
@@ -96,7 +103,7 @@ index 2db277a..756d08a 100644
 +            if (swappy != NULL) {
 +                swappy->destroySwapchain(
 +                    renderer->logicalDevice,
-+                    (Uint64)(uintptr_t)windowData->swapchain);
++                    VULKAN_INTERNAL_SwapchainToU64(windowData->swapchain));
 +            }
 +            windowData->swappyActive = false;
 +        }
@@ -104,7 +111,7 @@ index 2db277a..756d08a 100644
          renderer->vkDestroySwapchainKHR(
              renderer->logicalDevice,
              windowData->swapchain,
-@@ -4749,6 +4830,17 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+@@ -4749,6 +4837,17 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
  #endif
      swapchainCreateInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
      swapchainCreateInfo.presentMode = SDLToVK_PresentMode[windowData->presentMode];
@@ -122,7 +129,7 @@ index 2db277a..756d08a 100644
      swapchainCreateInfo.clipped = VK_TRUE;
      swapchainCreateInfo.oldSwapchain = VK_NULL_HANDLE;
  
-@@ -4919,6 +5011,33 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+@@ -4919,6 +5018,33 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
          }
      }
  
@@ -144,7 +151,7 @@ index 2db277a..756d08a 100644
 +                swappy->initSwapchain(
 +                    renderer->physicalDevice,
 +                    renderer->logicalDevice,
-+                    (Uint64)(uintptr_t)windowData->swapchain,
++                    VULKAN_INTERNAL_SwapchainToU64(windowData->swapchain),
 +                    nativeWindow) != 0;
 +            if (nativeWindow != NULL) {
 +                ANativeWindow_release(nativeWindow);
@@ -156,7 +163,7 @@ index 2db277a..756d08a 100644
      windowData->needsSwapchainRecreate = false;
      return true;
  }
-@@ -5544,6 +5663,15 @@ static void VULKAN_DestroyDevice(
+@@ -5544,6 +5670,15 @@ static void VULKAN_DestroyDevice(
      SDL_DestroyMutex(renderer->descriptorSetLayoutFetchLock);
      SDL_DestroyMutex(renderer->windowLock);
  
@@ -172,7 +179,7 @@ index 2db277a..756d08a 100644
      renderer->vkDestroyDevice(renderer->logicalDevice, NULL);
      renderer->vkDestroyInstance(renderer->instance, NULL);
  
-@@ -11212,9 +11340,28 @@ static bool VULKAN_Submit(
+@@ -11212,9 +11347,28 @@ static bool VULKAN_Submit(
          presentInfo.pImageIndices = &presentData->swapchainImageIndex;
          presentInfo.pResults = NULL;
  
@@ -201,7 +208,7 @@ index 2db277a..756d08a 100644
  
          if (presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR || presentResult == VK_ERROR_OUT_OF_DATE_KHR) {
              // If presenting, the swapchain is using the in-flight fence
-@@ -12158,21 +12305,109 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+@@ -12158,21 +12312,109 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
      deviceCreateInfo.pQueueCreateInfos = &queueCreateInfo;
      deviceCreateInfo.enabledLayerCount = 0;
      deviceCreateInfo.ppEnabledLayerNames = NULL;
@@ -325,7 +332,7 @@ index 2db277a..756d08a 100644
      CHECK_VULKAN_ERROR_AND_RETURN(vulkanResult, vkCreateDevice, 0);
  
      // Load vkDevice entry points
-@@ -12190,6 +12425,18 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+@@ -12190,6 +12432,18 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
          0,
          &renderer->unifiedQueue);
  
@@ -345,15 +352,16 @@ index 2db277a..756d08a 100644
  }
  
 diff --git a/src/video/android/SDL_androidgl.c b/src/video/android/SDL_androidgl.c
-index 20ba62e..c9a1140 100644
+index 46dcc9e..4fd7ac5 100644
 --- a/src/video/android/SDL_androidgl.c
 +++ b/src/video/android/SDL_androidgl.c
-@@ -55,6 +55,17 @@ typedef bool (*OSMesaIsInitializedFn)(void);
+@@ -55,6 +55,19 @@ typedef bool (*OSMesaIsInitializedFn)(void);
  typedef bool (*OSMesaInitFn)(ANativeWindow *);
  typedef void (*OSMesaSwapBuffersFn)(void);
  typedef SDL_FunctionPointer (*OSMesaGetProcAddressFn)(const char *);
 +typedef int (*TmlSwappyGlInitFn)(void *);
 +typedef int (*TmlSwappyGlSwapFn)(void *, void *, void *);
++typedef void (*TmlSwappyGlSetBypassedFn)(int);
 +typedef void (*TmlSwappyGlDestroyFn)(void);
 +
 +typedef struct AndroidSwappyGLBridge
@@ -361,23 +369,23 @@ index 20ba62e..c9a1140 100644
 +    bool resolved;
 +    TmlSwappyGlInitFn init;
 +    TmlSwappyGlSwapFn swap;
++    TmlSwappyGlSetBypassedFn setGlBypassed;
 +    TmlSwappyGlDestroyFn destroy;
 +} AndroidSwappyGLBridge;
  
  static bool Android_IsOSMesaRequested(void)
  {
-@@ -71,17 +82,81 @@ static bool Android_IsOSMesaRequested(void)
+@@ -71,17 +84,82 @@ static bool Android_IsOSMesaRequested(void)
  
  static void *Android_GetMainLibrary(void)
  {
 -    static bool lookup_attempted;
      static void *main_lib;
--
++    static SDL_AtomicInt init_state;
+ 
 -    if (!lookup_attempted) {
 -        lookup_attempted = true;
 -        main_lib = dlopen("libmain.so", RTLD_LAZY | RTLD_LOCAL);
-+    static SDL_AtomicInt init_state;
-+
 +    if (SDL_GetAtomicInt(&init_state) != 2) {
 +        if (SDL_CompareAndSwapAtomicInt(&init_state, 0, 1)) {
 +            void *lib = dlopen("libmain.so", RTLD_LAZY | RTLD_NOLOAD);
@@ -407,6 +415,7 @@ index 20ba62e..c9a1140 100644
 +            if (main_lib) {
 +                bridge.init = (TmlSwappyGlInitFn)dlsym(main_lib, "tml_swappy_gl_init");
 +                bridge.swap = (TmlSwappyGlSwapFn)dlsym(main_lib, "tml_swappy_gl_swap");
++                bridge.setGlBypassed = (TmlSwappyGlSetBypassedFn)dlsym(main_lib, "tml_swappy_gl_set_bypassed");
 +                bridge.destroy = (TmlSwappyGlDestroyFn)dlsym(main_lib, "tml_swappy_gl_destroy");
 +                bridge.resolved = true;
 +            }
@@ -453,24 +462,19 @@ index 20ba62e..c9a1140 100644
  static bool Android_IsOSMesaInitialized(void)
  {
      static bool lookup_attempted;
-@@ -242,10 +317,26 @@ SDL_GLContext Android_GLES_CreateContext(SDL_VideoDevice *_this, SDL_Window *win
-         return NULL;
+@@ -243,9 +321,25 @@ SDL_GLContext Android_GLES_CreateContext(SDL_VideoDevice *_this, SDL_Window *win
      }
  
--    result = SDL_EGL_CreateContext(_this, window->internal->egl_surface);
--
--    Android_UnlockActivityMutex();
--
-+    result = SDL_EGL_CreateContext(_this, window->internal->egl_surface);
+     result = SDL_EGL_CreateContext(_this, window->internal->egl_surface);
 +    const bool use_swappy = result && !Android_IsCustomEGLRenderer();
 +    ANativeWindow *swappy_window = NULL;
 +    if (use_swappy && window->internal->native_window) {
 +        swappy_window = window->internal->native_window;
 +        ANativeWindow_acquire(swappy_window);
 +    }
-+
-+    Android_UnlockActivityMutex();
-+
+ 
+     Android_UnlockActivityMutex();
+ 
 +    if (use_swappy) {
 +        const AndroidSwappyGLBridge *swappy = Android_GetSwappyGLBridge();
 +        if (swappy) {
@@ -484,7 +488,7 @@ index 20ba62e..c9a1140 100644
      return result;
  }
  
-@@ -277,7 +368,39 @@ bool Android_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
+@@ -277,7 +371,43 @@ bool Android_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
          }
      }
  
@@ -492,10 +496,14 @@ index 20ba62e..c9a1140 100644
 +    {
 +        const AndroidSwappyGLBridge *swappy = Android_IsCustomEGLRenderer() ? NULL : Android_GetSwappyGLBridge();
 +        int swappy_rc = 0;
-+        if (swappy && _this->egl_data && window && window->internal &&
++        const bool can_use_swappy = swappy && _this->egl_data && window && window->internal &&
 +            _this->egl_data->egl_swapinterval != 0 &&
 +            _this->egl_data->egl_display != EGL_NO_DISPLAY &&
-+            window->internal->egl_surface != EGL_NO_SURFACE) {
++            window->internal->egl_surface != EGL_NO_SURFACE;
++        if (swappy && swappy->setGlBypassed) {
++            swappy->setGlBypassed(can_use_swappy ? 0 : 1);
++        }
++        if (can_use_swappy) {
 +            EGLDisplay display = _this->egl_data->egl_display;
 +            EGLSurface surface = window->internal->egl_surface;
 +            ANativeWindow *native_window = window->internal->native_window;
@@ -525,7 +533,7 @@ index 20ba62e..c9a1140 100644
  
      Android_UnlockActivityMutex();
  
-@@ -450,6 +573,13 @@ bool Android_GLES_DestroyContext(SDL_VideoDevice *_this, SDL_GLContext context)
+@@ -450,6 +580,13 @@ bool Android_GLES_DestroyContext(SDL_VideoDevice *_this, SDL_GLContext context)
          return true;
      }
  
