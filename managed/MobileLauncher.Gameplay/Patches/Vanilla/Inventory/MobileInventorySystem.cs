@@ -42,7 +42,9 @@ public partial class MobileInventorySystem : MobileSystem
 	internal static bool AllowsWorldItem => !Active || !Instance.HousingCursorActive && !Instance.inventoryToolsOpen && !Instance.infoPanelOpen
 		&& !Instance.craftingCategoryOpen && !Instance.splitSource.HasValue && !Instance.dragSource.HasValue;
 	internal static bool MinimapVisible => Instance.rightPage < 0 && Instance.display.Owner == null && !MobileShop && !Main.InReforgeMenu;
-	internal static bool OwnsContact(int id) => id >= 0 && Active && (Instance.touchId == id || Instance.worldUseFinger == id);
+	private static readonly string[] LeftTabIcons = { "Bag", "House", "Pvp" };
+	internal static bool OwnsContact(int id) => id >= 0 && Active
+		&& (Instance.touchId == id || Instance.worldUseFinger == id || Instance.magicScrollFinger == id || Instance.magicDragFinger == id);
 	internal static void OpenedFromControl()
 	{
 		// The newly visible bag tab must not receive the press that opened it.
@@ -381,10 +383,10 @@ public partial class MobileInventorySystem : MobileSystem
 
 	private void DrawNavigation()
 	{
-		string[] names = { "Bag", "House", "Pvp" };
-		for (int i = 0; i < names.Length; i++) {
+		for (int i = 0; i < LeftTabIcons.Length; i++) {
 			int index = i;
-			if (NavigationButton(layout.LeftTab(i), names[i], new[] { T("Inventory"), T("Housing"), "PvP" }[i], leftPage == i)) {
+			string label = i == 0 ? T("Inventory") : i == 1 ? T("Housing") : "PvP";
+			if (NavigationButton(layout.LeftTab(i), LeftTabIcons[i], label, leftPage == i)) {
 				if (i == 0 && leftPage == 0) { CloseMobileInventory(); return; }
 				if (HousingCursorActive && index != 1) Main.instance.SetMouseNPC(-1, -1);
 				leftPage = index; Main.EquipPage = index == 1 ? 1 : 0;

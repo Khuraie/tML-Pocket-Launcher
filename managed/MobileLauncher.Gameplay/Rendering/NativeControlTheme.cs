@@ -13,12 +13,17 @@ namespace MobileJoystick;
 internal static class NativeControlTheme
 {
 	private static readonly Dictionary<string, Texture2D> geometry = new();
+	private static readonly Texture2D[] outlineCache = new Texture2D[513];
 	private static readonly Color Foreground = new(218, 232, 234);
 
 	internal static void Unload()
 	{
 		foreach (Texture2D texture in geometry.Values) texture.Dispose();
 		geometry.Clear();
+		for (int i = 0; i < outlineCache.Length; i++) {
+			outlineCache[i]?.Dispose();
+			outlineCache[i] = null;
+		}
 	}
 
 	internal static void Surface(SpriteBatch batch, Vector2 center, float radius, Color color, bool pressed = false)
@@ -87,14 +92,14 @@ internal static class NativeControlTheme
 		if (radius <= 0 || width <= 0) return;
 		// Quantize normalized line width to bound the cache during editor resizing.
 		int units = Math.Clamp((int)MathF.Round(width / (radius * 2) * 1024), 1, 512);
-		string key = "outline-" + units;
-		if (!geometry.TryGetValue(key, out Texture2D texture)) {
+		Texture2D texture = outlineCache[units];
+		if (texture == null) {
 			var canvas = new GlyphCanvas(128);
 			float thickness = units / 1024f;
 			canvas.Ring(.5f, .5f, .5f - thickness / 2, thickness);
 			texture = new Texture2D(Main.instance.GraphicsDevice, 128, 128);
 			texture.SetData(canvas.Pixels);
-			geometry.Add(key, texture);
+			outlineCache[units] = texture;
 		}
 		batch.Draw(texture, center, null, color, 0, texture.Size() / 2, radius * 2 / texture.Width, SpriteEffects.None, 0);
 	}

@@ -187,6 +187,7 @@ internal static partial class MobileJoystickInput
 
 	private static int joystickFingerId = int.MinValue;
 	private static int attackFingerId = int.MinValue;
+	internal static bool IsStickFinger(int id) => id == joystickFingerId || id == attackFingerId;
 	private static MobileControlStick activeMoveStick, activeAimStick;
 	internal static MobileControlStick MoveStick => activeMoveStick.Radius > 0 ? activeMoveStick : new(null, MobileJoystickRole.Move, Layout.JoystickCenter, Layout.JoystickRadius);
 	internal static MobileControlStick AimStick => activeAimStick.Radius > 0 ? activeAimStick : new(null, MobileJoystickRole.Aim, Layout.AttackCenter, Layout.AttackRadius);

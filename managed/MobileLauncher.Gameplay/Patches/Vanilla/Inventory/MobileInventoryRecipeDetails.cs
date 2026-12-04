@@ -24,17 +24,46 @@ public partial class MobileInventorySystem
 	private Rectangle recipeDetailsAnchor, recipeDetailsBounds;
 	private float recipeDetailsScroll, recipeDetailsLastY, recipeDetailsMaxScroll;
 	private ulong recipeDetailsExpires;
+	private static readonly KeyboardState ShiftOnlyKeyState = new(Keys.LeftShift);
 	private readonly List<TooltipLine> recipeDetailLines = new();
+	private readonly List<Vector2> recipeDetailSizes = new();
+	private readonly List<DrawableTooltipLine> recipeDetailDrawables = new();
 	private readonly List<Item> recipeDetailMaterials = new();
+	private readonly Item emptyHoverItem = new();
 	private readonly RasterizerState recipeDetailsClip = new() { ScissorTestEnable = true, CullMode = CullMode.None };
+	private bool recipeDetailCacheValid;
+	private bool cachedDetailIsItem, cachedDetailExpanded, cachedDetailGuideSession, cachedDetailGuideQuery, cachedDetailStaticName;
+	private int cachedDetailRecipe = -1, cachedDetailType, cachedDetailStack, cachedDetailPrefix;
+	private bool cachedDetailFavorited;
+	private string cachedDetailSetBonus;
+	private float cachedDetailScale;
+	private Rectangle cachedDetailAnchor;
+	private float cachedDetailDesiredWidth, cachedDetailContentHeight;
+	private int cachedDetailMaterialsPerRow;
+	private Item cachedDetailItem;
+
+	private static KeyboardState WithLeftShift(KeyboardState previous)
+	{
+		if (previous == default) return ShiftOnlyKeyState;
+		if (previous.IsKeyDown(Keys.LeftShift)) return previous;
+		Keys[] pressed = previous.GetPressedKeys();
+		var combined = new Keys[pressed.Length + 1];
+		Array.Copy(pressed, combined, pressed.Length);
+		combined[pressed.Length] = Keys.LeftShift;
+		return new KeyboardState(combined);
+	}
 
 	private void CloseRecipeDetails()
 	{
 		itemDetailsSource = null;
 		itemDetailsItem = null;
+		cachedDetailItem = null;
+		recipeDetailCacheValid = false;
 		recipeDetailsOpen = recipeDetailsDragging = false;
 		recipeDetailsScroll = recipeDetailsMaxScroll = 0;
 		recipeDetailLines.Clear();
+		recipeDetailSizes.Clear();
+		recipeDetailDrawables.Clear();
 		recipeDetailMaterials.Clear();
 	}
 
@@ -42,6 +71,8 @@ public partial class MobileInventorySystem
 	{
 		itemDetailsSource = null;
 		itemDetailsItem = null;
+		cachedDetailItem = null;
+		recipeDetailCacheValid = false;
 		recipeDetailsOpen = true;
 		expandedTooltip = true;
 		detailTap = false;
@@ -106,7 +137,7 @@ public partial class MobileInventorySystem
 	{
 		KeyboardState previousKeys = Main.keyState;
 		try {
-			if (expandedTooltip) Main.keyState = new KeyboardState(previousKeys.GetPressedKeys().Append(Keys.LeftShift).ToArray());
+			if (expandedTooltip) Main.keyState = WithLeftShift(previousKeys);
 		int capacity = 30 + (item.ToolTip?.Lines ?? 0), count = 1, logo = -1, research = -1;
 		string[] text = new string[capacity], names = new string[capacity];
 		bool[] modifier = new bool[capacity], bad = new bool[capacity];
@@ -126,57 +157,96 @@ public partial class MobileInventorySystem
 		if (!recipeDetailsOpen || (!itemDetails && selectedRecipe < 0) || craftingCategoryOpen || inventoryToolsOpen) return;
 		if (itemDetails && (itemDetailsSource.Value.Item.IsAir || !ReferenceEquals(itemDetailsSource.Value.Item, itemDetailsItem))) { CloseRecipeDetails(); return; }
 		Recipe recipe = itemDetails ? null : Main.recipe[selectedRecipe];
-		// Terraria sets wornArmor, social, buy and tooltipContext on the hover clone.
-		// Mod tooltips and vanilla's SetBonus line both depend on this slot context.
-		if (itemDetailsSource is { } source)
-			ItemSlot.MouseHover(source.Items, Math.Abs(source.Context), source.Index);
-		else
-			Main.HoverItem = recipe.createItem.Clone();
-		Item item = Main.HoverItem;
+		Item sourceKeyItem = itemDetails ? itemDetailsSource.Value.Item : recipe.createItem;
+		float scale = .9f * layout.Scale, padding = 10 * layout.Scale, gap = 3 * layout.Scale;
+		string setBonus = Main.LocalPlayer?.setBonus ?? string.Empty;
+		bool cacheHit = recipeDetailCacheValid
+			&& cachedDetailItem != null
+			&& cachedDetailIsItem == itemDetails
+			&& cachedDetailRecipe == (itemDetails ? -1 : selectedRecipe)
+			&& cachedDetailType == sourceKeyItem.type
+			&& cachedDetailStack == sourceKeyItem.stack
+			&& cachedDetailPrefix == sourceKeyItem.prefix
+			&& cachedDetailFavorited == sourceKeyItem.favorited
+			&& cachedDetailExpanded == expandedTooltip
+			&& cachedDetailGuideSession == guideSession
+			&& cachedDetailGuideQuery == guideQuery
+			&& cachedDetailScale == layout.Scale
+			&& cachedDetailAnchor == recipeDetailsAnchor
+			&& string.Equals(cachedDetailSetBonus, setBonus, StringComparison.Ordinal);
+
+		if (!cacheHit) {
+			// Terraria sets wornArmor, social, buy and tooltipContext on the hover clone.
+			// Mod tooltips and vanilla's SetBonus line both depend on this slot context.
+			if (itemDetailsSource is { } source)
+				ItemSlot.MouseHover(source.Items, Math.Abs(source.Context), source.Index);
+			else
+				Main.HoverItem = recipe.createItem.Clone();
+			cachedDetailItem = Main.HoverItem;
+			BuildItemDetails(cachedDetailItem);
+			cachedDetailStaticName = MobileCalamityUiSystem.UseStaticTooltipName(cachedDetailItem);
+			if (recipe != null) foreach (Item required in recipe.requiredItem) {
+				if (required.IsAir) continue;
+				Item material = required.Clone();
+				if (recipe.ProcessGroupsForText(required.type, out string name)) material.SetNameOverride(name);
+				recipeDetailMaterials.Add(material);
+			}
+			if (recipe != null && guideSession && guideQuery) {
+				var tooltipOwner = ModLoader.GetMod("ModLoader");
+				foreach (int tile in recipe.requiredTile) {
+					if (tile < 0) continue;
+					string name = Lang.GetMapObjectName(Terraria.Map.MapHelper.TileToLookup(tile, 0));
+					recipeDetailLines.Add(new TooltipLine(tooltipOwner, "GuideStation" + tile, MobileSettingsCatalog.Text("RequiredCraftingStation", name)));
+				}
+				foreach (Condition condition in recipe.Conditions)
+					recipeDetailLines.Add(new TooltipLine(tooltipOwner, "GuideCondition", condition.Description.Value));
+			}
+			float desiredWidth = 170 * layout.Scale;
+			foreach (TooltipLine line in recipeDetailLines) desiredWidth = Math.Max(desiredWidth,
+				ChatManager.GetStringSize(FontAssets.MouseText.Value, line.Text, new Vector2(scale)).X + padding * 2);
+			desiredWidth = Math.Max(desiredWidth, Math.Min(8, recipeDetailMaterials.Count) * 36 * layout.Scale + padding * 2);
+			Rectangle measurePanel = DetailsBounds(desiredWidth, 1);
+			float contentWidth = Math.Max(1, measurePanel.Width - padding * 2), contentHeight = 0;
+			recipeDetailSizes.Clear();
+			foreach (TooltipLine line in recipeDetailLines) {
+				line.Text = MobileTooltipText.Wrap(line.Text, contentWidth,
+					text => ChatManager.GetStringSize(FontAssets.MouseText.Value, text, new Vector2(scale)).X);
+				Vector2 size = ChatManager.GetStringSize(FontAssets.MouseText.Value, line.Text, new Vector2(scale));
+				if (line.Mod == "Terraria" && line.Name == "OneDropLogo") size = TextureAssets.OneDropLogo.Value.Size() * scale;
+				recipeDetailSizes.Add(size);
+				contentHeight += Math.Max(size.Y, 20 * layout.Scale) + gap;
+			}
+			int materialsPerRow = Math.Max(1, (int)(contentWidth / (36 * layout.Scale)));
+			int materialRows = (recipeDetailMaterials.Count + materialsPerRow - 1) / materialsPerRow;
+			contentHeight += materialRows * 36 * layout.Scale;
+
+			cachedDetailIsItem = itemDetails;
+			cachedDetailRecipe = itemDetails ? -1 : selectedRecipe;
+			cachedDetailType = sourceKeyItem.type;
+			cachedDetailStack = sourceKeyItem.stack;
+			cachedDetailPrefix = sourceKeyItem.prefix;
+			cachedDetailFavorited = sourceKeyItem.favorited;
+			cachedDetailExpanded = expandedTooltip;
+			cachedDetailGuideSession = guideSession;
+			cachedDetailGuideQuery = guideQuery;
+			cachedDetailScale = layout.Scale;
+			cachedDetailAnchor = recipeDetailsAnchor;
+			cachedDetailSetBonus = setBonus;
+			cachedDetailDesiredWidth = desiredWidth;
+			cachedDetailContentHeight = contentHeight;
+			cachedDetailMaterialsPerRow = materialsPerRow;
+			recipeDetailCacheValid = true;
+		}
+
+		Item item = cachedDetailItem;
+		bool drawStaticItemName = cachedDetailStaticName;
 		float opacity = Math.Clamp((recipeDetailsExpires - InventoryUiTick) / 60f, 0, 1);
+		Main.HoverItem = item;
 		Main.hoverItemName = item.HoverName;
 		Main.rare = item.rare;
-		BuildItemDetails(item);
-		bool drawStaticItemName = MobileCalamityUiSystem.UseStaticTooltipName(item);
-		if (recipe != null) foreach (Item required in recipe.requiredItem) {
-			if (required.IsAir) continue;
-			Item material = required.Clone();
-			if (recipe.ProcessGroupsForText(required.type, out string name)) material.SetNameOverride(name);
-			recipeDetailMaterials.Add(material);
-		}
-		if (recipe != null && guideSession && guideQuery) {
-			var tooltipOwner = ModLoader.GetMod("ModLoader");
-			foreach (int tile in recipe.requiredTile) {
-				if (tile < 0) continue;
-				string name = Lang.GetMapObjectName(Terraria.Map.MapHelper.TileToLookup(tile, 0));
-				recipeDetailLines.Add(new TooltipLine(tooltipOwner, "GuideStation" + tile, MobileSettingsCatalog.Text("RequiredCraftingStation", name)));
-			}
-			foreach (Condition condition in recipe.Conditions)
-				recipeDetailLines.Add(new TooltipLine(tooltipOwner, "GuideCondition", condition.Description.Value));
-		}
-		float scale = .9f * layout.Scale, padding = 10 * layout.Scale, gap = 3 * layout.Scale;
-		float desiredWidth = 170 * layout.Scale;
-		foreach (TooltipLine line in recipeDetailLines) desiredWidth = Math.Max(desiredWidth,
-			ChatManager.GetStringSize(FontAssets.MouseText.Value, line.Text, new Vector2(scale)).X + padding * 2);
-		desiredWidth = Math.Max(desiredWidth, Math.Min(8, recipeDetailMaterials.Count) * 36 * layout.Scale + padding * 2);
-		Rectangle panel = DetailsBounds(desiredWidth, 1);
-		float contentWidth = Math.Max(1, panel.Width - padding * 2), contentHeight = 0;
-		var sizes = new List<Vector2>();
-		foreach (TooltipLine line in recipeDetailLines) {
-			line.Text = MobileTooltipText.Wrap(line.Text, contentWidth,
-				text => ChatManager.GetStringSize(FontAssets.MouseText.Value, text, new Vector2(scale)).X);
-			Vector2 size = ChatManager.GetStringSize(FontAssets.MouseText.Value, line.Text, new Vector2(scale));
-			if (line.Mod == "Terraria" && line.Name == "OneDropLogo") size = TextureAssets.OneDropLogo.Value.Size() * scale;
-			sizes.Add(size);
-			contentHeight += Math.Max(size.Y, 20 * layout.Scale) + gap;
-		}
-		int materialsPerRow = Math.Max(1, (int)(contentWidth / (36 * layout.Scale)));
-		int materialRows = (recipeDetailMaterials.Count + materialsPerRow - 1) / materialsPerRow;
-		float materialsHeight = materialRows * 36 * layout.Scale;
-		contentHeight += materialsHeight;
 		float header = 0f;
-		recipeDetailsBounds = panel = DetailsBounds(desiredWidth, contentHeight + padding * 2 + header);
-		recipeDetailsMaxScroll = Math.Max(0, contentHeight - panel.Height + padding * 2 + header);
+		Rectangle panel = recipeDetailsBounds = DetailsBounds(cachedDetailDesiredWidth, cachedDetailContentHeight + padding * 2 + header);
+		recipeDetailsMaxScroll = Math.Max(0, cachedDetailContentHeight - panel.Height + padding * 2 + header);
 		recipeDetailsScroll = Math.Clamp(recipeDetailsScroll, 0, recipeDetailsMaxScroll);
 		InventoryFrame(panel, "Slot", new Color(90, 90, 140, 235) * opacity);
 
@@ -186,7 +256,7 @@ public partial class MobileInventorySystem
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
 			DepthStencilState.None, recipeDetailsClip, null, Matrix.CreateScale(scale, scale, 1f));
 		KeyboardState tooltipPreviousKeys = Main.keyState;
-		if (expandedTooltip) Main.keyState = new KeyboardState(tooltipPreviousKeys.GetPressedKeys().Append(Keys.LeftShift).ToArray());
+		if (expandedTooltip) Main.keyState = WithLeftShift(tooltipPreviousKeys);
 		try {
 			// tML callbacks use logical UI coordinates. This also scales mods that draw
 			// at Vector2.One or add fixed offsets for outlines, glyphs and particles.
@@ -195,12 +265,12 @@ public partial class MobileInventorySystem
 			using (new MobileItemDrawing(Main.spriteBatch))
 				draw = ItemLoader.PreDrawTooltip(item, recipeDetailLines.AsReadOnly(), ref originX, ref originY);
 			float y = originY * scale + header + padding - recipeDetailsScroll;
-			var drawableLines = new List<DrawableTooltipLine>();
+			recipeDetailDrawables.Clear();
 			for (int i = 0; i < recipeDetailLines.Count; i++) {
 				TooltipLine line = recipeDetailLines[i];
 				var drawable = new DrawableTooltipLine(line, i, originX + (int)MathF.Round(padding / scale),
 					(int)MathF.Round(y / scale), RecipeDetailColor(line, item)) { Spread = Math.Max(1, layout.Scale) / scale };
-				drawableLines.Add(drawable);
+				recipeDetailDrawables.Add(drawable);
 				int offset = 0;
 				bool useStaticName = drawStaticItemName && line.Mod == "Terraria" && line.Name == "ItemName";
 				bool drawLine;
@@ -216,10 +286,10 @@ public partial class MobileInventorySystem
 				}
 				using (new MobileItemDrawing(Main.spriteBatch))
 					ItemLoader.PostDrawTooltipLine(item, drawable);
-				y += Math.Max(sizes[i].Y, 20 * layout.Scale) + gap + offset * scale;
+				y += Math.Max(recipeDetailSizes[i].Y, 20 * layout.Scale) + gap + offset * scale;
 			}
 			using (new MobileItemDrawing(Main.spriteBatch))
-				ItemLoader.PostDrawTooltip(item, drawableLines.AsReadOnly());
+				ItemLoader.PostDrawTooltip(item, recipeDetailDrawables.AsReadOnly());
 			if (recipeDetailMaterials.Count > 0) {
 				Main.spriteBatch.End();
 				Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
@@ -227,12 +297,12 @@ public partial class MobileInventorySystem
 			}
 			for (int i = 0; i < recipeDetailMaterials.Count; i++) {
 				Item material = recipeDetailMaterials[i];
-				int column = i % materialsPerRow, row = i / materialsPerRow;
+				int column = i % cachedDetailMaterialsPerRow, row = i / cachedDetailMaterialsPerRow;
 				var r = new Rectangle((int)(panel.Right - padding - (column + 1) * 36 * layout.Scale),
 					(int)(y + row * 36 * layout.Scale), Math.Max(1, (int)(34 * layout.Scale)), Math.Max(1, (int)(34 * layout.Scale)));
 				MobileItemDrawing.DrawIcon(material, ItemSlot.Context.ChatItem, Main.spriteBatch,
 					new Vector2(r.Center.X, r.Top + 13 * layout.Scale), layout.Scale, 26, Color.White * opacity);
-				Utils.DrawBorderStringFourWay(Main.spriteBatch, FontAssets.MouseText.Value, material.stack.ToString(),
+				Utils.DrawBorderStringFourWay(Main.spriteBatch, FontAssets.MouseText.Value, MobileJoystickSystem.FormatStack(material.stack),
 					r.X + 5 * layout.Scale, r.Bottom - 15 * layout.Scale, Color.White * opacity, Color.Black * opacity, Vector2.Zero, .75f * layout.Scale);
 			}
 		}
@@ -243,7 +313,8 @@ public partial class MobileInventorySystem
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
 				DepthStencilState.None, RasterizerState.CullCounterClockwise);
 			// The anchored mobile tooltip replaces the desktop tooltip at the cursor.
-			Main.HoverItem = new Item();
+			emptyHoverItem.TurnToAir();
+			Main.HoverItem = emptyHoverItem;
 			Main.hoverItemName = "";
 		}
 		if (recipeDetailsMaxScroll <= 0) return;

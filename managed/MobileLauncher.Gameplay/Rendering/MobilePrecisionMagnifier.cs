@@ -94,11 +94,14 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		capturedScene = false;
 	}
 
+	private LegacyGameInterfaceLayer precisionLensLayer;
+
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
 		if (!MobileWorldInteraction.ShowMagnifier) return;
 		int index = layers.FindIndex(layer => layer.Name == "Vanilla: Cursor");
-		layers.Insert(index < 0 ? layers.Count : index, new LegacyGameInterfaceLayer("MobileJoystick: Precision Lens", DrawLens, InterfaceScaleType.None));
+		precisionLensLayer ??= new LegacyGameInterfaceLayer("MobileJoystick: Precision Lens", DrawLens, InterfaceScaleType.None);
+		layers.Insert(index < 0 ? layers.Count : index, precisionLensLayer);
 	}
 
 	internal static bool UsesPrecisionGrid(Item item, bool smart) => MobileWorldInteraction.IsPrecisionItem(item) && !smart;

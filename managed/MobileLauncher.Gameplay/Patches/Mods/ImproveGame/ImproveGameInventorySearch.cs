@@ -16,7 +16,7 @@ public sealed partial class MobileExternalUiSystem
 			for (int i = panels.Count - 1; i >= 0; i--) {
 				var panel = panels[i];
 				if (panel.Root.GetType().FullName != "ImproveGame.UI.ItemSearcher.ItemSearcherGUI"
-					|| improveEnabled?.GetValue(panel.Root) is not true || improveNotSelectable?.GetValue(panel.Root) is not false) continue;
+					|| improveEnabled?.Invoke(panel.Root) != true || improveNotSelectable?.Invoke(panel.Root) != false) continue;
 				for (UIElement hit = panel.Root.GetElementAt(point / panel.Scale); hit != null; hit = hit.Parent) {
 					if (hit.GetType().FullName != "ImproveGame.UIFramework.SUIElements.SUIEditableText"
 						|| hit.Parent?.GetType().FullName != "ImproveGame.UIFramework.SUIElements.SUISearchBar") continue;

@@ -30,6 +30,8 @@ internal static class MobileTouchInput
     private static readonly HashSet<int> scratchPresent = new();
     private static readonly List<int> scratchStaleIds = new(8);
     private static readonly TouchCollection emptyTouches = new(Array.Empty<TouchLocation>());
+    private static readonly TouchLocation[][] pooledTouchArrays = new TouchLocation[17][];
+    private static Func<bool> hardwareMouseActive;
     private static int pendingEdges;
     private static TouchCollection cached;
     private static bool sampled;
@@ -71,6 +73,7 @@ internal static class MobileTouchInput
     {
         AppContext.SetData("MobileLauncher.KeyboardFinger", null);
         AppContext.SetData("MobileLauncher.FpsFinger", null);
+        hardwareMouseActive = null;
         MobileTrackpad.Reset();
         updateHook?.Dispose(); eventHook?.Dispose();
         updateHook = eventHook = null;
@@ -255,19 +258,26 @@ internal static class MobileTouchInput
                 if (!scratchPresent.Contains(id)) scratchStaleIds.Add(id);
             for (int i = 0; i < scratchStaleIds.Count; i++) contactIds.Remove(scratchStaleIds[i]);
         }
-        var mouse = PlayerInput.MouseInfo;
-        Point mousePosition = new(mouse.X, mouse.Y);
         bool hardwareMouseEvent = false;
-        if (!mouseBaselineReady) {
-            mouseBaselineReady = true;
-        } else if (!MobileTrackpad.Enabled) {
-            hardwareMouseEvent = mousePosition != lastMousePosition
-                || mouse.RightButton == ButtonState.Pressed
-                || mouse.MiddleButton == ButtonState.Pressed
-                || mouse.XButton1 == ButtonState.Pressed
-                || mouse.XButton2 == ButtonState.Pressed
-                || mouse.ScrollWheelValue != lastScrollWheel
-                || (!UsingTouch && mouse.LeftButton == ButtonState.Pressed);
+        hardwareMouseActive ??= AppContext.GetData("MobileLauncher.HardwareMouseActive") as Func<bool>;
+        if (hardwareMouseActive != null) {
+            hardwareMouseEvent = !MobileTrackpad.Enabled && hardwareMouseActive();
+        } else {
+            var mouse = PlayerInput.MouseInfo;
+            Point mousePosition = new(mouse.X, mouse.Y);
+            if (!mouseBaselineReady) {
+                mouseBaselineReady = true;
+            } else if (!MobileTrackpad.Enabled) {
+                hardwareMouseEvent = mousePosition != lastMousePosition
+                    || mouse.RightButton == ButtonState.Pressed
+                    || mouse.MiddleButton == ButtonState.Pressed
+                    || mouse.XButton1 == ButtonState.Pressed
+                    || mouse.XButton2 == ButtonState.Pressed
+                    || mouse.ScrollWheelValue != lastScrollWheel
+                    || (!UsingTouch && mouse.LeftButton == ButtonState.Pressed);
+            }
+            lastMousePosition = mousePosition;
+            lastScrollWheel = mouse.ScrollWheelValue;
         }
         bool physicalKeyEvent = Main.hasFocus && MobileKeyboardBindings.HasPhysicalKeyDown();
         if (scratchResult.Count > 0) {
@@ -280,9 +290,16 @@ internal static class MobileTouchInput
             UsingTouch = false;
             SetKeyboardMouseActive(true);
         }
-        lastMousePosition = mousePosition;
-        lastScrollWheel = mouse.ScrollWheelValue;
-        return scratchResult.Count == 0 ? emptyTouches : new TouchCollection(scratchResult.ToArray());
+        int count = scratchResult.Count;
+        if (count == 0) return emptyTouches;
+        TouchLocation[] buffer;
+        if (count < pooledTouchArrays.Length) {
+            buffer = pooledTouchArrays[count] ??= new TouchLocation[count];
+            scratchResult.CopyTo(buffer);
+        } else {
+            buffer = scratchResult.ToArray();
+        }
+        return new TouchCollection(buffer);
     }
 
     internal static void RefreshInputMode()

@@ -1,4 +1,5 @@
 using System;
+using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input.Touch;
@@ -25,8 +26,10 @@ public sealed partial class MobileExternalUiSystem
 	private static FieldInfo baseCurrentPageField, storagePageSlotZoneField, storagePageTopBarField;
 	private static FieldInfo craftingStorageZoneField, craftingResultZoneField, craftingStationZoneField;
 	private static PropertyInfo magicSlotStoredItemProp;
-	private static PropertyInfo scrollbarViewPosProp, scrollbarViewSizeProp, scrollbarMaxViewSizeProp, scrollbarVerticalProp;
-	private static MethodInfo scrollbarGetHandleRectMethod;
+	private static Func<object, float> scrollbarViewPosGet, scrollbarViewSizeGet, scrollbarMaxViewSizeGet;
+	private static Action<object, float> scrollbarViewPosSet;
+	private static Func<object, bool> scrollbarVerticalGet;
+	private static Func<object, Rectangle> scrollbarHandleRectGet;
 
 	private static FieldInfo FindFieldInHierarchy(Type type, string name)
 	{
@@ -181,19 +184,19 @@ public sealed partial class MobileExternalUiSystem
 		return false;
 	}
 
-	internal static bool TryReadMagicScrollbarMetrics(UIElement scrollbar, out float viewPosition, out float viewSize, out float maxViewSize, out bool vertical, out Rectangle handleRect)
+	internal static bool TryReadMagicScrollbarMetrics(UIElement scrollbar, out float viewPosition, out float viewSize, out float maxViewSize, out bool vertical, out Rectangle handleRect, bool includeHandleRect = true)
 	{
 		viewPosition = viewSize = maxViewSize = 0f;
 		vertical = true;
 		handleRect = Rectangle.Empty;
 		if (scrollbar == null) return false;
 		EnsureScrollbarMetadata(scrollbar.GetType());
-		if (scrollbarViewPosProp == null || scrollbarViewSizeProp == null || scrollbarMaxViewSizeProp == null) return false;
-		viewPosition = (float)scrollbarViewPosProp.GetValue(scrollbar);
-		viewSize = (float)scrollbarViewSizeProp.GetValue(scrollbar);
-		maxViewSize = (float)scrollbarMaxViewSizeProp.GetValue(scrollbar);
-		vertical = scrollbarVerticalProp?.GetValue(scrollbar) is not false;
-		handleRect = scrollbarGetHandleRectMethod?.Invoke(scrollbar, null) is Rectangle r ? r : Rectangle.Empty;
+		if (scrollbarViewPosGet == null || scrollbarViewSizeGet == null || scrollbarMaxViewSizeGet == null) return false;
+		viewPosition = scrollbarViewPosGet(scrollbar);
+		viewSize = scrollbarViewSizeGet(scrollbar);
+		maxViewSize = scrollbarMaxViewSizeGet(scrollbar);
+		vertical = scrollbarVerticalGet == null || scrollbarVerticalGet(scrollbar);
+		if (includeHandleRect && scrollbarHandleRectGet != null) handleRect = scrollbarHandleRectGet(scrollbar);
 		return maxViewSize > viewSize + 0.001f;
 	}
 
@@ -201,18 +204,72 @@ public sealed partial class MobileExternalUiSystem
 	{
 		if (scrollbar == null) return;
 		EnsureScrollbarMetadata(scrollbar.GetType());
-		scrollbarViewPosProp?.SetValue(scrollbar, position);
+		scrollbarViewPosSet?.Invoke(scrollbar, position);
+	}
+
+	private static Func<object, T> CompilePropertyGetter<T>(PropertyInfo prop)
+	{
+		MethodInfo getter = prop?.GetGetMethod(true);
+		if (getter == null || prop.DeclaringType == null) return null;
+		ParameterExpression target = Expression.Parameter(typeof(object), "target");
+		Expression call = Expression.Call(Expression.Convert(target, prop.DeclaringType), getter);
+		if (call.Type != typeof(T)) call = Expression.Convert(call, typeof(T));
+		return Expression.Lambda<Func<object, T>>(call, target).Compile();
+	}
+
+	private static Action<object, T> CompilePropertySetter<T>(PropertyInfo prop)
+	{
+		MethodInfo setter = prop?.GetSetMethod(true);
+		if (setter == null || prop.DeclaringType == null) return null;
+		ParameterExpression target = Expression.Parameter(typeof(object), "target");
+		ParameterExpression value = Expression.Parameter(typeof(T), "value");
+		Expression arg = prop.PropertyType == typeof(T) ? value : Expression.Convert(value, prop.PropertyType);
+		Expression call = Expression.Call(Expression.Convert(target, prop.DeclaringType), setter, arg);
+		return Expression.Lambda<Action<object, T>>(call, target, value).Compile();
+	}
+
+	private static Func<object, T> CompileZeroArgMethod<T>(MethodInfo method)
+	{
+		if (method == null || method.DeclaringType == null) return null;
+		ParameterExpression target = Expression.Parameter(typeof(object), "target");
+		Expression call = Expression.Call(Expression.Convert(target, method.DeclaringType), method);
+		if (call.Type != typeof(T)) call = Expression.Convert(call, typeof(T));
+		return Expression.Lambda<Func<object, T>>(call, target).Compile();
+	}
+
+	private static Func<object, TArg, TRet> CompileOneArgMethod<TArg, TRet>(MethodInfo method)
+	{
+		if (method == null || method.DeclaringType == null) return null;
+		ParameterExpression target = Expression.Parameter(typeof(object), "target");
+		ParameterExpression arg = Expression.Parameter(typeof(TArg), "arg");
+		ParameterInfo[] parameters = method.GetParameters();
+		if (parameters.Length != 1) return null;
+		Expression convertedArg = parameters[0].ParameterType == typeof(TArg) ? arg : Expression.Convert(arg, parameters[0].ParameterType);
+		Expression call = Expression.Call(Expression.Convert(target, method.DeclaringType), method, convertedArg);
+		if (call.Type != typeof(TRet)) call = Expression.Convert(call, typeof(TRet));
+		return Expression.Lambda<Func<object, TArg, TRet>>(call, target, arg).Compile();
+	}
+
+	private static Func<object, T> CompileFieldGetter<T>(FieldInfo field)
+	{
+		if (field == null || field.DeclaringType == null) return null;
+		ParameterExpression target = Expression.Parameter(typeof(object), "target");
+		Expression access = Expression.Field(Expression.Convert(target, field.DeclaringType), field);
+		if (access.Type != typeof(T)) access = Expression.Convert(access, typeof(T));
+		return Expression.Lambda<Func<object, T>>(access, target).Compile();
 	}
 
 	private static void EnsureScrollbarMetadata(Type type)
 	{
 		if (cachedMagicScrollbarType == type) return;
 		cachedMagicScrollbarType = type;
-		scrollbarViewPosProp = type.GetProperty("ViewPosition", Flags);
-		scrollbarViewSizeProp = type.GetProperty("ViewSize", Flags);
-		scrollbarMaxViewSizeProp = type.GetProperty("MaxViewSize", Flags);
-		scrollbarVerticalProp = type.GetProperty("VerticalScrolling", Flags);
-		scrollbarGetHandleRectMethod = type.GetMethod("GetHandleRectangle", Flags, null, Type.EmptyTypes, null);
+		PropertyInfo viewPosProp = type.GetProperty("ViewPosition", Flags);
+		scrollbarViewPosGet = CompilePropertyGetter<float>(viewPosProp);
+		scrollbarViewPosSet = CompilePropertySetter<float>(viewPosProp);
+		scrollbarViewSizeGet = CompilePropertyGetter<float>(type.GetProperty("ViewSize", Flags));
+		scrollbarMaxViewSizeGet = CompilePropertyGetter<float>(type.GetProperty("MaxViewSize", Flags));
+		scrollbarVerticalGet = CompilePropertyGetter<bool>(type.GetProperty("VerticalScrolling", Flags));
+		scrollbarHandleRectGet = CompileZeroArgMethod<Rectangle>(type.GetMethod("GetHandleRectangle", Flags, null, Type.EmptyTypes, null));
 	}
 
 	private static UIElement FindHitScrollbar(UIElement parent, Vector2 uiPoint)
@@ -226,7 +283,7 @@ public sealed partial class MobileExternalUiSystem
 					const float padY = 8f;
 					if (uiPoint.X >= dims.X - padX && uiPoint.X <= dims.X + dims.Width + padX
 						&& uiPoint.Y >= dims.Y - padY && uiPoint.Y <= dims.Y + dims.Height + padY
-						&& TryReadMagicScrollbarMetrics(child, out _, out _, out _, out _, out _)) {
+						&& TryReadMagicScrollbarMetrics(child, out _, out _, out _, out _, out _, includeHandleRect: false)) {
 						return child;
 					}
 				}
@@ -388,11 +445,10 @@ public sealed partial class MobileExternalUiSystem
 		craftingResultZoneField = null;
 		craftingStationZoneField = null;
 		magicSlotStoredItemProp = null;
-		scrollbarViewPosProp = null;
-		scrollbarViewSizeProp = null;
-		scrollbarMaxViewSizeProp = null;
-		scrollbarVerticalProp = null;
-		scrollbarGetHandleRectMethod = null;
+		scrollbarViewPosGet = scrollbarViewSizeGet = scrollbarMaxViewSizeGet = null;
+		scrollbarViewPosSet = null;
+		scrollbarVerticalGet = null;
+		scrollbarHandleRectGet = null;
 	}
 }
 
@@ -502,7 +558,8 @@ public partial class MobileInventorySystem
 				found = true;
 				Vector2 pos = MobileJoystickInput.ScaleTouchPosition(touch.Position);
 				magicDragPos = pos;
-				if (!magicDragging && Vector2.DistanceSquared(pos, magicDragStart) >= 64f * layout.Scale * layout.Scale)
+				float dragThresholdScale = layout.Scale > 0f ? layout.Scale : 1f;
+				if (!magicDragging && Vector2.DistanceSquared(pos, magicDragStart) >= 64f * dragThresholdScale * dragThresholdScale)
 					magicDragging = true;
 				if (touch.State == TouchLocationState.Released) {
 					if (magicDragging) {
@@ -550,7 +607,7 @@ public partial class MobileInventorySystem
 	private void ApplyMagicScrollbarDrag(Vector2 screenPos)
 	{
 		if (magicScrollBar == null) return;
-		if (!MobileExternalUiSystem.TryReadMagicScrollbarMetrics(magicScrollBar, out _, out float viewSize, out float maxViewSize, out bool vertical, out _))
+		if (!MobileExternalUiSystem.TryReadMagicScrollbarMetrics(magicScrollBar, out _, out float viewSize, out float maxViewSize, out bool vertical, out _, includeHandleRect: false))
 			return;
 		CalculatedStyle inner = magicScrollBar.GetInnerDimensions();
 		float size = vertical ? inner.Height : inner.Width;

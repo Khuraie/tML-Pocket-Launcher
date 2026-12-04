@@ -144,6 +144,24 @@ public partial class MobileJoystickSystem : MobileSystem
 		}
 	}
 
+	private static readonly string[] cachedStackStrings = new string[1000];
+	private static readonly Dictionary<int, string> largeStackStrings = new();
+	private LegacyGameInterfaceLayer mobileHotbarLayer;
+	private LegacyGameInterfaceLayer mobileControlsLayer;
+
+	internal static string FormatStack(int stack)
+	{
+		if ((uint)stack < (uint)cachedStackStrings.Length) {
+			return cachedStackStrings[stack] ??= stack.ToString();
+		}
+		if (!largeStackStrings.TryGetValue(stack, out string text)) {
+			if (largeStackStrings.Count >= 256) largeStackStrings.Clear();
+			text = stack.ToString();
+			largeStackStrings[stack] = text;
+		}
+		return text;
+	}
+
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
 		if (HideNativeCursor) foreach (var layer in layers)
@@ -152,13 +170,14 @@ public partial class MobileJoystickSystem : MobileSystem
 		if (config != null && config.EnableMobileControls && !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse && (!Main.playerInventory || MobileMenuSystem.DrawingEditorHud) && !Main.gameMenu) {
 			int hotbarIndex = layers.FindIndex(layer => layer.Name.Equals("Vanilla: Hotbar"));
 			if (hotbarIndex != -1) {
-				layers[hotbarIndex] = new LegacyGameInterfaceLayer(
+				mobileHotbarLayer ??= new LegacyGameInterfaceLayer(
 					"MobileJoystick: Mobile Hotbar",
 					() => {
 						DrawMobileHotbar();
 						return true;
 					},
 					InterfaceScaleType.None);
+				layers[hotbarIndex] = mobileHotbarLayer;
 			}
 		}
 
@@ -167,14 +186,15 @@ public partial class MobileJoystickSystem : MobileSystem
 		// the interface list when that optional insertion point is absent.
 		if (mouseTextIndex == -1) mouseTextIndex = layers.Count;
 
-		layers.Insert(mouseTextIndex, new LegacyGameInterfaceLayer(
+		mobileControlsLayer ??= new LegacyGameInterfaceLayer(
 			"MobileJoystick: Mobile Touch Controls",
 			() => {
 				if (!ShowInventoryControls) DrawControls();
 				MobilePerformanceHud.Draw(Main.spriteBatch);
 				return true;
 			},
-			InterfaceScaleType.None));
+			InterfaceScaleType.None);
+		layers.Insert(mouseTextIndex, mobileControlsLayer);
 	}
 
 	internal void DrawControls(bool inventoryOverlay = false)
@@ -437,7 +457,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, slot.Width / 52f * .9f, 32f, Color.White);
 
 		if (item.stack > 1) {
-			Utils.DrawBorderString(spriteBatch, item.stack.ToString(), new Vector2(slot.X + 3f * scale, slot.Bottom - 15f * scale), Color.White, 0.72f * scale);
+			Utils.DrawBorderString(spriteBatch, FormatStack(item.stack), new Vector2(slot.X + 3f * scale, slot.Bottom - 15f * scale), Color.White, 0.72f * scale);
 		}
 	}
 

@@ -24,6 +24,10 @@ public partial class MobileInventorySystem
 	private int craftingCategory = 9, selectedRecipe = -1, heldCraftRecipe = -1;
 	private string craftingSearch = "";
 	private bool craftingCategoryOpen;
+	private int cachedCraftNumAvailable = -1, cachedCraftCategory = -1, cachedCraftGuideHash = -1;
+	private ulong cachedCraftAvailableHash;
+	private string cachedCraftSearch;
+	private bool cachedCraftGuideSession, cachedCraftGuideQuery, cachedCraftGuideAir;
 
 	private static string CraftCategoryName(int index) => index switch {
 		0 => T("Vanity"), 1 => T("Furniture"), 2 => T("Equipment"),
@@ -43,17 +47,51 @@ public partial class MobileInventorySystem
 
 	private void RefreshCraftingRecipes()
 	{
-		craftingRecipes.Clear();
-		if (guideSession && guideQuery && guideSlot[0].IsAir) { selectedRecipe = -1; return; }
-		for (int i = 0; i < Main.numAvailableRecipes; i++) {
-			int id = Main.availableRecipe[i];
-			Item item = Main.recipe[id].createItem;
-			if (MatchesCraftCategory(item) && (craftingSearch.Length == 0
-				|| item.Name.Contains(craftingSearch, StringComparison.CurrentCultureIgnoreCase))) craftingRecipes.Add(id);
+		bool guideAir = guideSession && guideQuery && guideSlot[0].IsAir;
+		int numAvailable = Main.numAvailableRecipes;
+		ulong availableHash = 14695981039346656037UL;
+		if (!guideAir) {
+			for (int i = 0; i < numAvailable; i++) {
+				availableHash ^= (uint)Main.availableRecipe[i];
+				availableHash *= 1099511628211UL;
+			}
 		}
-		if (!craftingRecipes.Contains(selectedRecipe)) {
-			selectedRecipe = craftingRecipes.Count == 0 ? -1 : craftingRecipes[0];
-			CloseRecipeDetails();
+		int guideHash = guideSession && guideQuery && !guideAir ? (guideSlot[0].type * 397) ^ guideSlot[0].stack : 0;
+		bool dirty = numAvailable != cachedCraftNumAvailable
+			|| availableHash != cachedCraftAvailableHash
+			|| craftingCategory != cachedCraftCategory
+			|| !string.Equals(craftingSearch, cachedCraftSearch, StringComparison.Ordinal)
+			|| guideSession != cachedCraftGuideSession
+			|| guideQuery != cachedCraftGuideQuery
+			|| guideAir != cachedCraftGuideAir
+			|| guideHash != cachedCraftGuideHash;
+
+		if (dirty) {
+			cachedCraftNumAvailable = numAvailable;
+			cachedCraftAvailableHash = availableHash;
+			cachedCraftCategory = craftingCategory;
+			cachedCraftSearch = craftingSearch;
+			cachedCraftGuideSession = guideSession;
+			cachedCraftGuideQuery = guideQuery;
+			cachedCraftGuideAir = guideAir;
+			cachedCraftGuideHash = guideHash;
+
+			craftingRecipes.Clear();
+			if (guideAir) { selectedRecipe = -1; return; }
+			for (int i = 0; i < numAvailable; i++) {
+				int id = Main.availableRecipe[i];
+				Item item = Main.recipe[id].createItem;
+				if (MatchesCraftCategory(item) && (craftingSearch.Length == 0
+					|| item.Name.Contains(craftingSearch, StringComparison.CurrentCultureIgnoreCase))) craftingRecipes.Add(id);
+			}
+			if (!craftingRecipes.Contains(selectedRecipe)) {
+				selectedRecipe = craftingRecipes.Count == 0 ? -1 : craftingRecipes[0];
+				CloseRecipeDetails();
+			}
+		}
+		else if (guideAir) {
+			selectedRecipe = -1;
+			return;
 		}
 		int maxStart = Math.Max(0, (craftingRecipes.Count - 1) / CraftPageSize * CraftPageSize);
 		recipeStart = Math.Clamp(recipeStart, 0, maxStart);

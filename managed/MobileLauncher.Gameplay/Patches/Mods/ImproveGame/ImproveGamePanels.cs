@@ -12,15 +12,15 @@ public sealed partial class MobileExternalUiSystem
 {
 	private static List<(UIElement Root, float Scale, string Name)> visibleImprovePanels = new(), drawingImprovePanels = new();
 	private static Type improvePanelType;
-	private static PropertyInfo improveEnabled, improveNotSelectable;
+	private static Func<object, bool> improveEnabled, improveNotSelectable;
 
 	private static void FindImproveGamePanels()
 	{
 		if (ModLoader.TryGetMod("ImproveGame", out Mod improve)) {
 			LoadImproveGame(improve.Code);
 			improvePanelType = improve.Code.GetType("ImproveGame.UIFramework.BaseViews.BaseBody");
-			improveEnabled = improvePanelType?.GetProperty("Enabled");
-			improveNotSelectable = improvePanelType?.GetProperty("IsNotSelectable");
+			improveEnabled = CompilePropertyGetter<bool>(improvePanelType?.GetProperty("Enabled"));
+			improveNotSelectable = CompilePropertyGetter<bool>(improvePanelType?.GetProperty("IsNotSelectable"));
 		}
 	}
 
@@ -45,14 +45,14 @@ public sealed partial class MobileExternalUiSystem
 	private static void CollectImproveBounds(List<ExternalUiBounds> result, Rectangle screen)
 	{
 		foreach (var (root, scale, name) in drawingImprovePanels)
-			if (improveEnabled?.GetValue(root) is true && improveNotSelectable?.GetValue(root) is false)
+			if (improveEnabled?.Invoke(root) == true && improveNotSelectable?.Invoke(root) == false)
 				CollectTerrariaChildren(result, root, name, scale, screen);
 	}
 
 	private static bool HitsImprovePanel(List<(UIElement Root, float Scale, string Name)> panels, Vector2 point)
 	{
 		foreach (var (panel, scale, _) in panels) {
-			if (improveEnabled?.GetValue(panel) is not true || improveNotSelectable?.GetValue(panel) is not false) continue;
+			if (improveEnabled?.Invoke(panel) != true || improveNotSelectable?.Invoke(panel) != false) continue;
 			UIElement hit = panel.GetElementAt(point / scale);
 			// ImproveGame's focus predicate reads its mouse-hover state. An
 			// independent touch must be hit-tested using its own coordinates.

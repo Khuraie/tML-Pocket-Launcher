@@ -143,28 +143,37 @@ public sealed partial class MobileExternalUiSystem
 		return foreign;
 	}
 
+	private static bool HasAnyForeignPanels =>
+		drawingInterfaces.Count > 0 || visibleInterfaces.Count > 0
+		|| drawingImprovePanels.Count > 0 || visibleImprovePanels.Count > 0
+		|| drawingSilkyPanels.Count > 0 || visibleSilkyPanels.Count > 0
+		|| drawingLegacyBounds.Count > 0 || visibleLegacyBounds.Count > 0;
+
 	private static void RecordDrawnElement(On_UIElement.orig_Draw orig, UIElement element, SpriteBatch batch)
 	{
-		PlaceFisherPanel(element);
+		if (fisherType != null) PlaceFisherPanel(element);
 		orig(element, batch);
 		if (drawingUiLayer == null) return;
 		// Optimized mod callers can inline UserInterface.Draw and skip its detour.
 		// The root still draws through UIElement.Draw after UserInterface.Use.
 		if (element is UIState state && ReferenceEquals(UserInterface.ActiveInstance?.CurrentState, state) && IsForeignState(state))
 			RecordInterface(UserInterface.ActiveInstance, state, Main.UIScale);
-		RecordImprovePanel(element);
+		if (improvePanelType != null) RecordImprovePanel(element);
 	}
 
 	private static bool HitsForeignInterface(Vector2 point)
 	{
-		if (Main.gameMenu || Main.mapFullscreen || MobileJoystickConfig.Instance?.EnableMobileControls != true) return false;
+		if (!HasAnyForeignPanels || Main.gameMenu || Main.mapFullscreen || MobileJoystickConfig.Instance?.EnableMobileControls != true) return false;
 		// Check the latest draws as well so a newly opened panel can own input.
 		foreach (var panel in drawingInterfaces)
 			if (panel.Contains(point)) return true;
 		foreach (var panel in visibleInterfaces)
 			if (panel.Contains(point)) return true;
-		return HitsImprovePanel(drawingImprovePanels, point) || HitsImprovePanel(visibleImprovePanels, point)
-			|| HitsSilkyPanel(drawingSilkyPanels, point) || HitsSilkyPanel(visibleSilkyPanels, point) || HitsLegacyView(point);
+		return (drawingImprovePanels.Count > 0 && HitsImprovePanel(drawingImprovePanels, point))
+			|| (visibleImprovePanels.Count > 0 && HitsImprovePanel(visibleImprovePanels, point))
+			|| (drawingSilkyPanels.Count > 0 && HitsSilkyPanel(drawingSilkyPanels, point))
+			|| (visibleSilkyPanels.Count > 0 && HitsSilkyPanel(visibleSilkyPanels, point))
+			|| ((drawingLegacyBounds.Count > 0 || visibleLegacyBounds.Count > 0) && HitsLegacyView(point));
 	}
 
 	private static bool IsViewportContainer(UIElement element, UIElement root)

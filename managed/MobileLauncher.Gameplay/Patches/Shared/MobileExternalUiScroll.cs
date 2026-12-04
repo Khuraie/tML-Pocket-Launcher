@@ -17,12 +17,12 @@ public sealed partial class MobileExternalUiSystem
 	private static float foreignScrollDragOffset;
 	private static bool foreignPanelTouchActive;
 
-	private static readonly FieldInfo uiScrollbarViewSizeField =
-		typeof(UIScrollbar).GetField("_viewSize", Flags);
-	private static readonly FieldInfo uiScrollbarMaxViewSizeField =
-		typeof(UIScrollbar).GetField("_maxViewSize", Flags);
-	private static readonly MethodInfo uiScrollbarHandleRectMethod =
-		typeof(UIScrollbar).GetMethod("GetHandleRectangle", Flags, null, Type.EmptyTypes, null);
+	private static readonly Func<object, float> uiScrollbarViewSizeGet =
+		CompileFieldGetter<float>(typeof(UIScrollbar).GetField("_viewSize", Flags));
+	private static readonly Func<object, float> uiScrollbarMaxViewSizeGet =
+		CompileFieldGetter<float>(typeof(UIScrollbar).GetField("_maxViewSize", Flags));
+	private static readonly Func<object, Rectangle> uiScrollbarHandleRectGet =
+		CompileZeroArgMethod<Rectangle>(typeof(UIScrollbar).GetMethod("GetHandleRectangle", Flags, null, Type.EmptyTypes, null));
 
 	internal static bool OwnsForeignScrollContact(int id) => foreignScrollFinger >= 0 && foreignScrollFinger == id;
 	internal static bool BlocksWorldClickThrough => foreignScrollFinger >= 0 || foreignPanelTouchActive;
@@ -46,6 +46,14 @@ public sealed partial class MobileExternalUiSystem
 		}
 
 		TouchCollection touches = MobileTouchInput.GetState();
+		if (touches.Count == 0) {
+			foreignScrollFinger = -1;
+			foreignScrollBar = null;
+			return;
+		}
+		if (!HasAnyForeignPanels && foreignScrollFinger < 0) {
+			return;
+		}
 
 		if (foreignScrollFinger >= 0) {
 			bool found = false;
@@ -69,12 +77,12 @@ public sealed partial class MobileExternalUiSystem
 			}
 		}
 
-		if (foreignScrollFinger < 0) {
+		if (foreignScrollFinger < 0 && (drawingInterfaces.Count > 0 || visibleInterfaces.Count > 0)) {
 			foreach (var touch in touches) {
-				if (touch.State != TouchLocationState.Pressed) continue;
+				if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.IsStickFinger(touch.Id)) continue;
 				Vector2 pos = MobileJoystickInput.ScaleTouchPosition(touch.Position);
 				if (!TryFindForeignScrollbar(pos, out UIScrollbar bar, out float scale)) continue;
-				if (!TryReadUiScrollbarMetrics(bar, out float viewPos, out float viewSize, out float maxViewSize, out Rectangle handleRect))
+				if (!TryReadUiScrollbarMetrics(bar, out float viewPos, out float viewSize, out float maxViewSize, out Rectangle handleRect, includeHandleRect: true))
 					continue;
 				foreignScrollFinger = touch.Id;
 				foreignScrollBar = bar;
@@ -92,10 +100,12 @@ public sealed partial class MobileExternalUiSystem
 			}
 		}
 
+		if (!HasAnyForeignPanels) return;
+
 		// Protect Recipe Browser, Boss Checklist, Calamity, and other foreign mod UI panels
 		// from leaking touch taps into world weapon swings / item uses.
 		foreach (var touch in touches) {
-			if (touch.State == TouchLocationState.Invalid) continue;
+			if (touch.State == TouchLocationState.Invalid || MobileJoystickInput.IsStickFinger(touch.Id)) continue;
 			Vector2 pos = MobileJoystickInput.ScaleTouchPosition(touch.Position);
 			if (BlocksInventory(pos)) {
 				foreignPanelTouchActive = true;
@@ -120,7 +130,7 @@ public sealed partial class MobileExternalUiSystem
 	private static void ApplyForeignScrollbarDrag(Vector2 screenPos)
 	{
 		if (foreignScrollBar == null) return;
-		if (!TryReadUiScrollbarMetrics(foreignScrollBar, out _, out float viewSize, out float maxViewSize, out _)) return;
+		if (!TryReadUiScrollbarMetrics(foreignScrollBar, out _, out float viewSize, out float maxViewSize, out _, includeHandleRect: false)) return;
 		CalculatedStyle inner = foreignScrollBar.GetInnerDimensions();
 		if (inner.Height <= 1f) return;
 		Vector2 uiPos = screenPos / foreignScrollScale;
@@ -128,12 +138,12 @@ public sealed partial class MobileExternalUiSystem
 		foreignScrollBar.ViewPosition = MathHelper.Clamp(coord / inner.Height * maxViewSize, 0f, maxViewSize - viewSize);
 	}
 
-	private static bool TryReadUiScrollbarMetrics(UIScrollbar bar, out float viewPos, out float viewSize, out float maxViewSize, out Rectangle handleRect)
+	private static bool TryReadUiScrollbarMetrics(UIScrollbar bar, out float viewPos, out float viewSize, out float maxViewSize, out Rectangle handleRect, bool includeHandleRect = true)
 	{
 		viewPos = bar.ViewPosition;
-		viewSize = uiScrollbarViewSizeField?.GetValue(bar) is float vs ? vs : 0f;
-		maxViewSize = uiScrollbarMaxViewSizeField?.GetValue(bar) is float mvs ? mvs : 0f;
-		handleRect = uiScrollbarHandleRectMethod?.Invoke(bar, null) is Rectangle r ? r : Rectangle.Empty;
+		viewSize = uiScrollbarViewSizeGet != null ? uiScrollbarViewSizeGet(bar) : 0f;
+		maxViewSize = uiScrollbarMaxViewSizeGet != null ? uiScrollbarMaxViewSizeGet(bar) : 0f;
+		handleRect = includeHandleRect && uiScrollbarHandleRectGet != null ? uiScrollbarHandleRectGet(bar) : Rectangle.Empty;
 		return maxViewSize > viewSize + 0.001f;
 	}
 
@@ -172,7 +182,7 @@ public sealed partial class MobileExternalUiSystem
 					const float padY = 8f;
 					if (uiPoint.X >= dims.X - padX && uiPoint.X <= dims.X + dims.Width + padX
 						&& uiPoint.Y >= dims.Y - padY && uiPoint.Y <= dims.Y + dims.Height + padY
-						&& TryReadUiScrollbarMetrics(bar, out _, out _, out _, out _)) {
+						&& TryReadUiScrollbarMetrics(bar, out _, out _, out _, out _, includeHandleRect: false)) {
 						return bar;
 					}
 				}

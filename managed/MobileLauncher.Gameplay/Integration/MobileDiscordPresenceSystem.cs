@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Terraria;
 using Terraria.ID;
@@ -26,7 +25,7 @@ internal sealed class MobileDiscordPresenceSystem : MobileSystem
 
     public override void Load()
     {
-        lastCheckMs = -UpdateIntervalMs;
+        lastCheckMs = Environment.TickCount64 - UpdateIntervalMs;
         lastDetails = string.Empty;
         lastState = string.Empty;
     }
@@ -40,7 +39,7 @@ internal sealed class MobileDiscordPresenceSystem : MobileSystem
     {
         if (Main.dedServ || nativeUnavailable) return;
 
-        long nowMs = Stopwatch.GetTimestamp() * 1000L / Stopwatch.Frequency;
+        long nowMs = Environment.TickCount64;
         if (nowMs - lastCheckMs < UpdateIntervalMs) return;
         lastCheckMs = nowMs;
 
@@ -119,7 +118,7 @@ internal sealed class MobileDiscordPresenceSystem : MobileSystem
 
     private static int CountMultiplayerPlayers()
     {
-        if (Main.netMode != NetmodeID.MultiplayerClient) return 1;
+        if (Main.netMode == NetmodeID.SinglePlayer) return 1;
         int count = 0;
         for (int i = 0; i < Main.maxPlayers; i++) {
             if (Main.player[i]?.active == true) count++;

@@ -13,10 +13,13 @@ internal static class LauncherControlArtwork
 {
 	private readonly record struct SurfaceKey(long RenderId, Point Size, Vector2 Dimensions, int Sector, int Count, bool Pressed);
 	private sealed record Surface(Texture2D Texture, int PixelCount) { internal long LastUsed; }
+	private readonly record struct ModLabelKey(string Text, int Width, int Height);
+	private readonly record struct FittedModLabel(bool TwoLines, string Line1, string Line2, float Scale);
 	private static readonly Dictionary<SurfaceKey, Surface> surfaces = new();
+	private static readonly Dictionary<ModLabelKey, FittedModLabel> modLabelCache = new();
 	private static long useCounter;
 	private static int cachedPixels;
-	internal static void Unload() { foreach (var surface in surfaces.Values) surface.Texture.Dispose(); surfaces.Clear(); cachedPixels = 0; }
+	internal static void Unload() { foreach (var surface in surfaces.Values) surface.Texture.Dispose(); surfaces.Clear(); modLabelCache.Clear(); cachedPixels = 0; }
 	internal static Color ColorValue(JObject data, string key, uint fallback)
 	{
 		uint value = unchecked((uint)(data.Value<long?>(key) ?? fallback));
@@ -126,25 +129,35 @@ internal static class LauncherControlArtwork
 	{
 		if (string.IsNullOrEmpty(text)) return;
 		var font = FontAssets.MouseText.Value;
-		Vector2 area = size * .90f;
-		float Fit(Vector2 measure) => Math.Min(area.X / Math.Max(1, measure.X), area.Y / Math.Max(1, measure.Y));
-		Vector2 measure = font.MeasureString(text);
-		float scale = Fit(measure);
-		if (text.Length > 3 && measure.X * scale > area.X * .99f) {
-			// Split near the middle only if two lines are more legible in this icon.
-			int mid = text.Length / 2;
-			if (char.IsLowSurrogate(text[mid])) mid++;
-			string wrapped = text[..mid].TrimEnd() + "\n" + text[mid..].TrimStart();
-			var two = font.MeasureString(wrapped);
-			float larger = Fit(two);
-			if (larger > scale * 1.12f) {
-				float offset = font.LineSpacing * larger * .5f;
-				Utils.DrawBorderString(batch, text[..mid].TrimEnd(), center - new Vector2(0,offset), color, larger, .5f, .5f);
-				Utils.DrawBorderString(batch, text[mid..].TrimStart(), center + new Vector2(0,offset), color, larger, .5f, .5f);
-				return;
+		var key = new ModLabelKey(text, (int)MathF.Round(size.X), (int)MathF.Round(size.Y));
+		if (!modLabelCache.TryGetValue(key, out FittedModLabel cached)) {
+			Vector2 area = size * .90f;
+			float Fit(Vector2 measure) => Math.Min(area.X / Math.Max(1, measure.X), area.Y / Math.Max(1, measure.Y));
+			Vector2 measure = font.MeasureString(text);
+			float scale = Fit(measure);
+			cached = new FittedModLabel(false, text, null, scale);
+			if (text.Length > 3 && measure.X * scale > area.X * .99f) {
+				// Split near the middle only if two lines are more legible in this icon.
+				int mid = text.Length / 2;
+				if (char.IsLowSurrogate(text[mid])) mid++;
+				string first = text[..mid].TrimEnd();
+				string second = text[mid..].TrimStart();
+				var two = font.MeasureString(first + "\n" + second);
+				float larger = Fit(two);
+				if (larger > scale * 1.12f) {
+					cached = new FittedModLabel(true, first, second, larger);
+				}
 			}
+			if (modLabelCache.Count >= 256) modLabelCache.Clear();
+			modLabelCache[key] = cached;
 		}
-		Utils.DrawBorderString(batch, text, center, color, scale, .5f, .5f);
+		if (cached.TwoLines) {
+			float offset = font.LineSpacing * cached.Scale * .5f;
+			Utils.DrawBorderString(batch, cached.Line1, center - new Vector2(0, offset), color, cached.Scale, .5f, .5f);
+			Utils.DrawBorderString(batch, cached.Line2, center + new Vector2(0, offset), color, cached.Scale, .5f, .5f);
+			return;
+		}
+		Utils.DrawBorderString(batch, cached.Line1, center, color, cached.Scale, .5f, .5f);
 	}
 
 	internal static void Draw(SpriteBatch batch, MobileControlButton button, Color color, bool selected = false, bool hideLabel = false)
@@ -193,11 +206,11 @@ internal static class LauncherControlArtwork
 				Surface highlight = SurfaceFor(data, fullDimensions, sector: gesture.Sector, count: count);
 				Sprite(batch, highlight.Texture, center, expanded, rotation, ColorValue(data.Data, "selectedColor", 0x99FFFFFF));
 			}
-			JArray sectors = (JArray)data.Data["sectors"];
+			var sectors = data.Data["sectors"] as JArray;
 			for (int i = 0; i < count; i++) {
 				Vector2 direction = Vector2.Transform(Direction(i, count), Matrix.CreateRotationZ(MathHelper.ToRadians(rotation)));
 				Vector2 position = center + direction * Math.Min(expanded.X, expanded.Y) * .36f;
-				if (i < sectors.Count) Label(batch, sectors[i].Value<string>("label") ?? (i + 1).ToString(), position, dimensions * .7f, color);
+				if (sectors != null && i < sectors.Count) Label(batch, sectors[i].Value<string>("label") ?? (i + 1).ToString(), position, dimensions * .7f, color);
 				if (data.Flag("showDividers", true)) {
 					float angle = (i + .5f) * MathHelper.TwoPi / count + MathHelper.ToRadians(rotation) - MathHelper.PiOver2;
 					batch.Draw(TextureAssets.MagicPixel.Value, center, null, ColorValue(data.Data, "dividerColor", 0x66FFFFFF), angle, Vector2.Zero,

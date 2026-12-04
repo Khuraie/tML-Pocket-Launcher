@@ -284,12 +284,16 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 		}
 		else if (stealth < 0 && !layers.Exists(layer => layer.Name == "Vanilla: Mouse Text")) {
 			// Calamity uses Mouse Text as its insertion anchor; UI mods can replace it.
-			layers.Insert(controls + 1, new LegacyGameInterfaceLayer("Stealth UI", () => {
-				drawStealth(Main.spriteBatch, Main.LocalPlayer);
-				return true;
-			}, InterfaceScaleType.None));
+			layers.Insert(controls + 1, GetStealthUiLayer());
 		}
 	}
+
+	private LegacyGameInterfaceLayer stealthUiLayer;
+
+	private LegacyGameInterfaceLayer GetStealthUiLayer() => stealthUiLayer ??= new LegacyGameInterfaceLayer("Stealth UI", () => {
+		drawStealth?.Invoke(Main.spriteBatch, Main.LocalPlayer);
+		return true;
+	}, InterfaceScaleType.None);
 
 	private static void SetDifficultyLayout(Vector2 center, float scale)
 	{

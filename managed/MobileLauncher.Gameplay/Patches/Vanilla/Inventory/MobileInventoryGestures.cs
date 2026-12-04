@@ -468,8 +468,7 @@ public partial class MobileInventorySystem
 			if (queryBounds.IsEmpty) queryBounds = MobileExternalUiSystem.MagicStorageDropBounds(pointer);
 			if (!queryBounds.IsEmpty) Border(queryBounds, Color.Gold);
 			else DrawTrashDropPreview();
-			preview = dragItem.Clone();
-			if (dragAmount > 0) preview.stack = dragAmount;
+			preview = dragItem;
 			position = pointer;
 		}
 		else if (previewMagicOut) {
@@ -494,11 +493,16 @@ public partial class MobileInventorySystem
 		r.X = (int)position.X - r.Width / 2;
 		r.Y = (int)position.Y - ((previewDrag || previewMagicOut) ? r.Height / 2 : r.Height);
 		float previousScale = Main.inventoryScale;
+		int savedStack = preview.stack;
 		try {
+			if (previewDrag && dragAmount > 0) preview.stack = dragAmount;
 			SetSlotScale(r);
 			MobileItemDrawing.DrawSlot(Main.spriteBatch, ref preview, ItemSlot.Context.ChatItem, r.TopLeft());
 		}
-		finally { Main.inventoryScale = previousScale; }
+		finally {
+			preview.stack = savedStack;
+			Main.inventoryScale = previousScale;
+		}
 	}
 
 	private bool IsWorldDropPosition(Vector2 position)
@@ -538,11 +542,15 @@ public partial class MobileInventorySystem
 	private void DrawSplitPreview(InventoryElement element, int amount)
 	{
 		Rectangle r = element;
-		Item preview = splitItem.Clone();
-		preview.stack = amount;
-		SetSlotScale(r);
-		if (!DrawElement(element, Color.White * .86f, "Slot")) InventorySurface(r, "Slot", Color.White * .86f);
-		MobileItemDrawing.DrawSlot(Main.spriteBatch, ref preview, 14, r.TopLeft());
+		Item preview = splitItem;
+		int savedStack = preview.stack;
+		try {
+			preview.stack = amount;
+			SetSlotScale(r);
+			if (!DrawElement(element, Color.White * .86f, "Slot")) InventorySurface(r, "Slot", Color.White * .86f);
+			MobileItemDrawing.DrawSlot(Main.spriteBatch, ref preview, 14, r.TopLeft());
+		}
+		finally { preview.stack = savedStack; }
 	}
 
 	private void CommitInventoryDrag(InventoryGestureSlot target)
