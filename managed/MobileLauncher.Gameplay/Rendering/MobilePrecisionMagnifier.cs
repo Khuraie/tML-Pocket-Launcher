@@ -101,6 +101,7 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		if (!MobileWorldInteraction.ShowMagnifier) return;
 		int index = layers.FindIndex(layer => layer.Name == "Vanilla: Cursor");
 		precisionLensLayer ??= new LegacyGameInterfaceLayer("MobileJoystick: Precision Lens", DrawLens, InterfaceScaleType.None);
+		precisionLensLayer.Active = true;
 		layers.Insert(index < 0 ? layers.Count : index, precisionLensLayer);
 	}
 

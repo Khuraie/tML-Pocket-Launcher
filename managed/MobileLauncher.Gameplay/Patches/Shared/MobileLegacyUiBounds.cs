@@ -43,7 +43,7 @@ public sealed partial class MobileExternalUiSystem
 			Visible = CompilePropertyGetter<bool>(type.GetProperty("Visible")),
 			OverridesMouse = CompilePropertyGetter<bool>(type.GetProperty("OverridesMouse")),
 			Children = CompileFieldGetter<IEnumerable>(type.GetField("children")),
-			InParent = CompileZeroArgMethod<bool>(type.GetMethod("InParent", Flags))
+			InParent = CompileZeroArgMethod<bool>(type.GetMethod("InParent", Flags, null, Type.EmptyTypes, null))
 		};
 		if (api.Position != null && api.Origin != null && api.Width != null && api.Height != null
 			&& api.Visible != null && api.OverridesMouse != null && api.Children != null) legacyViews.Add(api);

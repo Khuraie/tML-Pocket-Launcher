@@ -31,7 +31,8 @@ internal static class MobileTouchInput
     private static readonly List<int> scratchStaleIds = new(8);
     private static readonly TouchCollection emptyTouches = new(Array.Empty<TouchLocation>());
     private static readonly TouchLocation[][] pooledTouchArrays = new TouchLocation[17][];
-    private static Func<bool> hardwareMouseActive;
+    private static Func<long> hardwareMouseSeq;
+    private static long lastHardwareMouseSeq = -1;
     private static int pendingEdges;
     private static TouchCollection cached;
     private static bool sampled;
@@ -73,7 +74,8 @@ internal static class MobileTouchInput
     {
         AppContext.SetData("MobileLauncher.KeyboardFinger", null);
         AppContext.SetData("MobileLauncher.FpsFinger", null);
-        hardwareMouseActive = null;
+        hardwareMouseSeq = null;
+        lastHardwareMouseSeq = -1;
         MobileTrackpad.Reset();
         updateHook?.Dispose(); eventHook?.Dispose();
         updateHook = eventHook = null;
@@ -95,6 +97,7 @@ internal static class MobileTouchInput
         contactIds.Clear(); nextContactId = 0; UsingTouch = false;
         SetKeyboardMouseActive(false);
         mouseBaselineReady = false;
+        lastHardwareMouseSeq = -1;
         suppressMouseUntilRelease = false;
         hudFingerThisSample = null;
         keyboardFingers.Clear();
@@ -259,9 +262,15 @@ internal static class MobileTouchInput
             for (int i = 0; i < scratchStaleIds.Count; i++) contactIds.Remove(scratchStaleIds[i]);
         }
         bool hardwareMouseEvent = false;
-        hardwareMouseActive ??= AppContext.GetData("MobileLauncher.HardwareMouseActive") as Func<bool>;
-        if (hardwareMouseActive != null) {
-            hardwareMouseEvent = !MobileTrackpad.Enabled && hardwareMouseActive();
+        hardwareMouseSeq ??= AppContext.GetData("MobileLauncher.HardwareMouseSeq") as Func<long>;
+        if (hardwareMouseSeq != null) {
+            long seq = hardwareMouseSeq();
+            if (lastHardwareMouseSeq < 0) {
+                lastHardwareMouseSeq = seq;
+            } else {
+                hardwareMouseEvent = !MobileTrackpad.Enabled && seq != lastHardwareMouseSeq;
+                lastHardwareMouseSeq = seq;
+            }
         } else {
             var mouse = PlayerInput.MouseInfo;
             Point mousePosition = new(mouse.X, mouse.Y);
