@@ -460,14 +460,21 @@ object AndroidBridge {
     @JvmStatic
     fun openUrl(url: String): Int {
         val activity = currentActivity() ?: return -1
-        return try {
-            activity.runOnUiThread {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            }
-            0
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return -1
+        val intent = try {
+            Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
         } catch (_: Exception) {
-            -1
+            return -1
         }
+        activity.runOnUiThread {
+            try {
+                activity.startActivity(intent)
+            } catch (failure: Exception) {
+                Log.w("tMLPocketBridge", "Failed to open URL", failure)
+            }
+        }
+        return 0
     }
 
     @JvmStatic

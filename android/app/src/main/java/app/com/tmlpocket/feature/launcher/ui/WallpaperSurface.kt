@@ -136,7 +136,11 @@ internal class WallpaperSurface(
 
     fun start() {
         playingRequested = true
-        if (prepared) player?.start()
+        if (prepared) {
+            player?.start()
+        } else if (player == null) {
+            surfaceTexture?.takeIf { isAvailable }?.let(::preparePlayer)
+        }
     }
 
     fun pause() {
@@ -171,6 +175,11 @@ internal class WallpaperSurface(
     }
 
     fun stopPlayback() {
+        playingRequested = false
+        releasePlayer()
+    }
+
+    private fun releasePlayer() {
         prepared = false
         player?.release()
         player = null
@@ -178,7 +187,8 @@ internal class WallpaperSurface(
         output = null
     }
 
-    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {
+    private fun preparePlayer(texture: SurfaceTexture) {
+        releasePlayer()
         try {
             output = Surface(texture)
             val media = MediaPlayer()
@@ -214,6 +224,10 @@ internal class WallpaperSurface(
         } catch (_: Exception) {
             failure(MediaPlayer.MEDIA_ERROR_UNKNOWN, 0)
         }
+    }
+
+    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {
+        preparePlayer(texture)
     }
 
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, w: Int, h: Int) = resetCrop()

@@ -119,7 +119,12 @@ class GameActivity : SDLActivity() {
         // Present a focusable window before Android waits for the first SDL buffer.
         mSurface.visibility = View.INVISIBLE
         mSurface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGameWindowVisibility() }
-        if (LauncherSettings(this).read().optBoolean("highRefreshRate", true)) {
+        val launcherSettings = LauncherSettings(this)
+        val preferences = launcherSettings.read()
+        val wantHighRefresh = preferences.optBoolean("highRefreshRate", true).also {
+            highRefreshRateEnabled = it
+        }
+        if (wantHighRefresh) {
             mSurface.holder.addCallback(object : android.view.SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: android.view.SurfaceHolder) = requestHighRefresh()
                 override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) = requestHighRefresh()
@@ -128,7 +133,7 @@ class GameActivity : SDLActivity() {
             requestHighRefresh()
         }
         toolsOverlay = GameToolsOverlay(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
-        val strings = LauncherSettings(this).localizedContext()
+        val strings = launcherSettings.localizedContext(preferences)
         updateStartupStatus(strings.getString(R.string.launch_prepare), -1)
         AndroidBridge.attach(this)
         bridgeAttached = true

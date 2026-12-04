@@ -34,18 +34,27 @@ export function diagnoseCrashReport(
     (/信号:\s*SIGKILL/.test(reportText) && peakMib >= 1800);
 
   if (isOom) {
+    const activeRenderer = preferences?.rendererPlugin || 'native';
+    const astcSupported = activeRenderer === 'native' || activeRenderer === 'vulkan';
     const alreadyOptimized =
-      preferences?.textureMemorySaving === true && preferences?.managedMemoryMode === 'aggressive';
+      astcSupported &&
+      preferences?.textureMemorySaving === true &&
+      preferences?.managedMemoryMode === 'aggressive';
+    const needsRendererSwitch = !astcSupported;
     return {
       kind: 'oom',
       titleKey: '检测到内存不足（OOM）',
       summaryKey: peakMib > 0
         ? alreadyOptimized
           ? '游戏进程在占用约 {peakMib} MiB 时被系统回收。已开启低内存优化，建议关闭部分大型模组或后台应用。'
-          : '游戏进程在占用约 {peakMib} MiB 时被系统回收。开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。'
+          : needsRendererSwitch
+            ? '游戏进程在占用约 {peakMib} MiB 时被系统回收。当前渲染器不支持 ASTC，切回 OpenGL ES 3 并开启纹理压缩与激进内存回收可大幅降低闪退。'
+            : '游戏进程在占用约 {peakMib} MiB 时被系统回收。开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。'
         : alreadyOptimized
           ? '游戏进程因系统内存不足退出。已开启低内存优化，建议关闭部分大型模组或后台应用。'
-          : '游戏进程因系统内存不足退出。开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。',
+          : needsRendererSwitch
+            ? '游戏进程因系统内存不足退出。当前渲染器不支持 ASTC，切回 OpenGL ES 3 并开启纹理压缩与激进内存回收可大幅降低闪退。'
+            : '游戏进程因系统内存不足退出。开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。',
       summaryVars: peakMib > 0 ? { peakMib } : undefined,
       action: alreadyOptimized
         ? {

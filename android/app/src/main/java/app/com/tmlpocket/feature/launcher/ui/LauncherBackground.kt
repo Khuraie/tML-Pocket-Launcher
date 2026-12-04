@@ -276,8 +276,12 @@ internal fun LauncherBackground(ui: LauncherUi) {
                             androidx.activity.compose.LocalActivity.current as ComponentActivity
                         DisposableEffect(player, activity) {
                             val observer = LifecycleEventObserver { _, event ->
-                                if (event == Lifecycle.Event.ON_RESUME) player.start()
-                                if (event == Lifecycle.Event.ON_PAUSE) player.pause()
+                                when (event) {
+                                    Lifecycle.Event.ON_RESUME -> player.start()
+                                    Lifecycle.Event.ON_PAUSE -> player.pause()
+                                    Lifecycle.Event.ON_STOP -> player.stopPlayback()
+                                    else -> Unit
+                                }
                             }
                             activity.lifecycle.addObserver(observer)
                             onDispose {

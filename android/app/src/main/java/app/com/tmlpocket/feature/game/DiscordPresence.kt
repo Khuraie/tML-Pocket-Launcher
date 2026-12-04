@@ -31,69 +31,80 @@ object DiscordPresence {
     private const val FLUSH_STEP_MS = 50L
     private const val FLUSH_TIMEOUT_MS = 800L
 
+    private val lifecycleLock = Any()
     private var thread: HandlerThread? = null
-    private var handler: Handler? = null
+    @Volatile private var handler: Handler? = null
     private var defaultDetails = ""
     private var defaultState = ""
     private var details = ""
     private var state = ""
     private var startedAt = 0L
     private var lastLiveUpdateElapsedMs = 0L
-    private var hidden = false
+    private var pendingDetails: String? = null
+    private var pendingState: String? = null
+    private var pendingResetTimestamp = false
+    private var pendingLiveRunnable: Runnable? = null
+    @Volatile private var hidden = false
 
     fun start(activity: Activity, tmlVersion: String?) {
-        if (handler != null) return
         if (BuildConfig.DISCORD_APP_ID == 0L) return
-        if (!LauncherSettings(activity).read().optBoolean("discordPresence", true)) return
+        synchronized(lifecycleLock) {
+            if (handler != null) return
+            if (!LauncherSettings(activity).read().optBoolean("discordPresence", true)) return
 
-        val initClass = runCatching {
-            Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
-        }.getOrNull() ?: run {
-            Log.i(TAG, "Discord Social SDK AAR is not bundled in this build")
-            return
-        }
-        val linked = runCatching {
-            initClass.getMethod("setEngineActivity", Activity::class.java).invoke(null, activity)
-        }
-        if (linked.isFailure) {
-            Log.w(TAG, "Discord Social SDK init failed", linked.exceptionOrNull())
-            return
-        }
-
-        val appContext = activity.applicationContext
-        val versionLabel = tmlVersion?.trim().orEmpty()
-        defaultDetails = if (versionLabel.isNotEmpty()) "tModLoader $versionLabel" else "tModLoader"
-        details = defaultDetails
-        startedAt = System.currentTimeMillis()
-        lastLiveUpdateElapsedMs = 0L
-        hidden = false
-
-        val worker = HandlerThread("tMLPocketDiscord").also { it.start() }
-        val h = Handler(worker.looper)
-        thread = worker
-        handler = h
-
-        h.post {
-            if (!nativeStart(BuildConfig.DISCORD_APP_ID)) {
-                stop()
-                return@post
+            val initClass = runCatching {
+                Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
+            }.getOrNull() ?: run {
+                Log.i(TAG, "Discord Social SDK AAR is not bundled in this build")
+                return
             }
-            defaultState = formatModsLine(readEnabledMods(appContext))
-            state = defaultState
-            nativeUpdate(
-                APP_NAME,
-                details,
-                state,
-                BuildConfig.DISCORD_LARGE_IMAGE,
-                APP_NAME,
-                startedAt,
-            )
-            h.post(object : Runnable {
-                override fun run() {
-                    nativeRunCallbacks()
-                    h.postDelayed(this, CALLBACK_INTERVAL_MS)
+            val linked = runCatching {
+                initClass.getMethod("setEngineActivity", Activity::class.java).invoke(null, activity)
+            }
+            if (linked.isFailure) {
+                Log.w(TAG, "Discord Social SDK init failed", linked.exceptionOrNull())
+                return
+            }
+
+            val appContext = activity.applicationContext
+            val versionLabel = tmlVersion?.trim().orEmpty()
+            defaultDetails = if (versionLabel.isNotEmpty()) "tModLoader $versionLabel" else "tModLoader"
+            details = defaultDetails
+            startedAt = System.currentTimeMillis()
+            lastLiveUpdateElapsedMs = 0L
+            pendingDetails = null
+            pendingState = null
+            pendingResetTimestamp = false
+            pendingLiveRunnable = null
+            hidden = false
+
+            val worker = HandlerThread("tMLPocketDiscord").also { it.start() }
+            val h = Handler(worker.looper)
+            thread = worker
+            handler = h
+
+            h.post {
+                if (!nativeStart(BuildConfig.DISCORD_APP_ID)) {
+                    stop()
+                    return@post
                 }
-            })
+                defaultState = formatModsLine(readEnabledMods(appContext))
+                state = defaultState
+                nativeUpdate(
+                    APP_NAME,
+                    details,
+                    state,
+                    BuildConfig.DISCORD_LARGE_IMAGE,
+                    APP_NAME,
+                    startedAt,
+                )
+                h.post(object : Runnable {
+                    override fun run() {
+                        nativeRunCallbacks()
+                        h.postDelayed(this, CALLBACK_INTERVAL_MS)
+                    }
+                })
+            }
         }
     }
 
@@ -120,7 +131,7 @@ object DiscordPresence {
         h.post { nativeClear() }
     }
 
-    /** Updates live gameplay details/state from MobileLauncher.Gameplay (throttled on worker thread). */
+    /** Updates live gameplay details/state from MobileLauncher.Gameplay (throttled & coalesced on worker thread). */
     fun updateLive(liveDetails: String, liveState: String, resetTimestamp: Boolean = false) {
         val h = handler ?: return
         val cleanDetails = liveDetails.trim().take(MAX_FIELD_LENGTH)
@@ -128,36 +139,73 @@ object DiscordPresence {
         h.post {
             val nextDetails = cleanDetails.ifEmpty { defaultDetails }
             val nextState = cleanState.ifEmpty { defaultState }
-            if (!resetTimestamp && nextDetails == details && nextState == state) return@post
+            if (!resetTimestamp && pendingLiveRunnable == null && nextDetails == details && nextState == state) return@post
             val now = SystemClock.elapsedRealtime()
-            if (!resetTimestamp && lastLiveUpdateElapsedMs != 0L && now - lastLiveUpdateElapsedMs < LIVE_UPDATE_MIN_INTERVAL_MS) {
+            val remainingMs = if (lastLiveUpdateElapsedMs == 0L) 0L
+            else LIVE_UPDATE_MIN_INTERVAL_MS - (now - lastLiveUpdateElapsedMs)
+            if (!resetTimestamp && remainingMs > 0L) {
+                pendingDetails = nextDetails
+                pendingState = nextState
+                if (pendingLiveRunnable == null) {
+                    val flush = Runnable {
+                        pendingLiveRunnable = null
+                        val flushedDetails = pendingDetails ?: return@Runnable
+                        val flushedState = pendingState ?: return@Runnable
+                        val flushedReset = pendingResetTimestamp
+                        pendingDetails = null
+                        pendingState = null
+                        pendingResetTimestamp = false
+                        applyLiveUpdate(flushedDetails, flushedState, flushedReset, SystemClock.elapsedRealtime())
+                    }
+                    pendingLiveRunnable = flush
+                    h.postDelayed(flush, remainingMs)
+                }
                 return@post
             }
-            details = nextDetails
-            state = nextState
-            if (resetTimestamp) startedAt = System.currentTimeMillis()
-            lastLiveUpdateElapsedMs = now
-            if (!hidden) {
-                nativeUpdate(
-                    APP_NAME,
-                    details,
-                    state,
-                    BuildConfig.DISCORD_LARGE_IMAGE,
-                    APP_NAME,
-                    startedAt,
-                )
-            }
+            pendingLiveRunnable?.let { h.removeCallbacks(it) }
+            pendingLiveRunnable = null
+            pendingDetails = null
+            pendingState = null
+            pendingResetTimestamp = false
+            applyLiveUpdate(nextDetails, nextState, resetTimestamp, now)
+        }
+    }
+
+    private fun applyLiveUpdate(nextDetails: String, nextState: String, resetTimestamp: Boolean, now: Long) {
+        if (!resetTimestamp && nextDetails == details && nextState == state) return
+        details = nextDetails
+        state = nextState
+        if (resetTimestamp) startedAt = System.currentTimeMillis()
+        lastLiveUpdateElapsedMs = now
+        if (!hidden) {
+            nativeUpdate(
+                APP_NAME,
+                details,
+                state,
+                BuildConfig.DISCORD_LARGE_IMAGE,
+                APP_NAME,
+                startedAt,
+            )
         }
     }
 
     fun stop(then: () -> Unit = {}) {
-        val h = handler ?: return then()
-        handler = null
+        val (h, worker) = synchronized(lifecycleLock) {
+            val current = handler ?: return then()
+            val currentThread = thread
+            handler = null
+            thread = null
+            current to currentThread
+        }
         h.removeCallbacksAndMessages(null)
         val main = Handler(Looper.getMainLooper())
         val done = AtomicBoolean(false)
         val finish = Runnable { if (done.compareAndSet(false, true)) then() }
         h.post {
+            pendingLiveRunnable = null
+            pendingDetails = null
+            pendingState = null
+            pendingResetTimestamp = false
             nativeClear()
             repeat(FLUSH_ROUNDS) {
                 nativeRunCallbacks()
@@ -166,8 +214,7 @@ object DiscordPresence {
             main.post(finish)
         }
         main.postDelayed(finish, FLUSH_TIMEOUT_MS)
-        thread?.quitSafely()
-        thread = null
+        worker?.quitSafely()
     }
 
     private fun readEnabledMods(context: Context): List<String> = runCatching {

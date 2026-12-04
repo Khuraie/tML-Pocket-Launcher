@@ -69,10 +69,13 @@ private fun diagnose(ui: LauncherUi, report: String): Advice? {
     val peak = maxOf(memory("RSS"), memory("PSS"))
     if (match("系统内存不足|REASON_LOW_MEMORY|OutOfMemoryException|OutOfMemoryError") != null ||
         (peak >= 1800 && match("""信号:\s*SIGKILL""") != null)) {
-        val optimized = prefs.optBoolean("textureMemorySaving") && prefs.optString("managedMemoryMode") == "aggressive"
+        val activeRenderer = prefs.optString("rendererPlugin", "native").ifBlank { "native" }
+        val astcSupported = activeRenderer in setOf("native", "vulkan")
+        val optimized = astcSupported && prefs.optBoolean("textureMemorySaving") && prefs.optString("managedMemoryMode") == "aggressive"
         val prefix = if (peak > 0) "游戏进程在占用约 {peakMib} MiB 时被系统回收。" else "游戏进程因系统内存不足退出。"
         val suffix = if (optimized) "已开启低内存优化，建议关闭部分大型模组或后台应用。"
-            else "开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。"
+            else if (astcSupported) "开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。"
+            else "当前渲染器不支持 ASTC，切回 OpenGL ES 3 并开启纹理压缩与激进内存回收可大幅降低闪退。"
         return Advice("检测到内存不足（OOM）", ui.t(prefix + suffix).replace("{peakMib}", peak.toString()), if (optimized) Remedy.Mods else Remedy.Memory)
     }
     if (match("无法创建运行时暂存目录|无法创建启动器暂存目录|ENOSPC|No space left on device") != null)

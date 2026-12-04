@@ -224,7 +224,7 @@ export class LiquidGlassElement extends Base {
       if (!(width > 0 && height > 0)) return;
       this.#size = {width, height};
     }
-    const dpr = Math.min(4, Math.max(1, globalThis.devicePixelRatio || 1));
+    const dpr = Math.min(2, Math.max(1, globalThis.devicePixelRatio || 1));
     const dark = isDark(attrs.scheme, this.#queries?.dark?.matches);
     const style = resolveStyle(attrs.variant, dark);
     const radius = cornerRadius(attrs, width, height);

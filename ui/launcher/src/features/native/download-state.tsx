@@ -69,7 +69,7 @@ interface DownloadsContextValue {
 }
 const DownloadsContext = createContext<DownloadsContextValue | null>(null);
 const STORAGE_KEY = 'tml-pocket-downloads-v1';
-const TASK_LIMIT = 50;
+const TASK_LIMIT = 200;
 const statuses = ['queued', 'running', 'paused', 'completed', 'failed', 'cancelled'];
 const methods = ['download', 'store.steam.download', 'store.gog.download', 'workshop.download'];
 

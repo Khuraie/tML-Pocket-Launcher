@@ -148,19 +148,25 @@ class MainActivity : ComponentActivity() {
             crashCheckPending || pendingCrash != null) return
         crashCheckPending = true
         crashWorker.execute {
-            // ActivityManager publishes native exit details asynchronously.
-            Thread.sleep(1500)
-            val report = runCatching { GameCrashReports.collect(applicationContext) }
-                .onFailure { Log.e("tMLPocketLauncher", "Could not collect game crash report", it) }
-                .getOrNull()
+            val outcome = if (!GameCrashReports.hasPendingSession(applicationContext)) {
+                GameCrashReports.CollectResult.NoPendingSession
+            } else {
+                // ActivityManager publishes native exit details asynchronously.
+                Thread.sleep(1500)
+                runCatching { GameCrashReports.collectResult(applicationContext) }
+                    .onFailure { Log.e("tMLPocketLauncher", "Could not collect game crash report", it) }
+                    .getOrDefault(GameCrashReports.CollectResult.NoPendingSession)
+            }
             runOnUiThread {
                 crashCheckPending = false
                 if (isDestroyed || isFinishing || !hasWindowFocus()) return@runOnUiThread
-                if (report == null) {
-                    if (retries > 0) window.decorView.postDelayed({ checkGameCrash(retries - 1) }, 1500)
-                    return@runOnUiThread
+                when (outcome) {
+                    is GameCrashReports.CollectResult.Found -> pendingCrash = outcome.report
+                    is GameCrashReports.CollectResult.PendingExitInfo -> {
+                        if (retries > 0) window.decorView.postDelayed({ checkGameCrash(retries - 1) }, 1500)
+                    }
+                    GameCrashReports.CollectResult.NoPendingSession -> Unit
                 }
-                pendingCrash = report
             }
         }
     }

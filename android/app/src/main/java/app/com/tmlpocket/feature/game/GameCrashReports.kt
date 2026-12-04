@@ -165,18 +165,32 @@ internal object GameCrashReports {
         write(File(directory(context, session), "handled"), "shown")
     }
 
-    /** Called on a launcher worker, including after the launcher itself was recreated. */
-    fun collect(context: Context): Report? {
+    sealed class CollectResult {
+        data object NoPendingSession : CollectResult()
+        data object PendingExitInfo : CollectResult()
+        data class Found(val report: Report) : CollectResult()
+    }
+
+    fun hasPendingSession(context: Context): Boolean {
         val session = read(File(root(context), "current")).trim()
-        if (session.isBlank()) return null
+        if (session.isBlank()) return false
+        return !File(directory(context, session), "handled").exists()
+    }
+
+    /** Called on a launcher worker, including after the launcher itself was recreated. */
+    fun collect(context: Context): Report? = (collectResult(context) as? CollectResult.Found)?.report
+
+    fun collectResult(context: Context): CollectResult {
+        val session = read(File(root(context), "current")).trim()
+        if (session.isBlank()) return CollectResult.NoPendingSession
         val folder = directory(context, session)
-        if (File(folder, "handled").exists()) return null
+        if (File(folder, "handled").exists()) return CollectResult.NoPendingSession
         val metadata = JSONObject(read(File(folder, "session.json")))
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         if (manager.runningAppProcesses?.any { it.processName == "${context.packageName}:game" } == true)
-            return null
+            return CollectResult.PendingExitInfo
         // Give ActivityManager time to publish exit info and avoid racing a new Activity launch.
-        if (System.currentTimeMillis() - metadata.getLong("started") < 3000) return null
+        if (System.currentTimeMillis() - metadata.getLong("started") < 3000) return CollectResult.PendingExitInfo
         val process = read(File(folder, "process.json")).takeIf { it.isNotBlank() }?.let(::JSONObject)
         val pid = process?.optInt("pid") ?: 0
         val exit = if (Build.VERSION.SDK_INT >= 30) runCatching {
@@ -199,7 +213,7 @@ internal object GameCrashReports {
             (expectedStop || File(folder, "normal-exit").exists())) {
             handled(context, session)
             if (capturedSession == session) stopCapture()
-            return null
+            return CollectResult.NoPendingSession
         }
         val gamePid = if (Build.VERSION.SDK_INT >= 30 && exit != null) exit.pid else pid
         val summary = buildString {
@@ -220,7 +234,11 @@ internal object GameCrashReports {
                     else -> "系统退出原因 ${exit.reason}"
                 }
                 appendLine("$reason；状态/信号: ${exit.status}")
-                if (exit.reason == ApplicationExitInfo.REASON_LOW_MEMORY) {
+                if (exit.reason in setOf(
+                        ApplicationExitInfo.REASON_LOW_MEMORY,
+                        ApplicationExitInfo.REASON_SIGNALED,
+                        ApplicationExitInfo.REASON_OTHER,
+                    )) {
                     if (exit.pss > 0) appendLine("系统最近采样的进程 PSS: ${exit.pss / 1024} MiB")
                     if (exit.rss > 0) appendLine("系统最近采样的进程 RSS: ${exit.rss / 1024} MiB")
                 }
@@ -278,7 +296,7 @@ internal object GameCrashReports {
         write(File(folder, "report.log"), summary)
         if (capturedSession == session) stopCapture()
         Log.e(TAG, "Game process exited unexpectedly; pid=$pid; report=${folder.absolutePath}")
-        return Report(session, summary)
+        return CollectResult.Found(Report(session, summary))
     }
 
     fun mostRecentReport(context: Context): String =

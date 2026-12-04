@@ -84,7 +84,7 @@ internal class LauncherController(private val context: Context) {
         AndroidRendererPluginPackageSource(context),
         RendererPluginAssetStager(File(context.filesDir, "renderers")),
         android.os.Build.VERSION.SDK_INT,
-        android.os.Build.SUPPORTED_ABIS.toList(),
+        RendererPluginRepository.processAbis(),
     )
     private var cancellation = AtomicBoolean(false)
     @Volatile private var closed = false
@@ -111,6 +111,7 @@ internal class LauncherController(private val context: Context) {
     private var lastProgressNanos = 0L
     private var storeState = JSONObject()
     @Volatile private var rendererOptions = emptyList<RendererPluginOption>()
+    @Volatile private var cachedPreferences: JSONObject? = null
     private val deviceTotalRamMiB: Long by lazy {
         runCatching {
             val am = context.getSystemService(ActivityManager::class.java) ?: return@runCatching 0L
@@ -120,8 +121,13 @@ internal class LauncherController(private val context: Context) {
         }.getOrDefault(0L)
     }
 
-    fun snapshot(): JSONObject =
-        JSONObject(data.toString())
+    private fun currentPreferences(): JSONObject =
+        cachedPreferences ?: settings.read().also { cachedPreferences = it }
+
+    fun snapshot(): JSONObject {
+        val result = JSONObject()
+        for (key in data.keys()) result.put(key, data.get(key))
+        return result
             .put("releaseSource", client.source.label)
             .put("systemLocale", context.resources.configuration.locales[0].toLanguageTag())
             .put("busy", busy)
@@ -135,11 +141,12 @@ internal class LauncherController(private val context: Context) {
             .put("downloadCanPause", busy && method == "download" && downloadCanPause)
             .put("launchStage", launchStage ?: JSONObject.NULL)
             .put("storageGranted", gameStorage.granted)
-            .put("preferences", settings.read())
+            .put("preferences", currentPreferences())
             .put("dotnetRuntimes", JSONArray(DotnetRuntime.supported.map { it.major }))
             .put("renderers", rendererOptionsJson())
             .put("deviceTotalRamMiB", deviceTotalRamMiB)
             .put("protocol", 1)
+    }
 
     fun gameHandedOff() {
         handedOff = true
@@ -149,16 +156,19 @@ internal class LauncherController(private val context: Context) {
         handedOff = false
         emit()
         val instance = data.optString("activeInstance")
-        if (closed || busy || instance.isEmpty()) return
+        if (closed || busy) return
         worker.execute {
-            val installed = runCatching { mods.list() }.onFailure {
+            val freshPrefs = runCatching { settings.read() }.getOrNull()
+            val installed = if (instance.isEmpty()) null else runCatching { mods.list() }.onFailure {
                 Log.w("tMLPocketLauncher", "Could not refresh installed mods on resume", it)
-            }.getOrNull() ?: return@execute
+            }.getOrNull()
             main.post {
-                if (!closed && !busy && data.optString("activeInstance") == instance) {
+                if (closed) return@post
+                if (freshPrefs != null) cachedPreferences = freshPrefs
+                if (!busy && installed != null && data.optString("activeInstance") == instance) {
                     data.put("mods", installed)
-                    emit()
                 }
+                if (freshPrefs != null || installed != null) emit()
             }
         }
     }
@@ -330,7 +340,7 @@ internal class LauncherController(private val context: Context) {
                             "所选渲染器不可用，请刷新渲染器列表"
                         }
                     }
-                    settings.save(patch)
+                    settings.save(patch).also { cachedPreferences = it }
                 })
                 emit()
                 return
@@ -1062,9 +1072,10 @@ internal class LauncherController(private val context: Context) {
             migratedTouchMod = userData
         }
         val packages = installer.launcherStatus(instances.versionId())
+        val preferences = settings.read().also { cachedPreferences = it }
         val runtime =
             runCatching {
-                    context.assets.open(DotnetRuntime.select(settings.read().optString("dotnetRuntime")).archive).close()
+                    context.assets.open(DotnetRuntime.select(preferences.optString("dotnetRuntime")).archive).close()
                     context.assets.open("launcher/manifest.json").close()
                     true
                 }

@@ -99,9 +99,24 @@ object RendererPluginDescriptorParser {
             }
             RendererPluginLibrary(fileName, assetPath, digest)
         }
-        require(libraries.map { it.fileName }.toSet() == backend.requiredLibraries &&
-            libraries.size == backend.requiredLibraries.size) { "required library set does not match backend" }
         require(libraries.map { it.assetPath }.toSet().size == libraries.size) { "duplicate asset path" }
+        val abiSegments = abis.associateWith { abi ->
+            libraries.filter { lib -> abi in lib.assetPath.split('/') }
+        }
+        if (abis.size == 1 && abiSegments.values.single().isEmpty()) {
+            require(libraries.map { it.fileName }.toSet() == backend.requiredLibraries &&
+                libraries.size == backend.requiredLibraries.size) { "required library set does not match backend" }
+        } else {
+            val matchedCounts = libraries.map { lib ->
+                val segments = lib.assetPath.split('/')
+                abis.count { it in segments }
+            }
+            require(matchedCounts.all { it == 1 }) { "each library asset path must match exactly one declared ABI" }
+            for ((_, abiLibs) in abiSegments) {
+                require(abiLibs.map { it.fileName }.toSet() == backend.requiredLibraries &&
+                    abiLibs.size == backend.requiredLibraries.size) { "required library set does not match backend" }
+            }
+        }
 
         return RendererPlugin(
             packageName, packageVersionName, packageVersionCode, id, name, description,

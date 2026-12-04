@@ -55,8 +55,8 @@ class LauncherSettings(private val context: Context) {
                 }
             }
 
-    fun localizedContext(): Context {
-        val language = when (read().optString("language")) {
+    fun localizedContext(preferences: JSONObject = read()): Context {
+        val language = when (preferences.optString("language")) {
             "zh-CN" -> Locale.SIMPLIFIED_CHINESE
             "en" -> Locale.ENGLISH
             "ru" -> Locale.forLanguageTag("ru")

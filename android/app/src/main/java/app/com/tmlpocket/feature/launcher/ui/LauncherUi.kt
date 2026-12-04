@@ -136,7 +136,12 @@ internal class LauncherUi(
         }
     }
     suspend fun enableLowMemory() {
-        request("settings.save", params("preferences" to params("textureMemorySaving" to true, "managedMemoryMode" to "aggressive")))
+        val patch = params("textureMemorySaving" to true, "managedMemoryMode" to "aggressive")
+        val currentRenderer = preferences.optString("rendererPlugin", "native").ifBlank { "native" }
+        if (currentRenderer !in setOf("native", "vulkan")) {
+            patch.put("rendererPlugin", "native")
+        }
+        request("settings.save", params("preferences" to patch))
     }
     fun action(method: String, params: JSONObject = JSONObject()) = run {
         if (method == "launch") {

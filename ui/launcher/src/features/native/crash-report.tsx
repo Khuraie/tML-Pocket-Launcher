@@ -36,6 +36,8 @@ function CrashAdviceCard({
               try {
                 await onApply(advice);
                 setApplied(true);
+              } catch {
+                // Failure toast is handled by onApply; keep button retryable.
               } finally {
                 setBusy(false);
               }
@@ -76,8 +78,16 @@ export function CrashReportHost() {
       if (!item.action) return;
       try {
         if (item.action.kind === 'enable-low-ram') {
+          const currentRenderer = nativeState?.preferences?.rendererPlugin || 'native';
+          const preferencesPatch: Record<string, unknown> = {
+            textureMemorySaving: true,
+            managedMemoryMode: 'aggressive',
+          };
+          if (currentRenderer !== 'native' && currentRenderer !== 'vulkan') {
+            preferencesPatch.rendererPlugin = 'native';
+          }
           await nativeRequest('settings.save', {
-            preferences: { textureMemorySaving: true, managedMemoryMode: 'aggressive' },
+            preferences: preferencesPatch,
           });
         } else if (item.action.kind === 'switch-gles') {
           await nativeRequest('settings.save', {
@@ -88,8 +98,9 @@ export function CrashReportHost() {
           navigate('mods');
         }
         notify(t(item.action.doneToastKey));
-      } catch {
+      } catch (error) {
         notify(t('无法应用建议修复'));
+        throw error;
       }
     };
 

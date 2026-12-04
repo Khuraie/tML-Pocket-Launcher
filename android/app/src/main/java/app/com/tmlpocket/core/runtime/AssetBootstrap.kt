@@ -11,7 +11,6 @@ import app.com.tmlpocket.feature.mods.LegacyTouchMod
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -57,8 +56,10 @@ object AssetBootstrap {
             if (!runtimeIsReady(runtimeRoot, runtimeManifest, runtime.cryptoLibrary, packagedCryptoDigest)) {
                 val staging = createStagingDirectory(context.filesDir, "runtime.staging", "无法创建运行时暂存目录")
                 try {
-                    extractRuntime(context, staging, runtime)
-                    check(runtimeIsReady(staging, runtimeManifest)) { "解压后的 .NET 运行时校验失败" }
+                    val extractedDigests = extractRuntime(context, staging, runtime)
+                    check(runtimeManifestMatchesDigests(runtimeManifest, extractedDigests)) {
+                        "解压后的 .NET 运行时校验失败"
+                    }
                     replaceDirectory(staging, runtimeRoot)
                 } catch (failure: Throwable) {
                     deleteTreeBestEffort(staging)
@@ -277,45 +278,66 @@ object AssetBootstrap {
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
-    private fun extractRuntime(context: Context, targetRoot: File, runtime: DotnetRuntime) {
-        context.cacheDir.mkdirs()
-        val archive = File.createTempFile("dotnet-", ".tar.xz", context.cacheDir)
-        try {
-            context.assets.open(runtime.archive).use { input ->
-                FileOutputStream(archive).use { output -> input.copyTo(output) }
-            }
+    private fun runtimeManifestMatchesDigests(
+        manifest: JSONObject,
+        extractedDigests: Map<String, String>,
+    ): Boolean {
+        if (manifest.length() == 0) return false
+        return manifest.keys().asSequence().all { relative ->
+            val actual = extractedDigests[relative]
+            val expected = manifest.getString(relative)
+            val valid = actual != null && actual.equals(expected, ignoreCase = true)
+            if (!valid) android.util.Log.w(TAG, "Extracted runtime file missing or mismatched: $relative")
+            valid
+        }
+    }
 
-            val rootCanonical = targetRoot.canonicalFile
-            TarArchiveInputStream(XZInputStream(BufferedInputStream(FileInputStream(archive)))).use {
-                tar ->
-                while (true) {
-                    val entry = tar.nextEntry ?: break
-                    val name = entry.name.removePrefix("dotnet/")
-                    if (name.isEmpty()) continue
-                    val output = File(targetRoot, name)
-                    require(output.canonicalFile.path.startsWith(rootCanonical.path + File.separator)) {
-                        "runtime archive contains an unsafe path: ${entry.name}"
-                    }
-                    if (entry.isDirectory) {
-                        output.mkdirs()
-                    } else if (!entry.isSymbolicLink && !entry.isLink) {
-                        output.parentFile?.mkdirs()
-                        FileOutputStream(output).use { stream ->
-                            // Remove write permission before publishing any executable content.
-                            if (name == runtime.cryptoLibrary) Os.fchmod(stream.fd, cryptoLibraryMode)
-                            BufferedOutputStream(stream).use { tar.copyTo(it) }
-                        }
-                        if (name != runtime.cryptoLibrary && (name == "dotnet" || name.endsWith(".so"))) {
-                            require(output.setExecutable(true, false)) {
-                                "failed to mark runtime file executable: ${output.absolutePath}"
+    private fun extractRuntime(
+        context: Context,
+        targetRoot: File,
+        runtime: DotnetRuntime,
+    ): Map<String, String> {
+        val rootCanonical = targetRoot.canonicalFile
+        val rootPrefix = rootCanonical.path + File.separator
+        val extractedDigests = HashMap<String, String>()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        val digest = MessageDigest.getInstance("SHA-256")
+        TarArchiveInputStream(XZInputStream(BufferedInputStream(context.assets.open(runtime.archive)))).use { tar ->
+            while (true) {
+                val entry = tar.nextEntry ?: break
+                val name = entry.name.removePrefix("dotnet/")
+                if (name.isEmpty()) continue
+                val output = File(targetRoot, name)
+                require(output.canonicalFile.path.startsWith(rootPrefix)) {
+                    "runtime archive contains an unsafe path: ${entry.name}"
+                }
+                if (entry.isDirectory) {
+                    output.mkdirs()
+                } else if (!entry.isSymbolicLink && !entry.isLink) {
+                    output.parentFile?.mkdirs()
+                    digest.reset()
+                    FileOutputStream(output).use { stream ->
+                        // Remove write permission before publishing any executable content.
+                        if (name == runtime.cryptoLibrary) Os.fchmod(stream.fd, cryptoLibraryMode)
+                        BufferedOutputStream(stream).use { buffered ->
+                            while (true) {
+                                val count = tar.read(buffer)
+                                if (count < 0) break
+                                digest.update(buffer, 0, count)
+                                buffered.write(buffer, 0, count)
                             }
                         }
                     }
+                    if (name != runtime.cryptoLibrary && (name == "dotnet" || name.endsWith(".so"))) {
+                        require(output.setExecutable(true, false)) {
+                            "failed to mark runtime file executable: ${output.absolutePath}"
+                        }
+                    }
+                    extractedDigests[name] = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 }
             }
-        } finally {
-            archive.delete()
         }
+        return extractedDigests
     }
 
     private fun copyAssetTree(context: Context, assetPath: String, target: File) {

@@ -45,14 +45,13 @@ class RendererPluginRepository(
                         plugin.abis.none { it in supportedAbis } -> diagnostics += "${plugin.identity}: ABI is unsupported"
                         discovered.containsKey(plugin.identity) -> diagnostics += "${plugin.identity}: duplicate identity"
                         else -> {
-                            if (plugin.libraries.any { lib ->
-                                    plugin.abis.none { abi -> abi in supportedAbis && lib.assetPath.contains("/$abi/") }
-                                }) {
+                            val selected = selectForDeviceAbi(plugin)
+                            if (selected == null) {
                                 diagnostics += "${plugin.identity}: library assets do not match device ABI"
                             } else {
-                                val verification = verifyAssets(plugin, installed.openAsset)
-                                if (verification.isSuccess) discovered[plugin.identity] = plugin
-                                else diagnostics += "${plugin.identity}: asset verification failed: ${verification.exceptionOrNull()?.message}"
+                                val verification = verifyAssets(selected, installed.openAsset)
+                                if (verification.isSuccess) discovered[selected.identity] = selected
+                                else diagnostics += "${selected.identity}: asset verification failed: ${verification.exceptionOrNull()?.message}"
                             }
                         }
                     }
@@ -68,22 +67,41 @@ class RendererPluginRepository(
     }
 
     fun stage(identity: String): StagedRenderer {
-        val catalog = discover()
-        require(catalog.options.any { it.identity == identity }) { "Renderer plugin '$identity' is no longer compatible" }
-        val plugin = plugins[identity] ?: error("Renderer plugin '$identity' disappeared")
-        val installed = source.queryInstalled().firstOrNull { it.packageName == plugin.packageName }
-            ?: error("Renderer package '${plugin.packageName}' is not installed")
+        val separator = identity.indexOf(':')
+        require(separator > 0 && separator < identity.lastIndex) { "Invalid renderer plugin identity '$identity'" }
+        val packageName = identity.substring(0, separator)
+        val installed = source.queryInstalled().firstOrNull { it.packageName == packageName }
+            ?: error("Renderer package '$packageName' is not installed")
         val descriptor = installed.openAsset(AndroidRendererPluginPackageSource.DESCRIPTOR_ASSET)
             .bufferedReader().use { JSONObject(it.readText()) }
         val fresh = RendererPluginDescriptorParser.parse(installed.packageName, installed.versionName, installed.versionCode, descriptor)
-            .plugins.firstOrNull { it.identity == identity } ?: error("Renderer descriptor changed")
+            .plugins.firstOrNull { it.identity == identity } ?: error("Renderer plugin '$identity' is not declared")
         require(fresh.minAndroidApi <= sdkInt && fresh.abis.any { it in supportedAbis }) {
             "Renderer plugin '$identity' is no longer compatible with this device"
         }
-        require(fresh.libraries.all { library -> fresh.abis.any { abi -> abi in supportedAbis && library.assetPath.contains("/$abi/") } }) {
-            "Renderer plugin '$identity' has no libraries for this device ABI"
+        val selected = selectForDeviceAbi(fresh)
+            ?: throw IllegalArgumentException("Renderer plugin '$identity' has no libraries for this device ABI")
+        return stager.stage(selected, installed.openAsset)
+    }
+
+    private fun selectForDeviceAbi(plugin: RendererPlugin): RendererPlugin? {
+        for (abi in supportedAbis) {
+            if (abi !in plugin.abis) continue
+            val matched = plugin.libraries.filter { abi in it.assetPath.split('/') }
+            if (matched.size == plugin.backend.requiredLibraries.size &&
+                matched.map { it.fileName }.toSet() == plugin.backend.requiredLibraries) {
+                return plugin.copy(abis = setOf(abi), libraries = matched)
+            }
         }
-        return stager.stage(fresh, installed.openAsset)
+        return null
+    }
+
+    companion object {
+        fun processAbis(): List<String> =
+            (if (android.os.Process.is64Bit()) android.os.Build.SUPPORTED_64_BIT_ABIS
+            else android.os.Build.SUPPORTED_32_BIT_ABIS)
+                .toList()
+                .ifEmpty { android.os.Build.SUPPORTED_ABIS.toList() }
     }
 
     private fun verifyAssets(plugin: RendererPlugin, openAsset: (String) -> java.io.InputStream): Result<Unit> = runCatching {

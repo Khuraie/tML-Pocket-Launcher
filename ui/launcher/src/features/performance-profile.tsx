@@ -193,7 +193,7 @@ export function PerformanceProfilePicker({
       {current.warning && <p className="perf-warning-strip">{t(current.warning)}</p>}
 
       <p className="perf-boundary-note">
-        {t('性能模式仅调整 CPU 调度、ADPF 帧目标、温控策略与 GC 预算，不会改动分辨率、刷新率、ASTC 或渲染器。按实例保存，下次启动游戏生效。')}
+        {t('性能模式仅调整 CPU 调度、ADPF 帧目标、温控策略与 GC 预算，不会改动分辨率、刷新率、ASTC 或渲染器（其中 ADPF、温控与低延迟 GC 需同时启用可选补丁「性能优化套件」）。按实例保存，下次启动游戏生效。')}
       </p>
     </div>
   );

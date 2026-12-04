@@ -151,8 +151,14 @@ class ModRepository(val userData: File) {
 
     fun setEnabled(ids: Set<String>, value: Boolean, replace: Boolean = false) {
         val mods = metadata()
-        require(ids.all { it in mods }) { "找不到所选模组" }
-        val selected = if (replace) mutableSetOf() else enabled().toMutableSet()
+        val canonicalByLower = mods.keys.associateBy { it.lowercase() }
+        val resolvedIds = linkedSetOf<String>()
+        for (id in ids) {
+            val canonical = canonicalByLower[id.lowercase()]
+            require(canonical != null) { "找不到所选模组" }
+            resolvedIds.add(canonical)
+        }
+        val selected = if (replace) mutableSetOf() else enabled().mapNotNullTo(mutableSetOf()) { canonicalByLower[it.lowercase()] ?: it }
         if (value) {
             val validated = mutableSetOf<String>()
             val missing = linkedMapOf<String, String>()
@@ -162,7 +168,8 @@ class ModRepository(val userData: File) {
                 val mod = mods.getValue(id)
                 mod.dependencies.forEach { reference ->
                     val (dependency, requiredVersion) = dependencyReference(reference)
-                    val installed = mods[dependency]
+                    val canonicalDep = canonicalByLower[dependency.lowercase()]
+                    val installed = canonicalDep?.let { mods[it] }
                     if (installed == null) {
                         val previous = missing[dependency]
                         if (previous == null || versionAtLeast(requiredVersion, previous)) {
@@ -176,22 +183,23 @@ class ModRepository(val userData: File) {
                     ) {
                         "依赖版本不满足：$reference，已安装 ${installed.version}"
                     }
-                    enable(dependency, visiting)
+                    enable(canonicalDep, visiting)
                 }
                 visiting.remove(id)
                 selected.add(id)
                 validated.add(id)
             }
-            ids.forEach { enable(it, mutableSetOf()) }
+            resolvedIds.forEach { enable(it, mutableSetOf()) }
             if (missing.isNotEmpty()) throw MissingDependencies(missing)
         } else {
-            selected.removeAll(ids)
+            selected.removeAll(resolvedIds)
             var changed: Boolean
             do {
                 changed =
                     selected.removeAll { id ->
                         mods[id]?.dependencies?.any {
-                            it.substringBefore('@').trim() !in selected
+                            val dep = it.substringBefore('@').trim()
+                            (canonicalByLower[dep.lowercase()] ?: dep) !in selected
                         } == true
                     }
             } while (changed)

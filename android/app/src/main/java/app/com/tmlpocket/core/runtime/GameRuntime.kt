@@ -27,13 +27,14 @@ object GameRuntime {
     private var cryptoLibraryLoaded = false
 
     fun launch(context: Context, arguments: Array<String>) {
-        val strings = LauncherSettings(context).localizedContext()
+        val launcherSettings = LauncherSettings(context)
+        val preferences = launcherSettings.read()
+        val strings = launcherSettings.localizedContext(preferences)
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
             strings.getString(R.string.launch_prepare),
             -1,
         )
-        val preferences = LauncherSettings(context).read()
         val runtime = DotnetRuntime.select(preferences.optString("dotnetRuntime"))
         val prepared = AssetBootstrap.prepare(context, arguments, runtime)
         loadAndroidCryptoProvider(prepared.runtimeRoot, runtime)
@@ -45,8 +46,10 @@ object GameRuntime {
         setEnvironment("TMPDIR", context.cacheDir.absolutePath)
         // Android game launches do not require the debugger/profiler IPC endpoint.
         setEnvironment("DOTNET_EnableDiagnostics", "0")
-        setEnvironment("DOTNET_HOST_TRACE", "1")
-        setEnvironment("COREHOST_TRACE", "1")
+        if (BuildConfig.DEBUG) {
+            setEnvironment("DOTNET_HOST_TRACE", "1")
+            setEnvironment("COREHOST_TRACE", "1")
+        }
         setEnvironment("TML_ANDROID", "1")
         val patchRepository = PatchRepository(File(context.filesDir, "patches"))
         setEnvironment("TML_MOBILE_PATCHES", patchRepository.enabledBuiltinIds().joinToString(","))
@@ -74,7 +77,10 @@ object GameRuntime {
         }
         setEnvironment("DOTNET_GCConserveMemory", gcConserveMemory)
         // CoreCLR parses this setting as a hexadecimal byte count before creating managed threads.
-        setEnvironment("DOTNET_Thread_DefaultStackSize", THREAD_STACK_BYTES.toString(16))
+        // Keep the SDL main thread at 8 MiB (GameActivity.getMainThreadStackSize), while sizing
+        // worker/pool managed threads conservatively to save virtual address space and RAM.
+        val managedThreadStackBytes = if (android.os.Process.is64Bit()) 2L * 1024 * 1024 else 1L * 1024 * 1024
+        setEnvironment("DOTNET_Thread_DefaultStackSize", managedThreadStackBytes.toString(16))
         // Disable DATAS heap shrinking so modded allocation bursts don't thrash GC.
         setEnvironment("DOTNET_GCDynamicAdaptationMode", "0")
         setEnvironment("DOTNET_gcServer", "0")
@@ -144,7 +150,10 @@ object GameRuntime {
 
         val mib = 1024L * 1024L
         val gib = 1024L * mib
-        val hardLimitBytes = if (totalMem >= 4L * gib) {
+        // Marketed 4 GB / 6 GB phones report ~3.5-3.85 GiB / ~5.4-5.85 GiB in MemTotal.
+        val fourGbClass = 3328L * mib
+        val sixGbClass = 5120L * mib
+        val hardLimitBytes = if (totalMem >= fourGbClass) {
             minOf(totalMem * 55L / 100L, totalMem - 2L * gib, 6L * gib).coerceAtLeast(1536L * mib)
         } else {
             (totalMem * 50L / 100L).coerceAtLeast(512L * mib)
@@ -161,18 +170,18 @@ object GameRuntime {
             setEnvironment("DOTNET_GCHighMemPercent", highMemHex)
             val gen0 = when (performanceProfile) {
                 "max" -> when {
-                    totalMem >= 6L * gib -> "1000000" // 16 MiB Gen0 floor
-                    totalMem >= 4L * gib -> "800000"  // 8 MiB Gen0 floor
+                    totalMem >= sixGbClass -> "1000000" // 16 MiB Gen0 floor
+                    totalMem >= fourGbClass -> "800000"  // 8 MiB Gen0 floor
                     else -> null
                 }
                 "high" -> when {
-                    totalMem >= 6L * gib -> "c00000"  // 12 MiB Gen0 floor
-                    totalMem >= 4L * gib -> "600000"  // 6 MiB Gen0 floor
+                    totalMem >= sixGbClass -> "c00000"  // 12 MiB Gen0 floor
+                    totalMem >= fourGbClass -> "600000"  // 6 MiB Gen0 floor
                     else -> null
                 }
                 else -> when {
-                    totalMem >= 6L * gib -> "800000"  // 8 MiB Gen0 floor
-                    totalMem >= 4L * gib -> "400000"  // 4 MiB Gen0 floor
+                    totalMem >= sixGbClass -> "800000"  // 8 MiB Gen0 floor
+                    totalMem >= fourGbClass -> "400000"  // 4 MiB Gen0 floor
                     else -> null
                 }
             }
@@ -251,7 +260,7 @@ object GameRuntime {
                 AndroidRendererPluginPackageSource(context),
                 RendererPluginAssetStager(File(context.filesDir, "renderers")),
                 android.os.Build.VERSION.SDK_INT,
-                android.os.Build.SUPPORTED_ABIS.toList(),
+                RendererPluginRepository.processAbis(),
             )
             val staged = repository.stage(identity)
             RendererLaunchEnvironment.forRenderer(staged).forEach { (name, value) ->

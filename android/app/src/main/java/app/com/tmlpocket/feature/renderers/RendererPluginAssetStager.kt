@@ -17,7 +17,7 @@ class RendererPluginAssetStager(private val root: File) {
         versionDirectory.mkdirs()
         if (target.isDirectory && plugin.libraries.all { library ->
                 val cached = File(target, library.fileName)
-                cached.isFile && sha256(cached.readBytes()) == library.sha256
+                cached.isFile && sha256(cached) == library.sha256
             }) {
             return StagedRenderer(plugin.identity, plugin.backend, target)
         }
@@ -61,6 +61,16 @@ class RendererPluginAssetStager(private val root: File) {
         return digest.digest().take(12).joinToString("") { "%02x".format(it) }
     }
 
-    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-        .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
 }

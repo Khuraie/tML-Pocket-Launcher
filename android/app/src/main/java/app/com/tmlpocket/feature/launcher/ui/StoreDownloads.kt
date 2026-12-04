@@ -57,6 +57,7 @@ internal data class StoreTask(
 private val methods =
     setOf("download", "store.steam.download", "store.gog.download", "workshop.download")
 private val statuses = setOf("queued", "running", "paused", "cancelled", "failed", "completed")
+private const val TASK_LIMIT = 200
 
 internal class StoreDownloads(private val prefs: SharedPreferences, private val ui: LauncherUi) {
     val tasks = mutableStateListOf<StoreTask>()
@@ -69,7 +70,7 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
 
     init {
         val saved = runCatching { JSONArray(prefs.getString("tasks", "[]")) }.getOrNull()
-        for (entry in saved.objects().take(50)) {
+        for (entry in saved.objects().take(TASK_LIMIT)) {
             val task = parseTask(entry) ?: continue
             if (tasks.none { it.id == task.id }) {
                 tasks.add(task)
@@ -123,7 +124,7 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
             records
                 .mapNotNull(::parseTask)
                 .distinctBy { it.id }
-                .takeLast((50 - current.size).coerceAtLeast(0))
+                .takeLast((TASK_LIMIT - current.size).coerceAtLeast(0))
         sequence = maxOf(sequence, old.maxOfOrNull { it.id } ?: 0L)
         val merged =
             old.map {
@@ -177,7 +178,7 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
             if (show) focused = it.id
             return
         }
-        if (tasks.size >= 50) {
+        if (tasks.size >= TASK_LIMIT) {
             val oldest = tasks.indexOfFirst { !it.active && it.status != "paused" }
             if (oldest < 0) {
                 ui.notify(ui.t("下载任务列表已满，请先完成或取消任务。"))
