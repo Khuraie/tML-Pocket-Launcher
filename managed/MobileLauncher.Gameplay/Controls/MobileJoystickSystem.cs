@@ -177,6 +177,7 @@ public partial class MobileJoystickSystem : MobileSystem
 						return true;
 					},
 					InterfaceScaleType.None);
+				mobileHotbarLayer.Active = true;
 				layers[hotbarIndex] = mobileHotbarLayer;
 			}
 		}
@@ -194,6 +195,7 @@ public partial class MobileJoystickSystem : MobileSystem
 				return true;
 			},
 			InterfaceScaleType.None);
+		mobileControlsLayer.Active = true;
 		layers.Insert(mouseTextIndex, mobileControlsLayer);
 	}
 

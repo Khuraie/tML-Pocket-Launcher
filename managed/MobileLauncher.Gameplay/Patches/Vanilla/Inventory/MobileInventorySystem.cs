@@ -123,6 +123,7 @@ public partial class MobileInventorySystem : MobileSystem
 		selectedRecipe = -1;
 		craftingSearch = "";
 		craftingRecipes.Clear();
+		cachedCraftNumAvailable = -1;
 		craftingExpanded = true;
 	}
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)

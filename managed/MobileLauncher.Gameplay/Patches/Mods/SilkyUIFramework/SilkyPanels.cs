@@ -22,19 +22,34 @@ public sealed partial class MobileExternalUiSystem
 
 	private static Func<object, Vector4> CompileBoundsRectGetter(FieldInfo boundsField, PropertyInfo px, PropertyInfo py, PropertyInfo pw, PropertyInfo ph)
 	{
-		if (boundsField?.DeclaringType == null || px == null || py == null || pw == null || ph == null) return null;
+		if (boundsField?.DeclaringType == null || boundsField.IsStatic || px == null || py == null || pw == null || ph == null) return null;
 		MethodInfo gx = px.GetGetMethod(true), gy = py.GetGetMethod(true), gw = pw.GetGetMethod(true), gh = ph.GetGetMethod(true);
-		if (gx == null || gy == null || gw == null || gh == null) return null;
-		ParameterExpression target = Expression.Parameter(typeof(object), "target");
-		ParameterExpression boxVar = Expression.Variable(boundsField.FieldType, "box");
-		Expression assignBox = Expression.Assign(boxVar, Expression.Field(Expression.Convert(target, boundsField.DeclaringType), boundsField));
-		Expression x = Expression.Convert(Expression.Call(boxVar, gx), typeof(float));
-		Expression y = Expression.Convert(Expression.Call(boxVar, gy), typeof(float));
-		Expression w = Expression.Convert(Expression.Call(boxVar, gw), typeof(float));
-		Expression h = Expression.Convert(Expression.Call(boxVar, gh), typeof(float));
+		if (gx == null || gy == null || gw == null || gh == null
+			|| gx.IsStatic || gy.IsStatic || gw.IsStatic || gh.IsStatic
+			|| gx.GetParameters().Length != 0 || gy.GetParameters().Length != 0 || gw.GetParameters().Length != 0 || gh.GetParameters().Length != 0
+			|| gx.ReturnType == typeof(void) || gy.ReturnType == typeof(void) || gw.ReturnType == typeof(void) || gh.ReturnType == typeof(void))
+			return null;
 		ConstructorInfo vec4Ctor = typeof(Vector4).GetConstructor(new[] { typeof(float), typeof(float), typeof(float), typeof(float) });
-		Expression body = Expression.Block(new[] { boxVar }, assignBox, Expression.New(vec4Ctor, x, y, w, h));
-		return Expression.Lambda<Func<object, Vector4>>(body, target).Compile();
+		if (vec4Ctor == null) return null;
+		try {
+			ParameterExpression target = Expression.Parameter(typeof(object), "target");
+			ParameterExpression boxVar = Expression.Variable(boundsField.FieldType, "box");
+			Expression assignBox = Expression.Assign(boxVar, Expression.Field(Expression.Convert(target, boundsField.DeclaringType), boundsField));
+			Expression x = Expression.Convert(Expression.Call(boxVar, gx), typeof(float));
+			Expression y = Expression.Convert(Expression.Call(boxVar, gy), typeof(float));
+			Expression w = Expression.Convert(Expression.Call(boxVar, gw), typeof(float));
+			Expression h = Expression.Convert(Expression.Call(boxVar, gh), typeof(float));
+			Expression rect = Expression.New(vec4Ctor, x, y, w, h);
+			if (!boundsField.FieldType.IsValueType)
+				rect = Expression.Condition(
+					Expression.Equal(boxVar, Expression.Constant(null, boundsField.FieldType)),
+					Expression.Default(typeof(Vector4)),
+					rect);
+			Expression body = Expression.Block(new[] { boxVar }, assignBox, rect);
+			return Expression.Lambda<Func<object, Vector4>>(body, target).Compile();
+		} catch {
+			return null;
+		}
 	}
 
 	private static void FindSilkyBounds(Type rootType)

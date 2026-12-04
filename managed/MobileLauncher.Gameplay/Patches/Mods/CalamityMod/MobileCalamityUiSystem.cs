@@ -284,7 +284,9 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 		}
 		else if (stealth < 0 && !layers.Exists(layer => layer.Name == "Vanilla: Mouse Text")) {
 			// Calamity uses Mouse Text as its insertion anchor; UI mods can replace it.
-			layers.Insert(controls + 1, GetStealthUiLayer());
+			var layer = GetStealthUiLayer();
+			layer.Active = true;
+			layers.Insert(controls + 1, layer);
 		}
 	}
 
