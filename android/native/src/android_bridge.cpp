@@ -27,9 +27,34 @@ struct QueuedAndroidEvent {
     std::string text;
 };
 
+struct BridgeMethods {
+    jmethodID open_url = nullptr;
+    jmethodID get_clipboard_text = nullptr;
+    jmethodID set_clipboard_text = nullptr;
+    jmethodID set_orientation = nullptr;
+    jmethodID get_display_size = nullptr;
+    jmethodID set_fullscreen = nullptr;
+    jmethodID set_ime_visible = nullptr;
+    jmethodID show_toast = nullptr;
+    jmethodID set_startup_status = nullptr;
+    jmethodID set_discord_presence = nullptr;
+    jmethodID report_frame_rate = nullptr;
+    jmethodID set_game_state = nullptr;
+    jmethodID report_java_hint_work_duration = nullptr;
+    jmethodID recent_process_pss_kib = nullptr;
+    jmethodID hide_startup_status = nullptr;
+    jmethodID has_permission = nullptr;
+    jmethodID request_permission = nullptr;
+    jmethodID show_text_prompt = nullptr;
+    jmethodID open_control_properties = nullptr;
+    jmethodID open_control_name = nullptr;
+    jmethodID close_control_name = nullptr;
+};
+
 std::mutex g_bridge_mutex;
 jobject g_activity = nullptr;
 jclass g_bridge_class = nullptr;
+BridgeMethods g_bridge_methods{};
 std::deque<QueuedAndroidEvent> g_queued_events;
 // Only game-thread polling removes commands. Activity destruction discards pending gestures.
 constexpr std::size_t kMaxEditorCommands = 128;
@@ -53,17 +78,54 @@ void clear_exception(JNIEnv* env) {
     }
 }
 
-int call_int(JNIEnv* env, const char* name, const char* signature, jvalue* arguments) {
-    std::lock_guard lock(g_bridge_mutex);
-    if (g_bridge_class == nullptr) return -1;
-
-    const jmethodID method = env->GetStaticMethodID(g_bridge_class, name, signature);
+jmethodID resolve_static_method(JNIEnv* env, jclass cls, const char* name, const char* signature) {
+    const jmethodID method = env->GetStaticMethodID(cls, name, signature);
     if (method == nullptr) {
         clear_exception(env);
-        return -1;
     }
+    return method;
+}
 
-    const jint result = env->CallStaticIntMethodA(g_bridge_class, method, arguments);
+jclass acquire_bridge_call(
+    JNIEnv* env,
+    jmethodID BridgeMethods::*cached_member,
+    const char* name,
+    const char* signature,
+    jmethodID* out_method) {
+    jclass local_class = nullptr;
+    jmethodID method = nullptr;
+    {
+        std::lock_guard lock(g_bridge_mutex);
+        if (g_bridge_class == nullptr) return nullptr;
+        local_class = static_cast<jclass>(env->NewLocalRef(g_bridge_class));
+        if (cached_member != nullptr) {
+            method = g_bridge_methods.*cached_member;
+        }
+    }
+    if (local_class == nullptr) return nullptr;
+    if (method == nullptr) {
+        method = resolve_static_method(env, local_class, name, signature);
+        if (method == nullptr) {
+            env->DeleteLocalRef(local_class);
+            return nullptr;
+        }
+    }
+    *out_method = method;
+    return local_class;
+}
+
+int call_int(
+    JNIEnv* env,
+    jmethodID BridgeMethods::*cached_member,
+    const char* name,
+    const char* signature,
+    jvalue* arguments) {
+    jmethodID method = nullptr;
+    jclass bridge_class = acquire_bridge_call(env, cached_member, name, signature, &method);
+    if (bridge_class == nullptr) return -1;
+
+    const jint result = env->CallStaticIntMethodA(bridge_class, method, arguments);
+    env->DeleteLocalRef(bridge_class);
     if (env->ExceptionCheck()) {
         clear_exception(env);
         return -1;
@@ -71,17 +133,18 @@ int call_int(JNIEnv* env, const char* name, const char* signature, jvalue* argum
     return result;
 }
 
-std::int64_t call_long(JNIEnv* env, const char* name, const char* signature, jvalue* arguments) {
-    std::lock_guard lock(g_bridge_mutex);
-    if (g_bridge_class == nullptr) return 0;
+std::int64_t call_long(
+    JNIEnv* env,
+    jmethodID BridgeMethods::*cached_member,
+    const char* name,
+    const char* signature,
+    jvalue* arguments) {
+    jmethodID method = nullptr;
+    jclass bridge_class = acquire_bridge_call(env, cached_member, name, signature, &method);
+    if (bridge_class == nullptr) return 0;
 
-    const jmethodID method = env->GetStaticMethodID(g_bridge_class, name, signature);
-    if (method == nullptr) {
-        clear_exception(env);
-        return 0;
-    }
-
-    const jlong result = env->CallStaticLongMethodA(g_bridge_class, method, arguments);
+    const jlong result = env->CallStaticLongMethodA(bridge_class, method, arguments);
+    env->DeleteLocalRef(bridge_class);
     if (env->ExceptionCheck()) {
         clear_exception(env);
         return 0;
@@ -89,17 +152,18 @@ std::int64_t call_long(JNIEnv* env, const char* name, const char* signature, jva
     return static_cast<std::int64_t>(result);
 }
 
-bool call_bool(JNIEnv* env, const char* name, const char* signature, jvalue* arguments) {
-    std::lock_guard lock(g_bridge_mutex);
-    if (g_bridge_class == nullptr) return false;
+bool call_bool(
+    JNIEnv* env,
+    jmethodID BridgeMethods::*cached_member,
+    const char* name,
+    const char* signature,
+    jvalue* arguments) {
+    jmethodID method = nullptr;
+    jclass bridge_class = acquire_bridge_call(env, cached_member, name, signature, &method);
+    if (bridge_class == nullptr) return false;
 
-    const jmethodID method = env->GetStaticMethodID(g_bridge_class, name, signature);
-    if (method == nullptr) {
-        clear_exception(env);
-        return false;
-    }
-
-    const jboolean result = env->CallStaticBooleanMethodA(g_bridge_class, method, arguments);
+    const jboolean result = env->CallStaticBooleanMethodA(bridge_class, method, arguments);
+    env->DeleteLocalRef(bridge_class);
     if (env->ExceptionCheck()) {
         clear_exception(env);
         return false;
@@ -111,7 +175,12 @@ jstring make_string(JNIEnv* env, const char* value) {
     return value == nullptr ? nullptr : env->NewStringUTF(value);
 }
 
-int call_string_int(const char* name, const char* signature, const char* value, int number) {
+int call_string_int(
+    jmethodID BridgeMethods::*cached_member,
+    const char* name,
+    const char* signature,
+    const char* value,
+    int number) {
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return -1;
 
@@ -124,13 +193,14 @@ int call_string_int(const char* name, const char* signature, const char* value, 
     jvalue arguments[2]{};
     arguments[0].l = java_value;
     arguments[1].i = number;
-    const int result = call_int(env, name, signature, arguments);
+    const int result = call_int(env, cached_member, name, signature, arguments);
     env->DeleteLocalRef(java_value);
     mobile_launcher_detach_current_thread();
     return result;
 }
 
 int call_string_two_int(
+    jmethodID BridgeMethods::*cached_member,
     const char* name,
     const char* signature,
     const char* value,
@@ -149,13 +219,14 @@ int call_string_two_int(
     arguments[0].l = java_value;
     arguments[1].i = first;
     arguments[2].i = second;
-    const int result = call_int(env, name, signature, arguments);
+    const int result = call_int(env, cached_member, name, signature, arguments);
     env->DeleteLocalRef(java_value);
     mobile_launcher_detach_current_thread();
     return result;
 }
 
 int call_two_string_int(
+    jmethodID BridgeMethods::*cached_member,
     const char* name,
     const char* signature,
     const char* first,
@@ -177,7 +248,7 @@ int call_two_string_int(
     arguments[0].l = java_first;
     arguments[1].l = java_second;
     arguments[2].i = number;
-    const int result = call_int(env, name, signature, arguments);
+    const int result = call_int(env, cached_member, name, signature, arguments);
     env->DeleteLocalRef(java_first);
     env->DeleteLocalRef(java_second);
     mobile_launcher_detach_current_thread();
@@ -192,26 +263,51 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
     JNIEnv* env,
     jclass,
     jobject activity) {
-    std::lock_guard lock(g_bridge_mutex);
+    {
+        std::lock_guard lock(g_bridge_mutex);
 
-    if (g_activity != nullptr) {
-        env->DeleteGlobalRef(g_activity);
-        g_activity = nullptr;
-    }
-    if (g_bridge_class != nullptr) {
-        env->DeleteGlobalRef(g_bridge_class);
-        g_bridge_class = nullptr;
-    }
+        if (g_activity != nullptr) {
+            env->DeleteGlobalRef(g_activity);
+            g_activity = nullptr;
+        }
+        if (g_bridge_class != nullptr) {
+            env->DeleteGlobalRef(g_bridge_class);
+            g_bridge_class = nullptr;
+        }
+        g_bridge_methods = BridgeMethods{};
 
-    if (activity == nullptr) return;
+        if (activity == nullptr) return;
 
-    g_activity = env->NewGlobalRef(activity);
-    const jclass local_class = env->FindClass("app/com/tmlpocket/core/platform/AndroidBridge");
-    if (local_class != nullptr) {
-        g_bridge_class = static_cast<jclass>(env->NewGlobalRef(local_class));
-        env->DeleteLocalRef(local_class);
+        g_activity = env->NewGlobalRef(activity);
+        const jclass local_class = env->FindClass("app/com/tmlpocket/core/platform/AndroidBridge");
+        if (local_class != nullptr) {
+            g_bridge_class = static_cast<jclass>(env->NewGlobalRef(local_class));
+            g_bridge_methods.open_url = resolve_static_method(env, local_class, "openUrl", "(Ljava/lang/String;)I");
+            g_bridge_methods.get_clipboard_text = resolve_static_method(env, local_class, "getClipboardText", "()Ljava/lang/String;");
+            g_bridge_methods.set_clipboard_text = resolve_static_method(env, local_class, "setClipboardText", "(Ljava/lang/String;)I");
+            g_bridge_methods.set_orientation = resolve_static_method(env, local_class, "setOrientation", "(I)I");
+            g_bridge_methods.get_display_size = resolve_static_method(env, local_class, "getDisplaySize", "()J");
+            g_bridge_methods.set_fullscreen = resolve_static_method(env, local_class, "setFullscreen", "(I)I");
+            g_bridge_methods.set_ime_visible = resolve_static_method(env, local_class, "setImeVisible", "(I)I");
+            g_bridge_methods.show_toast = resolve_static_method(env, local_class, "showToast", "(Ljava/lang/String;I)I");
+            g_bridge_methods.set_startup_status = resolve_static_method(env, local_class, "setStartupStatus", "(Ljava/lang/String;Ljava/lang/String;I)I");
+            g_bridge_methods.set_discord_presence = resolve_static_method(env, local_class, "setDiscordPresence", "(Ljava/lang/String;Ljava/lang/String;I)I");
+            g_bridge_methods.report_frame_rate = resolve_static_method(env, local_class, "reportFrameRate", "(I)I");
+            g_bridge_methods.set_game_state = resolve_static_method(env, local_class, "setGameState", "(II)I");
+            g_bridge_methods.report_java_hint_work_duration = resolve_static_method(env, local_class, "reportJavaHintWorkDuration", "(IJJ)I");
+            g_bridge_methods.recent_process_pss_kib = resolve_static_method(env, local_class, "recentProcessPssKiB", "()I");
+            g_bridge_methods.hide_startup_status = resolve_static_method(env, local_class, "hideStartupStatus", "()I");
+            g_bridge_methods.has_permission = resolve_static_method(env, local_class, "hasPermission", "(Ljava/lang/String;)Z");
+            g_bridge_methods.request_permission = resolve_static_method(env, local_class, "requestPermission", "(Ljava/lang/String;I)I");
+            g_bridge_methods.show_text_prompt = resolve_static_method(env, local_class, "showTextPrompt", "(Ljava/lang/String;II)I");
+            g_bridge_methods.open_control_properties = resolve_static_method(env, local_class, "openControlProperties", "(Ljava/lang/String;)I");
+            g_bridge_methods.open_control_name = resolve_static_method(env, local_class, "openControlName", "(Ljava/lang/String;I)I");
+            g_bridge_methods.close_control_name = resolve_static_method(env, local_class, "closeControlName", "(I)I");
+            env->DeleteLocalRef(local_class);
+        }
+        clear_exception(env);
     }
-    clear_exception(env);
+    mobile_launcher::swappy_reset_for_activity();
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -228,6 +324,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeClearBridgeActivity(
             env->DeleteGlobalRef(g_bridge_class);
             g_bridge_class = nullptr;
         }
+        g_bridge_methods = BridgeMethods{};
         g_queued_events.clear();
         g_editor_commands.clear();
         g_back_requested.store(false);
@@ -319,31 +416,28 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativePostAndroidEvent(
 }
 
 extern "C" int tml_pocket_bridge_open_url(const char* url) {
-    return call_string_int("openUrl", "(Ljava/lang/String;)I", url, 0);
+    return call_string_int(&BridgeMethods::open_url, "openUrl", "(Ljava/lang/String;)I", url, 0);
 }
 
 extern "C" const char* tml_pocket_bridge_get_clipboard_text() {
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return nullptr;
 
-    std::lock_guard lock(g_bridge_mutex);
     g_last_clipboard_text.clear();
-    if (g_bridge_class == nullptr) {
-        mobile_launcher_detach_current_thread();
-        return nullptr;
-    }
-
-    const jmethodID method = env->GetStaticMethodID(
-        g_bridge_class,
+    jmethodID method = nullptr;
+    jclass bridge_class = acquire_bridge_call(
+        env,
+        &BridgeMethods::get_clipboard_text,
         "getClipboardText",
-        "()Ljava/lang/String;");
-    if (method == nullptr) {
-        clear_exception(env);
+        "()Ljava/lang/String;",
+        &method);
+    if (bridge_class == nullptr) {
         mobile_launcher_detach_current_thread();
         return nullptr;
     }
 
-    const auto value = static_cast<jstring>(env->CallStaticObjectMethod(g_bridge_class, method));
+    const auto value = static_cast<jstring>(env->CallStaticObjectMethod(bridge_class, method));
+    env->DeleteLocalRef(bridge_class);
     if (env->ExceptionCheck()) {
         clear_exception(env);
     } else if (value != nullptr) {
@@ -359,7 +453,7 @@ extern "C" const char* tml_pocket_bridge_get_clipboard_text() {
 }
 
 extern "C" int tml_pocket_bridge_set_clipboard_text(const char* text) {
-    return call_string_int("setClipboardText", "(Ljava/lang/String;)I", text, 0);
+    return call_string_int(&BridgeMethods::set_clipboard_text, "setClipboardText", "(Ljava/lang/String;)I", text, 0);
 }
 
 extern "C" int tml_pocket_bridge_set_orientation(int landscape) {
@@ -367,7 +461,7 @@ extern "C" int tml_pocket_bridge_set_orientation(int landscape) {
     if (env == nullptr) return -1;
     jvalue arguments[1]{};
     arguments[0].i = landscape;
-    const int result = call_int(env, "setOrientation", "(I)I", arguments);
+    const int result = call_int(env, &BridgeMethods::set_orientation, "setOrientation", "(I)I", arguments);
     mobile_launcher_detach_current_thread();
     return result;
 }
@@ -375,7 +469,7 @@ extern "C" int tml_pocket_bridge_set_orientation(int landscape) {
 extern "C" std::int64_t tml_pocket_bridge_get_display_size() {
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return 0;
-    const std::int64_t result = call_long(env, "getDisplaySize", "()J", nullptr);
+    const std::int64_t result = call_long(env, &BridgeMethods::get_display_size, "getDisplaySize", "()J", nullptr);
     mobile_launcher_detach_current_thread();
     return result;
 }
@@ -385,7 +479,7 @@ extern "C" int tml_pocket_bridge_set_fullscreen(int fullscreen) {
     if (env == nullptr) return -1;
     jvalue arguments[1]{};
     arguments[0].i = fullscreen;
-    const int result = call_int(env, "setFullscreen", "(I)I", arguments);
+    const int result = call_int(env, &BridgeMethods::set_fullscreen, "setFullscreen", "(I)I", arguments);
     mobile_launcher_detach_current_thread();
     return result;
 }
@@ -395,13 +489,13 @@ extern "C" int tml_pocket_bridge_set_ime_visible(int visible) {
     if (env == nullptr) return -1;
     jvalue arguments[1]{};
     arguments[0].i = visible;
-    const int result = call_int(env, "setImeVisible", "(I)I", arguments);
+    const int result = call_int(env, &BridgeMethods::set_ime_visible, "setImeVisible", "(I)I", arguments);
     mobile_launcher_detach_current_thread();
     return result;
 }
 
 extern "C" int tml_pocket_bridge_show_toast(const char* message, int long_duration) {
-    return call_string_int("showToast", "(Ljava/lang/String;I)I", message, long_duration);
+    return call_string_int(&BridgeMethods::show_toast, "showToast", "(Ljava/lang/String;I)I", message, long_duration);
 }
 
 extern "C" int tml_pocket_bridge_set_startup_status(
@@ -409,6 +503,7 @@ extern "C" int tml_pocket_bridge_set_startup_status(
     const char* detail,
     int progress_percent) {
     return call_two_string_int(
+        &BridgeMethods::set_startup_status,
         "setStartupStatus",
         "(Ljava/lang/String;Ljava/lang/String;I)I",
         title,
@@ -421,6 +516,7 @@ extern "C" int tml_pocket_bridge_set_discord_presence(
     const char* state,
     int reset_timestamp) {
     return call_two_string_int(
+        &BridgeMethods::set_discord_presence,
         "setDiscordPresence",
         "(Ljava/lang/String;Ljava/lang/String;I)I",
         details ? details : "",
@@ -433,7 +529,7 @@ extern "C" void tml_pocket_bridge_report_frame_rate(int fps) {
     if (env == nullptr) return;
     jvalue arguments[1]{};
     arguments[0].i = fps;
-    call_int(env, "reportFrameRate", "(I)I", arguments);
+    call_int(env, &BridgeMethods::report_frame_rate, "reportFrameRate", "(I)I", arguments);
     mobile_launcher_detach_current_thread();
 }
 
@@ -443,7 +539,7 @@ extern "C" int tml_pocket_bridge_set_game_state(int is_loading, int mode) {
     jvalue arguments[2]{};
     arguments[0].i = is_loading;
     arguments[1].i = mode;
-    const int result = call_int(env, "setGameState", "(II)I", arguments);
+    const int result = call_int(env, &BridgeMethods::set_game_state, "setGameState", "(II)I", arguments);
     mobile_launcher_detach_current_thread();
     if (is_loading == 0) {
         mobile_launcher::swappy_request_reset();
@@ -492,7 +588,12 @@ int adpf_java_report_frame_work(
     arguments[0].i = static_cast<jint>(tid);
     arguments[1].j = static_cast<jlong>(target_duration_nanos);
     arguments[2].j = static_cast<jlong>(actual_duration_nanos);
-    const int result = call_int(env, "reportJavaHintWorkDuration", "(IJJ)I", arguments);
+    const int result = call_int(
+        env,
+        &BridgeMethods::report_java_hint_work_duration,
+        "reportJavaHintWorkDuration",
+        "(IJJ)I",
+        arguments);
     mobile_launcher_detach_current_thread();
     return result;
 }
@@ -502,7 +603,7 @@ int adpf_java_report_frame_work(
 extern "C" int tml_pocket_bridge_recent_process_pss_kib() {
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return -1;
-    const int result = call_int(env, "recentProcessPssKiB", "()I", nullptr);
+    const int result = call_int(env, &BridgeMethods::recent_process_pss_kib, "recentProcessPssKiB", "()I", nullptr);
     mobile_launcher_detach_current_thread();
     return result;
 }
@@ -512,7 +613,7 @@ extern "C" int tml_pocket_bridge_hide_startup_status() {
     mobile_launcher::configure_game_thread_scheduling();
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return -1;
-    const int result = call_int(env, "hideStartupStatus", "()I", nullptr);
+    const int result = call_int(env, &BridgeMethods::hide_startup_status, "hideStartupStatus", "()I", nullptr);
     mobile_launcher_detach_current_thread();
     return result;
 }
@@ -527,14 +628,14 @@ extern "C" int tml_pocket_bridge_has_permission(const char* permission) {
     }
     jvalue arguments[1]{};
     arguments[0].l = java_permission;
-    const bool granted = call_bool(env, "hasPermission", "(Ljava/lang/String;)Z", arguments);
+    const bool granted = call_bool(env, &BridgeMethods::has_permission, "hasPermission", "(Ljava/lang/String;)Z", arguments);
     env->DeleteLocalRef(java_permission);
     mobile_launcher_detach_current_thread();
     return granted ? 1 : 0;
 }
 
 extern "C" int tml_pocket_bridge_request_permission(const char* permission, int request_code) {
-    return call_string_int("requestPermission", "(Ljava/lang/String;I)I", permission, request_code);
+    return call_string_int(&BridgeMethods::request_permission, "requestPermission", "(Ljava/lang/String;I)I", permission, request_code);
 }
 
 extern "C" int tml_pocket_bridge_begin_text_prompt(
@@ -542,6 +643,7 @@ extern "C" int tml_pocket_bridge_begin_text_prompt(
     int password,
     int request_code) {
     return call_string_two_int(
+        &BridgeMethods::show_text_prompt,
         "showTextPrompt",
         "(Ljava/lang/String;II)I",
         title,
@@ -602,7 +704,12 @@ extern "C" int tml_pocket_bridge_open_control_properties(const char* token) {
     if (text != nullptr) {
         jvalue args[1]{};
         args[0].l = text;
-        delivered = call_int(env, "openControlProperties", "(Ljava/lang/String;)I", args);
+        delivered = call_int(
+            env,
+            &BridgeMethods::open_control_properties,
+            "openControlProperties",
+            "(Ljava/lang/String;)I",
+            args);
         env->DeleteLocalRef(text);
     }
     clear_exception(env);
@@ -654,7 +761,7 @@ std::u16string name_value;
 
 extern "C" int tml_pocket_name_open(const char* options, int id) {
     { std::lock_guard lock(name_mutex); name_session = id; name_value.clear(); name_dirty = name_done = false; }
-    return call_string_int("openControlName", "(Ljava/lang/String;I)I", options, id);
+    return call_string_int(&BridgeMethods::open_control_name, "openControlName", "(Ljava/lang/String;I)I", options, id);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_app_com_tmlpocket_feature_game_InlineControlName_publish(
@@ -682,6 +789,6 @@ extern "C" void tml_pocket_name_close(int id) {
     JNIEnv* env = mobile_launcher_get_env();
     if (!env) return;
     jvalue args[1]{}; args[0].i = id;
-    call_int(env, "closeControlName", "(I)I", args);
+    call_int(env, &BridgeMethods::close_control_name, "closeControlName", "(I)I", args);
     mobile_launcher_detach_current_thread();
 }

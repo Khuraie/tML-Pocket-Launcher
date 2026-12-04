@@ -119,7 +119,7 @@ endif()
 
 # Keep debug symbols while benchmarking the graphics stack at release optimization,
 # and use -O3 + ThinLTO for non-Debug release/RelWithDebInfo builds.
-foreach(graphics_target SDL3-shared SDL2 FNA3D mojoshader FAudio-shared astcenc-neon-static tml_astc_texture)
+foreach(graphics_target SDL3-shared SDL2 FNA3D mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture theorafile)
     if(TARGET ${graphics_target})
         target_compile_options(${graphics_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
@@ -127,7 +127,7 @@ foreach(graphics_target SDL3-shared SDL2 FNA3D mojoshader FAudio-shared astcenc-
         )
     endif()
 endforeach()
-foreach(shared_perf_target SDL3-shared SDL2 FNA3D FAudio-shared)
+foreach(shared_perf_target SDL3-shared SDL2 FNA3D FAudio-shared theorafile)
     if(TARGET ${shared_perf_target})
         target_link_options(${shared_perf_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin>")
     endif()

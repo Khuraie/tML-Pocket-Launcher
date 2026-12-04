@@ -207,6 +207,13 @@ void swappy_request_reset() {
     g_gl_reset_requested.store(true, std::memory_order_release);
 }
 
+void swappy_reset_for_activity() {
+    std::lock_guard lock(g_swappy_mutex);
+    g_shutting_down.store(false, std::memory_order_release);
+    g_gl_unavailable = false;
+    update_any_active_locked();
+}
+
 void swappy_shutdown() {
     std::lock_guard lock(g_swappy_mutex);
     g_shutting_down.store(true, std::memory_order_release);

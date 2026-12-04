@@ -9,12 +9,14 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <string>
 #include <unistd.h>
 
 struct TmlAstcSpool
 {
+    std::mutex mutex;
     FILE *file;
     long end = 0;
 
@@ -24,6 +26,7 @@ struct TmlAstcSpool
 
 struct TmlAstcEncoder
 {
+    std::mutex mutex;
     astcenc_context *context;
     char directory[1024];
     size_t cacheBytes = 0;
@@ -258,9 +261,12 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
         return original;
     }
 
-    // Limit the lossless backup to bytes that can actually save RAM alongside
-    // the GPU copy. This rule applies equally to small and large textures.
-    original->compressedSize = rgbaSize - *blockSize - sizeof(TmlAstcOriginal);
+    // Use compressBound when backing up to disk cache or spool so incompressible
+    // textures still save ~4.5x VRAM; enforce the RAM budget only if kept in RAM.
+    const uLong ramBudget = static_cast<uLong>(rgbaSize - *blockSize - sizeof(TmlAstcOriginal));
+    const bool canOffload = cache || encoder->spool != nullptr;
+    const uLong maxCompressed = canOffload ? compressBound(static_cast<uLong>(rgbaSize)) : ramBudget;
+    original->compressedSize = maxCompressed;
     original->zipped = static_cast<uint8_t *>(std::malloc(original->compressedSize));
     if (!original->zipped ||
         compress2(original->zipped, &original->compressedSize, static_cast<const uint8_t *>(rgba), rgbaSize,
@@ -282,41 +288,57 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
         return nullptr;
     }
 
-    void *planes[] = { const_cast<void *>(rgba) };
-    astcenc_image image = { static_cast<unsigned>(width), static_cast<unsigned>(height), 1, ASTCENC_TYPE_U8, planes };
-    const astcenc_swizzle swizzle = { ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A };
-    astcenc_error result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
-    astcenc_compress_reset(encoder->context);
-    if (result != ASTCENC_SUCCESS)
+    {
+        std::lock_guard<std::mutex> lock(encoder->mutex);
+        void *planes[] = { const_cast<void *>(rgba) };
+        astcenc_image image = { static_cast<unsigned>(width), static_cast<unsigned>(height), 1, ASTCENC_TYPE_U8, planes };
+        const astcenc_swizzle swizzle = { ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A };
+        astcenc_error result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
+        astcenc_compress_reset(encoder->context);
+        if (result != ASTCENC_SUCCESS)
+        {
+            TmlAstc_FreeBlocks(*blocks);
+            *blocks = nullptr;
+            TmlAstc_FreeOriginal(original);
+            return nullptr;
+        }
+
+        if (cache && saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
+        {
+            original->cachePath = path;
+            original->offset = static_cast<long>(kHeaderSize + *blockSize);
+            std::free(original->zipped);
+            original->zipped = nullptr;
+            return original;
+        }
+
+        if (encoder->spool)
+        {
+            auto &spool = *encoder->spool;
+            std::lock_guard<std::mutex> spoolLock(spool.mutex);
+            if (original->compressedSize <= static_cast<uLong>(kSpoolBudget - spool.end))
+            {
+                std::clearerr(spool.file);
+                if (std::fseek(spool.file, spool.end, SEEK_SET) == 0 &&
+                    std::fwrite(original->zipped, 1, original->compressedSize, spool.file) == original->compressedSize)
+                {
+                    original->spool = encoder->spool;
+                    original->offset = spool.end;
+                    spool.end += original->compressedSize;
+                    std::free(original->zipped);
+                    original->zipped = nullptr;
+                    return original;
+                }
+            }
+        }
+    }
+
+    if (original->compressedSize > ramBudget)
     {
         TmlAstc_FreeBlocks(*blocks);
         *blocks = nullptr;
         TmlAstc_FreeOriginal(original);
         return nullptr;
-    }
-
-    if (cache && saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
-    {
-        original->cachePath = path;
-        original->offset = static_cast<long>(kHeaderSize + *blockSize);
-        std::free(original->zipped);
-        original->zipped = nullptr;
-        return original;
-    }
-
-    if (encoder->spool && original->compressedSize <= static_cast<uLong>(kSpoolBudget - encoder->spool->end))
-    {
-        auto &spool = *encoder->spool;
-        std::clearerr(spool.file);
-        if (std::fseek(spool.file, spool.end, SEEK_SET) == 0 &&
-            std::fwrite(original->zipped, 1, original->compressedSize, spool.file) == original->compressedSize)
-        {
-            original->spool = encoder->spool;
-            original->offset = spool.end;
-            spool.end += original->compressedSize;
-            std::free(original->zipped);
-            original->zipped = nullptr;
-        }
     }
     return original;
 }
@@ -345,9 +367,11 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
     if (!zipped && original->spool)
     {
         stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
+        if (!stored) return 0;
+        std::lock_guard<std::mutex> spoolLock(original->spool->mutex);
         FILE *file = original->spool->file;
         std::clearerr(file);
-        if (!stored || std::fflush(file) != 0 || std::fseek(file, original->offset, SEEK_SET) != 0 ||
+        if (std::fflush(file) != 0 || std::fseek(file, original->offset, SEEK_SET) != 0 ||
             std::fread(stored.get(), 1, original->compressedSize, file) != original->compressedSize)
             return 0;
         zipped = stored.get();

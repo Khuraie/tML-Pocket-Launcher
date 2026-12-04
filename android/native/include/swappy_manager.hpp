@@ -112,6 +112,7 @@ inline std::uint64_t swappy_compute_clean_swap_interval_ns(
 void swappy_set_target_fps(std::int32_t fps);
 bool swappy_is_active();
 void swappy_request_reset();
+void swappy_reset_for_activity();
 void swappy_shutdown();
 
 }  // namespace mobile_launcher
