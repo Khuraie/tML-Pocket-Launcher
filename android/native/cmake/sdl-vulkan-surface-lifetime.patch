@@ -38,3 +38,25 @@
      if (result != VK_SUCCESS) {
          return SDL_SetError("vkCreateAndroidSurfaceKHR failed: %s", SDL_Vulkan_GetResultString(result));
      }
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -10674,7 +10674,7 @@
+     }
+ 
+     // If window data marked as needing swapchain recreate, try to recreate
+-    if (windowData->needsSwapchainRecreate) {
++    if (windowData->needsSwapchainRecreate || windowData->swapchain == VK_NULL_HANDLE) {
+         Uint32 recreateSwapchainResult = VULKAN_INTERNAL_RecreateSwapchain(renderer, windowData);
+         if (!recreateSwapchainResult) {
+             return false;
+@@ -10719,6 +10719,10 @@
+ 
+     // Finally, try to acquire!
+     while (true) {
++        if (windowData->swapchain == VK_NULL_HANDLE) {
++            windowData->needsSwapchainRecreate = true;
++            return true;
++        }
+         acquireResult = renderer->vkAcquireNextImageKHR(
+             renderer->logicalDevice,
+             windowData->swapchain,

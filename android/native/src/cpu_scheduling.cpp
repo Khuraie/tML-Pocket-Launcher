@@ -57,18 +57,14 @@ void mobile_launcher::configure_game_thread_scheduling() {
     }
 
     std::array<int, CPU_SETSIZE> scores{};
-    const bool using_capacity = read_core_scores(allowed, "cpu_capacity", scores);
-    if (!using_capacity &&
+    if (!read_core_scores(allowed, "cpu_capacity", scores) &&
         !read_core_scores(allowed, "cpufreq/cpuinfo_max_freq", scores)) {
         log_info("CPU scheduling: no complete core topology; keeping system scheduling");
         return;
     }
     int lowest = INT_MAX;
-    int highest = 0;
     for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-        if (!CPU_ISSET(cpu, &allowed)) continue;
-        if (scores[cpu] < lowest) lowest = scores[cpu];
-        if (scores[cpu] > highest) highest = scores[cpu];
+        if (CPU_ISSET(cpu, &allowed) && scores[cpu] < lowest) lowest = scores[cpu];
     }
     // Include both big and prime cores on three-cluster devices.
     cpu_set_t performance;
@@ -79,12 +75,6 @@ void mobile_launcher::configure_game_thread_scheduling() {
     const int count = CPU_COUNT(&performance);
     if (count == 0) {
         log_info("CPU scheduling: allowed cores have equal capacity; keeping system scheduling");
-        return;
-    }
-    // Avoid trapping all-big-core SoCs (e.g., 2 Prime + 6 Perf) onto 2 Prime cores where wattage/heat spikes fast.
-    const bool all_big_core = using_capacity ? (lowest * 10 >= highest * 6) : (lowest >= 3000000);
-    if (count <= 2 && all_big_core) {
-        log_info("CPU scheduling: all-big-core topology detected; keeping all allowed cores");
         return;
     }
     if (sched_setaffinity(0, sizeof(performance), &performance) != 0) {
