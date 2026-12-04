@@ -336,6 +336,10 @@ const settings: Record<string, string> = {
     'Peak performance pushes CPU and ADPF targets hardest for maximum FPS. Your device will warm up faster and drain battery sooner.',
   '性能模式仅调整 CPU 调度、ADPF 帧目标、温控策略与 GC 预算，不会改动分辨率、刷新率、ASTC 或渲染器。按实例保存，下次启动游戏生效。':
     'Performance Profile only tunes CPU scheduling, ADPF hints, thermal policy, and GC budgets. Resolution, refresh rate, ASTC, and renderer stay independent. Saved per instance; applies on next launch.',
+  '提示：未启用可选补丁「性能优化套件」时，CPU 调度、基础 GC 预算与 ADPF 帧目标始终生效；温控降负载步进与低延迟 GC 调优需要启用该补丁。':
+    'Note: CPU scheduling, basic GC budgets, and ADPF frame targets are always active. Thermal step-down and low-latency GC tuning require enabling the optional "Performance optimization suite" patch.',
+  '性能模式仅调整 CPU 调度、ADPF 帧目标、温控策略与 GC 预算，不会改动分辨率、刷新率、ASTC 或渲染器（CPU 调度、基础 GC 预算与 ADPF 帧目标始终生效；温控降负载步进与低延迟 GC 调优需同时启用可选补丁「性能优化套件」）。按实例保存，下次启动游戏生效。':
+    'Performance Profile only tunes CPU scheduling, ADPF frame targets, thermal policy, and GC budgets; resolution, refresh rate, ASTC, and renderer stay independent (CPU scheduling, basic GC budgets, and ADPF frame targets are always active; thermal step-down and low-latency GC tuning require the optional "Performance optimization suite" patch). Saved per instance; applies on next launch.',
   跟随性能模式: 'Follow profile',
   纹理缓存: 'Texture Cache',
   键鼠自动隐藏触控: 'Auto-hide touch controls (KBM)',

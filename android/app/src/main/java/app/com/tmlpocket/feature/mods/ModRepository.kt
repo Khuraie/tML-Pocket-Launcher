@@ -63,17 +63,18 @@ class ModRepository(val userData: File) {
             // tML handles invalid selections at load time. Listing installed files is read-only.
             emptySet()
         }
+        val enabledLower = enabled.mapTo(mutableSetOf()) { it.lowercase() }
         val result = JSONArray()
         val scanned = scan()
-        val installed = scanned.mapNotNull { (_, read) -> read.getOrNull() }.associateBy { it.name }
+        val installedByLower = scanned.mapNotNull { (_, read) -> read.getOrNull() }.associateBy { it.name.lowercase() }
         scanned.forEach { (file, read) ->
             read.fold(
                 onSuccess = { meta ->
                     result.put(
                         meta
-                            .json(meta.name in enabled)
+                            .json(meta.name.lowercase() in enabledLower)
                             .put("changed", file.lastModified())
-                            .put("dependencies", dependencyStatus(meta, installed, enabled))
+                            .put("dependencies", dependencyStatus(meta, installedByLower, enabledLower))
                     )
                 },
                 onFailure = { failure ->
@@ -95,23 +96,24 @@ class ModRepository(val userData: File) {
 
     private fun dependencyStatus(
         mod: TmodMetadata,
-        installed: Map<String, TmodMetadata>,
-        enabled: Set<String>,
+        installedByLower: Map<String, TmodMetadata>,
+        enabledLower: Set<String>,
     ): JSONArray {
         val dependencies = JSONArray()
         fun append(references: List<String>, optional: Boolean) {
             references.distinct().forEach { reference ->
                 val (name, requiredVersion) = dependencyReference(reference)
-                val local = installed[name]
+                val local = installedByLower[name.lowercase()]
+                val canonicalName = local?.name ?: name
                 val status = when {
                     local == null -> "missing"
                     requiredVersion.isNotEmpty() && !versionAtLeast(local.version, requiredVersion) -> "outdated"
-                    name !in enabled -> "disabled"
+                    canonicalName.lowercase() !in enabledLower -> "disabled"
                     else -> "enabled"
                 }
                 dependencies.put(
                     JSONObject()
-                        .put("name", name)
+                        .put("name", canonicalName)
                         .put("title", local?.title ?: name)
                         .put("requiredVersion", requiredVersion)
                         .put("installedVersion", local?.version.orEmpty())

@@ -32,7 +32,7 @@ data class RendererPluginParseResult(
 object RendererPluginDescriptorParser {
     private val rendererIdPattern = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
     private val sha256Pattern = Regex("^[0-9a-f]{64}$")
-    private val abiAllowlist = setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+    internal val abiAllowlist = setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 
     fun parse(
         packageName: String,

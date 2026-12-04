@@ -93,6 +93,12 @@ class RendererPluginRepository(
                 return plugin.copy(abis = setOf(abi), libraries = matched)
             }
         }
+        if (plugin.abis.size == 1 && plugin.abis.single() in supportedAbis &&
+            plugin.libraries.none { lib -> lib.assetPath.split('/').any { it in RendererPluginDescriptorParser.abiAllowlist } } &&
+            plugin.libraries.size == plugin.backend.requiredLibraries.size &&
+            plugin.libraries.map { it.fileName }.toSet() == plugin.backend.requiredLibraries) {
+            return plugin
+        }
         return null
     }
 
