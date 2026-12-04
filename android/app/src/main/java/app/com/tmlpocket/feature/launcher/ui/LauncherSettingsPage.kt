@@ -86,6 +86,8 @@ private val settingDescriptions = mapOf(
     "内部渲染分辨率" to "降低分辨率可减轻绘制负担，画面会变软，视野也可能缩小。下次启动生效。",
     "解锁高刷新率" to "下次启动游戏时请求屏幕支持的最高刷新率。配合 120 FPS 补丁使用，实际帧率取决于系统设置和游戏负载。",
     ".NET 内存回收" to "提高内存回收频率，减少游戏和模组的内存占用。回收更频繁时可能出现短暂停顿。",
+    "ADPF 性能提示" to "向系统电源管理器报告帧耗时与游戏状态。部分新机型若出现帧率随时间衰减，可关闭此项以恢复系统默认调度。下次启动生效。",
+    "Swappy 帧步调控制" to "使用 Android Game SDK 控制垂直同步与呈现节奏。若帧率异常偏低或卡顿，可关闭此项以直出渲染。下次启动生效。",
     "纹理备份存到磁盘（实验）" to "将原版及模组纹理的无损备份写入临时缓存，减少常驻内存。读取原像素时会产生额外磁盘访问。",
     "文本输入" to "游戏内使用 Android 系统键盘。",
     "游戏与用户数据" to "资源、存档与模组分开保存。",
@@ -198,6 +200,8 @@ private fun RuntimeSettings(ui: LauncherUi) {
     SettingsPanel {
         SettingsHeading(ui.t("游戏与运行"))
         Choice(ui,".NET 内存回收",p.optString("managedMemoryMode","default"),mapOf("default" to "跟随性能模式","balanced" to "均衡","aggressive" to "更省内存")) { ui.save("managedMemoryMode",it) }
+        SettingToggle(ui,"adpfEnabled","ADPF 性能提示",true)
+        SettingToggle(ui,"swappyEnabled","Swappy 帧步调控制",true)
         SettingsRow(ui,"启动前校验") { SettingsBadge(ui.t("始终启用")) }
         if (supported.length() == 1) SettingsRow(ui,".NET 运行时") { Text(".NET " + supported.getString(0)) }
         else if (supported.length() > 1) Choice(ui,".NET 运行时",p.optString("dotnetRuntime","10"),(0 until supported.length()).associate { supported.getString(it) to (".NET " + supported.getString(it)) }) { ui.save("dotnetRuntime",it) }

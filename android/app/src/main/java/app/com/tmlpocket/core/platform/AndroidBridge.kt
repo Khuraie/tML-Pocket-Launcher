@@ -102,9 +102,14 @@ object AndroidBridge {
     private var lastAppliedMode: Int? = null
 
     @Volatile private var performanceProfile = "balanced"
+    @Volatile private var adpfEnabled = true
 
     fun setPerformanceProfile(profile: String) {
         performanceProfile = profile.ifBlank { "balanced" }
+    }
+
+    fun setAdpfEnabled(enabled: Boolean) {
+        adpfEnabled = enabled
     }
 
     private val thermalLock = Any()
@@ -212,6 +217,7 @@ object AndroidBridge {
 
     @JvmStatic
     fun reportJavaHintWorkDuration(tid: Int, targetDurationNanos: Long, actualDurationNanos: Long): Int {
+        if (!adpfEnabled) return 0
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return -1
         if (tid <= 0 || targetDurationNanos <= 0L || actualDurationNanos <= 0L) return 0
         synchronized(javaHintLock) {
@@ -300,7 +306,7 @@ object AndroidBridge {
     }
 
     private fun applyGameStateLocked(activity: Activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (!adpfEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val loading = startupLoading || managedLoading
         val platformMode =
             when (currentGameMode) {

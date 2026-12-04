@@ -66,9 +66,14 @@ object GameRuntime {
             .takeIf { it in LauncherSettings.PERFORMANCE_PROFILES }
             ?: if (preferences.optString("cpuScheduling") == "performance") "high" else "balanced"
         val cpuScheduling = if (performanceProfile == "high" || performanceProfile == "max") "performance" else "system"
+        val adpfEnabled = preferences.optBoolean("adpfEnabled", true)
+        val swappyEnabled = preferences.optBoolean("swappyEnabled", true)
         setEnvironment("TML_PERFORMANCE_PROFILE", performanceProfile)
         setEnvironment("TML_CPU_SCHEDULING", cpuScheduling)
+        setEnvironment("TML_PERF_ADPF", if (adpfEnabled) "1" else "0")
+        setEnvironment("TML_PERF_SWAPPY", if (swappyEnabled) "1" else "0")
         AndroidBridge.setPerformanceProfile(performanceProfile)
+        AndroidBridge.setAdpfEnabled(adpfEnabled)
         val managedMemoryMode = preferences.optString("managedMemoryMode", "default")
         val gcConserveMemory = when (managedMemoryMode) {
             "balanced" -> "5"
@@ -154,20 +159,22 @@ object GameRuntime {
         val fourGbClass = 3328L * mib
         val sixGbClass = 5120L * mib
         val hardLimitBytes = if (totalMem >= fourGbClass) {
-            minOf(totalMem * 55L / 100L, totalMem - 2L * gib, 6L * gib).coerceAtLeast(1536L * mib)
+            minOf(totalMem * 60L / 100L, totalMem - 2L * gib, 12L * gib).coerceAtLeast(1536L * mib)
         } else {
             (totalMem * 50L / 100L).coerceAtLeast(512L * mib)
         }
         val hardLimitHex = hardLimitBytes.toString(16)
         setEnvironment("DOTNET_GCHeapHardLimit", hardLimitHex)
 
-        // Respect explicit managed memory conservation modes ("balanced"/"aggressive") and power-saving
-        // so tight-RAM or battery-focused runs do not raise the GC high-memory threshold or Gen0 floor.
+        // Android page-cache pressure makes CoreCLR shrink Gen0 unless GCHighMemPercent is raised.
+        // Keep 98% for default and balanced conservation; only skip it under aggressive (7) conservation.
         var highMemHex = "default"
         var gen0Hex = "default"
-        if (gcConserveMemory == "0") {
+        if (gcConserveMemory != "7") {
             highMemHex = "62" // 0x62 = 98%
             setEnvironment("DOTNET_GCHighMemPercent", highMemHex)
+        }
+        if (gcConserveMemory == "0") {
             val gen0 = when (performanceProfile) {
                 "max" -> when {
                     totalMem >= sixGbClass -> "1000000" // 16 MiB Gen0 floor
@@ -189,6 +196,9 @@ object GameRuntime {
                 gen0Hex = gen0
                 setEnvironment("DOTNET_GCgen0size", gen0)
             }
+        } else if (gcConserveMemory == "5" && totalMem >= sixGbClass) {
+            gen0Hex = "400000" // 4 MiB Gen0 floor prevents page-cache Gen0 collapse under balanced conservation
+            setEnvironment("DOTNET_GCgen0size", gen0Hex)
         }
         Log.i(TAG, "CoreCLR GC limits: profile=$performanceProfile conserve=$gcConserveMemory hardLimit=0x$hardLimitHex highMemPct=$highMemHex gen0Size=$gen0Hex")
     }

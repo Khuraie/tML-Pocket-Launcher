@@ -98,6 +98,8 @@ class LauncherSettings(private val context: Context) {
                 "textureMemorySaving",
                 "textureOriginalsOnDisk",
                 "fixed1080p",
+                "adpfEnabled",
+                "swappyEnabled",
                 "discordPresence",
                 "autoBackup" -> require(value is Boolean)
                 "glass" -> require(value is Number && value.toInt() in 25..50)
@@ -176,7 +178,8 @@ class LauncherSettings(private val context: Context) {
         val INSTANCE_FIELDS = setOf(
             "rendererPlugin", "renderResolutionPercent", "fixed1080p", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "managedMemoryMode",
-            "dotnetRuntime", "cpuScheduling", "performanceProfile", "launchArguments", "autoBackup", "controlTextureSource",
+            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled",
+            "launchArguments", "autoBackup", "controlTextureSource",
         )
     }
 }

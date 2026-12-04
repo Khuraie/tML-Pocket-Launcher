@@ -2524,5 +2524,11 @@
   "标准玻璃": "Regular Glass",
   "晶透玻璃": "Clear Glass",
   "光学折射": "Optical lensing",
-  "启用光学折射": "Enable optical lensing"
+  "启用光学折射": "Enable optical lensing",
+  "ADPF 性能提示": "ADPF performance hints",
+  "向系统电源管理器报告帧耗时与游戏状态。部分新机型若出现帧率随时间衰减，可关闭此项以恢复系统默认调度。下次启动生效。": "Reports frame timing and game state to Android PowerHAL. Turn off if FPS decays over time on newer devices to use system scheduling. Applies on next launch.",
+  "向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度": "Reports frame timing and game state; disable to use system scheduling",
+  "Swappy 帧步调控制": "Swappy frame pacing",
+  "使用 Android Game SDK 控制垂直同步与呈现节奏。若帧率异常偏低或卡顿，可关闭此项以直出渲染。下次启动生效。": "Uses Android Game SDK for VSync pacing. Turn off if FPS is unexpectedly low or uneven to present directly. Applies on next launch.",
+  "控制垂直同步与呈现节奏，关闭可直出渲染": "Controls VSync pacing; disable to present directly"
 }

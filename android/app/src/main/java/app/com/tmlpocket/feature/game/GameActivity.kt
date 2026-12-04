@@ -175,6 +175,7 @@ class GameActivity : SDLActivity() {
         updateStartupStatus(strings.getString(R.string.launch_prepare), -1)
         AndroidBridge.attach(this)
         bridgeAttached = true
+        AndroidBridge.setAdpfEnabled(preferences.optBoolean("adpfEnabled", true))
         AndroidBridge.setStartupLoading(true)
         DiscordPresence.start(this, intent.getStringExtra("tmlVersion"))
         val filter = IntentFilter(EDITOR_REJOIN)
