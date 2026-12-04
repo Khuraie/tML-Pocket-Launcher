@@ -343,7 +343,7 @@ index 57ce10c..9f66642 100644
  } // lookup_entry_points
  
 diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
-index 249d23e..81de99f 100644
+index 249d23e..ed282d3 100644
 --- a/src/FNA3D_Driver_OpenGL.c
 +++ b/src/FNA3D_Driver_OpenGL.c
 @@ -308,6 +308,13 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
@@ -369,7 +369,7 @@ index 249d23e..81de99f 100644
  
  	SDL_DestroyMutex(renderer->commandsLock);
  	SDL_DestroyMutex(renderer->disposeTexturesLock);
-@@ -4302,11 +4311,14 @@ static uint8_t TryUploadAstc(
+@@ -4302,7 +4311,10 @@ static uint8_t TryUploadAstc(
  	);
  	if (!original) return 0;
  
@@ -381,11 +381,6 @@ index 249d23e..81de99f 100644
  	renderer->glCompressedTexImage2D(GL_TEXTURE_2D, 0, TML_GL_COMPRESSED_RGBA_ASTC_6x6,
  		texture->twod.width, texture->twod.height, 0, (GLsizei) blockSize, blocks);
  	TmlAstc_FreeBlocks(blocks);
--	if (renderer->astcGetError() != 0)
-+	if (!renderer->loggedAstcUpload && renderer->astcGetError() != 0)
- 	{
- 		TmlAstc_FreeOriginal(original);
- 		return 0;
 @@ -5684,6 +5696,7 @@ static void OPENGL_INTERNAL_DestroyEffect(
  		renderer->currentTechnique = NULL;
  		renderer->currentPass = 0;
@@ -649,7 +644,7 @@ index 249d23e..81de99f 100644
  
  /* Queries */
 diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
-index 25ec88b..ab2a0fb 100644
+index 0f937f3..0b0f4f0 100644
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
 @@ -33,8 +33,10 @@
@@ -665,7 +660,7 @@ index 25ec88b..ab2a0fb 100644
  
  static inline SDL_GPUSampleCount XNAToSDL_SampleCount(int32_t sampleCount)
  {
-@@ -600,8 +602,12 @@ typedef struct SDLGPU_Renderer
+@@ -602,8 +604,12 @@ typedef struct SDLGPU_Renderer
  	uint64_t renderSubmitGeneration;
  	SDL_AtomicInt pendingTextureCycleRebind;
  	SDL_AtomicInt pendingBufferCycleRebind;
@@ -678,7 +673,7 @@ index 25ec88b..ab2a0fb 100644
  
  	FNA3D_Viewport viewport;
  
-@@ -655,6 +661,7 @@ typedef struct SDLGPU_Renderer
+@@ -657,6 +663,7 @@ typedef struct SDLGPU_Renderer
  	uint32_t bufferDownloadBufferSize;
  
  	SDL_GPUTransferBuffer *textureUploadBuffer;
@@ -686,7 +681,7 @@ index 25ec88b..ab2a0fb 100644
  	uint32_t textureUploadBufferOffset;
  	uint32_t textureUploadCycleCount;
  
-@@ -672,6 +679,9 @@ typedef struct SDLGPU_Renderer
+@@ -674,6 +681,9 @@ typedef struct SDLGPU_Renderer
  	/* Hashing */
  
  	GraphicsPipelineHashTable graphicsPipelineHashTable;
@@ -696,7 +691,7 @@ index 25ec88b..ab2a0fb 100644
  	SamplerStateHashArray samplerStateArray;
  
  	/* MOJOSHADER */
-@@ -751,6 +761,19 @@ static void SDLGPU_INTERNAL_BeginCopyPass(
+@@ -753,6 +763,19 @@ static void SDLGPU_INTERNAL_BeginCopyPass(
  	}
  }
  
@@ -716,7 +711,7 @@ index 25ec88b..ab2a0fb 100644
  static void SDLGPU_INTERNAL_UnmapBufferUploadBuffer(
  	SDLGPU_Renderer *renderer
  ) {
-@@ -767,6 +790,7 @@ static void SDLGPU_INTERNAL_UnmapBufferUploadBuffer(
+@@ -769,6 +792,7 @@ static void SDLGPU_INTERNAL_UnmapBufferUploadBuffer(
  static void SDLGPU_INTERNAL_EndCopyPass(
  	SDLGPU_Renderer *renderer
  ) {
@@ -724,7 +719,7 @@ index 25ec88b..ab2a0fb 100644
  	SDLGPU_INTERNAL_UnmapBufferUploadBuffer(renderer);
  
  	if (renderer->copyPass != NULL)
-@@ -1802,6 +1826,7 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
+@@ -1804,6 +1828,7 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
  	GraphicsPipelineHash hash;
  	FNA3D_BlendState blendStateForHash;
  	FNA3D_DepthStencilState depthStencilStateForHash;
@@ -732,7 +727,7 @@ index 25ec88b..ab2a0fb 100644
  	SDL_GPUGraphicsPipeline *pipeline;
  	SDL_GPUGraphicsPipelineCreateInfo createInfo;
  	SDL_GPUColorTargetDescription colorAttachmentDescriptions[MAX_RENDERTARGET_BINDINGS];
-@@ -1865,9 +1890,13 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
+@@ -1867,9 +1892,13 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
  		hash.depthStencilFormat = renderer->nextRenderPassDepthStencilAttachment->createInfo.format;
  	}
  
@@ -748,7 +743,7 @@ index 25ec88b..ab2a0fb 100644
  	);
  
  	pipeline = GraphicsPipelineHashTable_Fetch(
-@@ -2473,12 +2502,22 @@ static SDL_GPUSampler* SDLGPU_INTERNAL_FetchSamplerState(
+@@ -2475,12 +2504,22 @@ static SDL_GPUSampler* SDLGPU_INTERNAL_FetchSamplerState(
  	SDL_GPUSampler *sampler;
  
  	PackedState hash = GetPackedSamplerState(*samplerState);
@@ -771,7 +766,7 @@ index 25ec88b..ab2a0fb 100644
  		return sampler;
  	}
  
-@@ -2520,6 +2559,9 @@ static SDL_GPUSampler* SDLGPU_INTERNAL_FetchSamplerState(
+@@ -2522,6 +2561,9 @@ static SDL_GPUSampler* SDLGPU_INTERNAL_FetchSamplerState(
  		hash,
  		sampler
  	);
@@ -781,7 +776,7 @@ index 25ec88b..ab2a0fb 100644
  
  	return sampler;
  }
-@@ -2687,24 +2729,39 @@ static void SDLGPU_ApplyVertexBufferBindings(
+@@ -2689,24 +2731,39 @@ static void SDLGPU_ApplyVertexBufferBindings(
  	/* Check VertexBufferBindings */
  	MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &vertexShader, &blah);
  
@@ -834,7 +829,7 @@ index 25ec88b..ab2a0fb 100644
  	}
  
  	if (bindingsUpdated)
-@@ -2986,10 +3043,11 @@ static void SDLGPU_ApplyRasterizerState(
+@@ -2988,10 +3045,11 @@ static void SDLGPU_ApplyRasterizerState(
  		depthStencilFormat
  	);
  
@@ -847,7 +842,7 @@ index 25ec88b..ab2a0fb 100644
  		realDepthBias != renderer->fnaRasterizerState.depthBias ||
  		rasterizerState->slopeScaleDepthBias != renderer->fnaRasterizerState.slopeScaleDepthBias
  	) {
-@@ -3088,7 +3146,10 @@ static void SDLGPU_INTERNAL_BindDeferredState(
+@@ -3127,7 +3185,10 @@ static void SDLGPU_INTERNAL_BindDeferredState(
  	if (SDL_GetAtomicInt(&renderer->pendingTextureCycleRebind))
  	{
  		SDL_SetAtomicInt(&renderer->pendingTextureCycleRebind, 0);
@@ -859,7 +854,7 @@ index 25ec88b..ab2a0fb 100644
  		renderer->needFragmentSamplerBind = 1;
  	}
  
-@@ -3096,6 +3157,11 @@ static void SDLGPU_INTERNAL_BindDeferredState(
+@@ -3135,6 +3196,11 @@ static void SDLGPU_INTERNAL_BindDeferredState(
  	{
  		SDL_SetAtomicInt(&renderer->pendingBufferCycleRebind, 0);
  		renderer->needVertexBufferBind = 1;
@@ -871,7 +866,7 @@ index 25ec88b..ab2a0fb 100644
  		renderer->indexBufferBinding.buffer = NULL;
  	}
  
-@@ -3941,6 +4007,11 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -3994,6 +4060,11 @@ static void SDLGPU_INTERNAL_SetTextureData(
  	uint32_t dataLength,
  	bool cycleTexture
  ) {
@@ -883,7 +878,7 @@ index 25ec88b..ab2a0fb 100644
  	SDLGPU_INTERNAL_LockForUpload(renderer, dataLength);
  
  	SDL_GPUTextureRegion textureRegion;
-@@ -3952,13 +4023,7 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -4005,13 +4076,7 @@ static void SDLGPU_INTERNAL_SetTextureData(
  	bool usingTemporaryTransferBuffer = false;
  	uint8_t *dst;
  
@@ -898,7 +893,7 @@ index 25ec88b..ab2a0fb 100644
  	{
  		/* Upload is too big, create a temporary transfer buffer */
  		transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-@@ -3968,34 +4033,75 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -4021,34 +4086,75 @@ static void SDLGPU_INTERNAL_SetTextureData(
  			renderer->device,
  			&transferBufferCreateInfo
  		);
@@ -992,7 +987,7 @@ index 25ec88b..ab2a0fb 100644
  	textureRegion.texture = texture;
  	textureRegion.layer = layer;
  	textureRegion.mip_level = mipLevel;
-@@ -4571,7 +4677,8 @@ static void SDLGPU_INTERNAL_SetBufferData(
+@@ -4639,7 +4745,8 @@ static void SDLGPU_INTERNAL_SetBufferData(
  	uint32_t dstOffset,
  	void *data,
  	uint32_t dataLength,
@@ -1002,7 +997,7 @@ index 25ec88b..ab2a0fb 100644
  ) {
  	if (dataLength == 0)
  	{
-@@ -4589,7 +4696,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
+@@ -4657,7 +4764,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
  	bool usingTemporaryTransferBuffer = false;
  	uint8_t *dst;
  
@@ -1011,7 +1006,7 @@ index 25ec88b..ab2a0fb 100644
  	{
  		/* Upload is too big, create a temporary transfer buffer */
  		transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-@@ -4622,7 +4729,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
+@@ -4690,7 +4797,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
  	else
  	{
  		if (
@@ -1020,7 +1015,7 @@ index 25ec88b..ab2a0fb 100644
  		) {
  			if (renderer->bufferUploadCycleCount < MAX_UPLOAD_CYCLE_COUNT)
  			{
-@@ -4679,7 +4786,10 @@ static void SDLGPU_INTERNAL_SetBufferData(
+@@ -4747,7 +4854,10 @@ static void SDLGPU_INTERNAL_SetBufferData(
  
  	if (cycle)
  	{
@@ -1032,7 +1027,7 @@ index 25ec88b..ab2a0fb 100644
  	}
  
  	if (usingTemporaryTransferBuffer)
-@@ -4746,7 +4856,8 @@ static void SDLGPU_SetVertexBufferData(
+@@ -4814,7 +4924,8 @@ static void SDLGPU_SetVertexBufferData(
  		(uint32_t) offsetInBytes,
  		data,
  		dataLen,
@@ -1042,7 +1037,7 @@ index 25ec88b..ab2a0fb 100644
  	);
  }
  
-@@ -4796,7 +4907,8 @@ static void SDLGPU_SetIndexBufferData(
+@@ -4864,7 +4975,8 @@ static void SDLGPU_SetIndexBufferData(
  		(uint32_t) offsetInBytes,
  		data,
  		(uint32_t) dataLength,
@@ -1052,7 +1047,7 @@ index 25ec88b..ab2a0fb 100644
  	);
  }
  
-@@ -4819,40 +4931,64 @@ static void SDLGPU_INTERNAL_GetTextureData(
+@@ -4887,40 +4999,64 @@ static void SDLGPU_INTERNAL_GetTextureData(
  	SDL_GPUTextureRegion region;
  	SDL_GPUTextureTransferInfo textureCopyParams;
  	SDL_GPUTransferBufferCreateInfo transferBufferCreateInfo;
@@ -1135,7 +1130,7 @@ index 25ec88b..ab2a0fb 100644
  	}
  
  	/* Set up texture download */
-@@ -4867,7 +5003,7 @@ static void SDLGPU_INTERNAL_GetTextureData(
+@@ -4935,7 +5071,7 @@ static void SDLGPU_INTERNAL_GetTextureData(
  	region.d = d;
  
  	/* All zeroes, assume tight packing */
@@ -1144,7 +1139,7 @@ index 25ec88b..ab2a0fb 100644
  	textureCopyParams.offset = 0;
  	textureCopyParams.pixels_per_row = 0;
  	textureCopyParams.rows_per_layer = 0;
-@@ -4886,9 +5022,21 @@ static void SDLGPU_INTERNAL_GetTextureData(
+@@ -4954,9 +5090,21 @@ static void SDLGPU_INTERNAL_GetTextureData(
  	SDLGPU_INTERNAL_FlushUploadCommandsAndStall(renderer);
  
  	/* Copy into data pointer */
@@ -1169,7 +1164,7 @@ index 25ec88b..ab2a0fb 100644
  
  	SDL_UnlockMutex(renderer->copyPassMutex);
  	SDL_UnlockMutex(renderer->presentMutex);
-@@ -5303,6 +5451,11 @@ static void SDLGPU_INTERNAL_EvictShaderPipelines(
+@@ -5385,6 +5533,11 @@ static void SDLGPU_INTERNAL_EvictShaderPipelines(
  		renderer->dirtyUniformStages |= 0x1;
  		renderer->needNewGraphicsPipeline = 1;
  	}
@@ -1181,7 +1176,15 @@ index 25ec88b..ab2a0fb 100644
  	if (renderer->currentFragmentShader == shaderData)
  	{
  		renderer->currentFragmentShader = NULL;
-@@ -6080,6 +6233,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -6019,6 +6172,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
+ 		);
+ 	}
+ 
++	SDLGPU_INTERNAL_UnmapTextureUploadBuffer(renderer);
+ 	SDLGPU_INTERNAL_UnmapBufferUploadBuffer(renderer);
+ 	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->textureUploadBuffer);
+ 	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->bufferUploadBuffer);
+@@ -6162,6 +6316,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	SDL_memset(renderer, '\0', sizeof(SDLGPU_Renderer));
  
  	renderer->device = device;
@@ -1189,7 +1192,7 @@ index 25ec88b..ab2a0fb 100644
  	renderer->copyPassMutex = SDL_CreateMutex();
  	renderer->presentMutex = SDL_CreateMutex();
  	renderer->diagnostics = SDL_GetHintBoolean("TML_VULKAN_DIAGNOSTICS", false);
-@@ -6141,7 +6295,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -6223,7 +6378,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	}
  
  	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -1198,7 +1201,7 @@ index 25ec88b..ab2a0fb 100644
  	transferBufferCreateInfo.props = 0;
  	renderer->textureUploadBufferOffset = 0;
  	renderer->textureUploadBuffer = SDL_CreateGPUTransferBuffer(
-@@ -6156,7 +6310,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -6238,7 +6393,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	}
  
  	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;

@@ -1,5 +1,5 @@
 diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
-index 4cca893..26dc9af 100644
+index 4cca893..47a160e 100644
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
 @@ -323,6 +323,7 @@ typedef struct SDLGPU_TextureHandle /* Cast from FNA3D_Texture* */
@@ -39,15 +39,16 @@ index 4cca893..26dc9af 100644
  	SDL_GPUTextureFormat colorFormats[MAX_RENDERTARGET_BINDINGS];
  	uint32_t colorFormatCount;
  	bool hasDepthStencilAttachment;
-@@ -537,6 +546,7 @@ typedef struct SDLGPU_Renderer
+@@ -537,6 +546,8 @@ typedef struct SDLGPU_Renderer
  
  	SDL_GPUCopyPass *copyPass;
  	SDL_Mutex *copyPassMutex;
 +	SDLGPU_TextureHandle *pendingTextureDisposals;
++	SDLGPU_TextureHandle *pendingTextureDisposalsTail;
  	/* Readbacks and resets may replace the render command buffer during presentation. */
  	SDL_Mutex *presentMutex;
  	bool diagnostics;
-@@ -544,6 +554,9 @@ typedef struct SDLGPU_Renderer
+@@ -544,6 +555,9 @@ typedef struct SDLGPU_Renderer
  	Uint64 acquireWaitNs, uploadLockWaitNs, uploadBytes;
  	Uint64 previousPresentNs, frameIntervals[120];
  	Uint32 intervalCount;
@@ -57,7 +58,7 @@ index 4cca893..26dc9af 100644
  
  	uint8_t shouldClearColorOnBeginPass;
  
-@@ -1271,6 +1284,8 @@ static void SDLGPU_INTERNAL_RecordFrame(SDLGPU_Renderer *renderer)
+@@ -1271,6 +1285,8 @@ static void SDLGPU_INTERNAL_RecordFrame(SDLGPU_Renderer *renderer)
  	}
  }
  
@@ -66,7 +67,7 @@ index 4cca893..26dc9af 100644
  static void SDLGPU_SwapBuffers(
  	FNA3D_Renderer *driverData,
  	FNA3D_Rect *sourceRectangle,
-@@ -1286,6 +1301,7 @@ static void SDLGPU_SwapBuffers(
+@@ -1286,6 +1302,7 @@ static void SDLGPU_SwapBuffers(
  
  	SDL_LockMutex(renderer->presentMutex);
  	SDLGPU_INTERNAL_EndRenderPass(renderer);
@@ -74,7 +75,7 @@ index 4cca893..26dc9af 100644
  
  	if (!SDLGPU_INTERNAL_ClaimWindow(
  		renderer,
-@@ -1821,6 +1837,8 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
+@@ -1821,6 +1838,8 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
  	MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &vertShader, &fragShader);
  	hash.vertShader = createInfo.vertex_shader;
  	hash.fragShader = createInfo.fragment_shader;
@@ -83,7 +84,7 @@ index 4cca893..26dc9af 100644
  
  	hash.colorFormatCount = renderer->nextRenderPassColorAttachmentCount;
  	hash.colorFormats[0] = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-@@ -2960,6 +2978,7 @@ static void SDLGPU_INTERNAL_BindVertexSamplers(
+@@ -2960,6 +2979,7 @@ static void SDLGPU_INTERNAL_BindVertexSamplers(
  		0;
  	if (slotCount == 0)
  	{
@@ -91,7 +92,7 @@ index 4cca893..26dc9af 100644
  		return;
  	}
  
-@@ -2977,10 +2996,7 @@ static void SDLGPU_INTERNAL_BindVertexSamplers(
+@@ -2977,10 +2997,7 @@ static void SDLGPU_INTERNAL_BindVertexSamplers(
  		slotCount
  	);
  
@@ -103,7 +104,7 @@ index 4cca893..26dc9af 100644
  }
  
  static void SDLGPU_INTERNAL_BindFragmentSamplers(
-@@ -3000,6 +3016,7 @@ static void SDLGPU_INTERNAL_BindFragmentSamplers(
+@@ -3000,6 +3017,7 @@ static void SDLGPU_INTERNAL_BindFragmentSamplers(
  		0;
  	if (slotCount == 0)
  	{
@@ -111,7 +112,7 @@ index 4cca893..26dc9af 100644
  		return;
  	}
  
-@@ -3017,10 +3034,7 @@ static void SDLGPU_INTERNAL_BindFragmentSamplers(
+@@ -3017,10 +3035,7 @@ static void SDLGPU_INTERNAL_BindFragmentSamplers(
  		slotCount
  	);
  
@@ -123,7 +124,7 @@ index 4cca893..26dc9af 100644
  }
  
  /* Actually bind all deferred state before drawing! */
-@@ -3282,6 +3296,10 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+@@ -3282,6 +3297,10 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
  			renderer->nextRenderPassColorResolves[i] = NULL;
  			renderer->discardColorOnNextPass = 0;
  			renderer->needNewRenderPass = 1;
@@ -134,7 +135,7 @@ index 4cca893..26dc9af 100644
  		}
  	}
  	SDL_ReleaseGPUTexture(
-@@ -3709,6 +3727,76 @@ static FNA3D_Renderbuffer* SDLGPU_GenDepthStencilRenderbuffer(
+@@ -3709,6 +3728,89 @@ static FNA3D_Renderbuffer* SDLGPU_GenDepthStencilRenderbuffer(
  	return (FNA3D_Renderbuffer*) renderbuffer;
  }
  
@@ -142,9 +143,21 @@ index 4cca893..26dc9af 100644
 + * may invalidate cached sampler/attachment bindings and release their handles. */
 +static void SDLGPU_INTERNAL_QueueTextureDisposal(SDLGPU_Renderer *renderer, SDLGPU_TextureHandle *handle)
 +{
++	if (handle == NULL)
++	{
++		return;
++	}
++	handle->nextDisposal = NULL;
 +	SDL_LockMutex(renderer->copyPassMutex);
-+	handle->nextDisposal = renderer->pendingTextureDisposals;
-+	renderer->pendingTextureDisposals = handle;
++	if (renderer->pendingTextureDisposalsTail != NULL)
++	{
++		renderer->pendingTextureDisposalsTail->nextDisposal = handle;
++	}
++	else
++	{
++		renderer->pendingTextureDisposals = handle;
++	}
++	renderer->pendingTextureDisposalsTail = handle;
 +	SDL_UnlockMutex(renderer->copyPassMutex);
 +}
 +
@@ -183,6 +196,7 @@ index 4cca893..26dc9af 100644
 +	SDL_LockMutex(renderer->copyPassMutex);
 +	handle = renderer->pendingTextureDisposals;
 +	renderer->pendingTextureDisposals = NULL;
++	renderer->pendingTextureDisposalsTail = NULL;
 +	buf = renderer->pendingBufferDisposals;
 +	renderer->pendingBufferDisposals = NULL;
 +	eff = renderer->pendingEffectDisposals;
@@ -211,7 +225,7 @@ index 4cca893..26dc9af 100644
  static void SDLGPU_AddDisposeTexture(
  	FNA3D_Renderer *driverData,
  	FNA3D_Texture *texture
-@@ -3716,7 +3804,7 @@ static void SDLGPU_AddDisposeTexture(
+@@ -3716,7 +3818,7 @@ static void SDLGPU_AddDisposeTexture(
  	SDLGPU_Renderer *renderer = (SDLGPU_Renderer*) driverData;
  	SDLGPU_TextureHandle *textureHandle = (SDLGPU_TextureHandle*) texture;
  
@@ -220,7 +234,7 @@ index 4cca893..26dc9af 100644
  }
  
  static void SDLGPU_AddDisposeRenderbuffer(
-@@ -3726,7 +3814,7 @@ static void SDLGPU_AddDisposeRenderbuffer(
+@@ -3726,7 +3828,7 @@ static void SDLGPU_AddDisposeRenderbuffer(
  	SDLGPU_Renderer *renderer = (SDLGPU_Renderer*) driverData;
  	SDLGPU_Renderbuffer *renderbufferHandle = (SDLGPU_Renderbuffer*) renderbuffer;
  
@@ -229,7 +243,7 @@ index 4cca893..26dc9af 100644
  
  	SDL_free(renderbufferHandle);
  }
-@@ -4058,6 +4146,8 @@ static FNA3D_Buffer* SDLGPU_GenVertexBuffer(
+@@ -4058,6 +4160,8 @@ static FNA3D_Buffer* SDLGPU_GenVertexBuffer(
  	);
  	bufferHandle->size = sizeInBytes;
  	bufferHandle->lastDrawGeneration = 0;
@@ -238,7 +252,7 @@ index 4cca893..26dc9af 100644
  
  	return (FNA3D_Buffer*) bufferHandle;
  }
-@@ -4082,29 +4172,38 @@ static FNA3D_Buffer* SDLGPU_GenIndexBuffer(
+@@ -4082,29 +4186,38 @@ static FNA3D_Buffer* SDLGPU_GenIndexBuffer(
  	);
  	bufferHandle->size = (uint32_t) sizeInBytes;
  	bufferHandle->lastDrawGeneration = 0;
@@ -290,7 +304,7 @@ index 4cca893..26dc9af 100644
  		}
  	}
  
-@@ -4116,24 +4215,32 @@ static void SDLGPU_AddDisposeVertexBuffer(
+@@ -4116,24 +4229,32 @@ static void SDLGPU_AddDisposeVertexBuffer(
  	SDL_free(bufferHandle);
  }
  
@@ -333,7 +347,7 @@ index 4cca893..26dc9af 100644
  }
  
  static void SDLGPU_INTERNAL_SetBufferData(
-@@ -4679,6 +4786,82 @@ static void SDLGPU_ReadBackbuffer(
+@@ -4679,6 +4800,82 @@ static void SDLGPU_ReadBackbuffer(
  
  /* Effects */
  
@@ -416,7 +430,7 @@ index 4cca893..26dc9af 100644
  static void SDLGPU_CreateEffect(
  	FNA3D_Renderer *driverData,
  	uint8_t *effectCode,
-@@ -4725,6 +4908,8 @@ static void SDLGPU_CreateEffect(
+@@ -4725,6 +4922,8 @@ static void SDLGPU_CreateEffect(
  
  	result = (SDLGPU_Effect*) SDL_malloc(sizeof(SDLGPU_Effect));
  	result->effect = *effectData;
@@ -425,7 +439,7 @@ index 4cca893..26dc9af 100644
  	*effect = (FNA3D_Effect*) result;
  }
  
-@@ -4746,29 +4931,110 @@ static void SDLGPU_CloneEffect(
+@@ -4746,29 +4945,124 @@ static void SDLGPU_CloneEffect(
  
  	result = (SDLGPU_Effect*) SDL_malloc(sizeof(SDLGPU_Effect));
  	result->effect = *effectData;
@@ -443,6 +457,20 @@ index 4cca893..26dc9af 100644
 +	if (shaderData == NULL)
 +	{
 +		return;
++	}
++	if (renderer->mojoshaderContext != NULL)
++	{
++		MOJOSHADER_sdlShaderData *boundVS = NULL;
++		MOJOSHADER_sdlShaderData *boundPS = NULL;
++		MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &boundVS, &boundPS);
++		if (boundVS == shaderData || boundPS == shaderData)
++		{
++			MOJOSHADER_sdlBindShaders(
++				renderer->mojoshaderContext,
++				boundVS == shaderData ? NULL : boundVS,
++				boundPS == shaderData ? NULL : boundPS
++			);
++		}
 +	}
 +	if (renderer->currentVertexShader == shaderData)
 +	{
@@ -549,7 +577,7 @@ index 4cca893..26dc9af 100644
  }
  
  static void SDLGPU_SetEffectTechnique(
-@@ -5298,6 +5564,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
+@@ -5298,6 +5592,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
  	SDL_WaitForGPUIdle(renderer->device);
  
  	SDL_UnlockMutex(renderer->copyPassMutex);

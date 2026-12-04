@@ -142,6 +142,7 @@ void tml_swappy_vk_destroy_device(void* device);
 
 int tml_swappy_gl_init(void* native_window);
 int tml_swappy_gl_swap(void* egl_display, void* egl_surface, void* native_window);
+void tml_swappy_gl_set_bypassed(int bypassed);
 void tml_swappy_gl_destroy();
 
 }
