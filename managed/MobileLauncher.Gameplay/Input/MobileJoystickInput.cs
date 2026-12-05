@@ -191,6 +191,8 @@ internal static partial class MobileJoystickInput
 	private static MobileControlStick activeMoveStick, activeAimStick;
 	internal static MobileControlStick MoveStick => activeMoveStick.Radius > 0 ? activeMoveStick : new(null, MobileJoystickRole.Move, Layout.JoystickCenter, Layout.JoystickRadius);
 	internal static MobileControlStick AimStick => activeAimStick.Radius > 0 ? activeAimStick : new(null, MobileJoystickRole.Aim, Layout.AttackCenter, Layout.AttackRadius);
+	internal static bool IsMoveStickActive(MobileControlStick stick) => joystickFingerId != int.MinValue && activeMoveStick == stick;
+	internal static bool IsAimStickActive(MobileControlStick stick) => attackFingerId != int.MinValue && activeAimStick == stick;
 	private static Vector2 touchAimPosition;
 	private static Vector2 previousAttackTouchPosition;
 	private static Vector2? previousAimOrigin;
@@ -419,9 +421,14 @@ internal static partial class MobileJoystickInput
 			Radial.Reset();
 			if (Main.hasFocus && config?.EnableMobileControls == true && (config.UseMobileInventory && Main.playerInventory || MobileChatSystem.IsOpen || Main.drawingPlayerChat) && !Main.gameMenu && !Main.dedServ && !Main.ingameOptionsWindow && !Main.inFancyUI)
 				ReadTouchContacts(config);
+			else {
+				mouseWasDown = false;
+				waitForMouseRelease = true;
+			}
 			MobileChatSystem.UpdateInput();
 			joystickFingerId = int.MinValue;
 			attackFingerId = int.MinValue;
+			activeMoveStick = activeAimStick = default;
 			ResetTouchAim();
 			LockOnHelper.ForceUsability = false;
 			return;
@@ -621,13 +628,14 @@ internal static partial class MobileJoystickInput
 		touchFingerIds.Clear();
 		touchFingerIds.UnionWith(currentTouchFingerIds);
 
-		if (!Main.mouseLeft) waitForMouseRelease = false;
-		// The launcher maps a real touch to Main.mouseLeft. Do not add it twice,
+		bool mouseLeft = Main.hasFocus && PlayerInput.MouseInfo.LeftButton == Microsoft.Xna.Framework.Input.ButtonState.Pressed;
+		if (!mouseLeft) waitForMouseRelease = false;
+		// The launcher maps a real touch to MouseInfo.LeftButton. Do not add it twice,
 		// or let that synthetic hold become a fallback finger after touch-up.
-		if (Contacts.Count > 0 && Main.mouseLeft) waitForMouseRelease = true;
-		bool fallbackDown = !MobileTrackpad.Enabled && !MobileTouchInput.UsingKeyboardMouse && config.EnableMouseFallback && Main.mouseLeft && !waitForMouseRelease && Contacts.Count == 0;
+		if (Contacts.Count > 0 && mouseLeft) waitForMouseRelease = true;
+		bool fallbackDown = !MobileTrackpad.Enabled && !MobileTouchInput.UsingKeyboardMouse && config.EnableMouseFallback && mouseLeft && !waitForMouseRelease && Contacts.Count == 0;
 		if (fallbackDown || mouseWasDown) {
-			var mouse = Microsoft.Xna.Framework.Input.Mouse.GetState();
+			var mouse = PlayerInput.MouseInfo;
 			var state = !fallbackDown ? TouchLocationState.Released : mouseWasDown ? TouchLocationState.Moved : TouchLocationState.Pressed;
 			Contacts.Add(new MobileTouchContact(MouseContactId, new Vector2(mouse.X, mouse.Y), state));
 		}
@@ -667,20 +675,22 @@ internal static partial class MobileJoystickInput
 			if (IsBlockedByExclusiveControl(contact.Id)) continue;
 
 			if (contact.Id == joystickFingerId) {
-				joystickStillDown = IsStickAvailable(activeMoveStick);
+				joystickStillDown = TryRefreshActiveStick(ref activeMoveStick) && IsStickAvailable(activeMoveStick);
 			}
 
 			if (contact.Id == attackFingerId) {
-				attackStillDown = IsStickAvailable(activeAimStick);
+				attackStillDown = TryRefreshActiveStick(ref activeAimStick) && IsStickAvailable(activeAimStick);
 			}
 		}
 
 		if (!joystickStillDown) {
 			joystickFingerId = int.MinValue;
+			activeMoveStick = default;
 		}
 
 		if (!attackStillDown) {
 			attackFingerId = int.MinValue;
+			activeAimStick = default;
 			ResetTouchAim();
 		}
 
@@ -710,6 +720,18 @@ internal static partial class MobileJoystickInput
                 }
             }
 		}
+	}
+
+	private static bool TryRefreshActiveStick(ref MobileControlStick active)
+	{
+		if (Layout.Sticks == null) return false;
+		foreach (MobileControlStick stick in Layout.Sticks) {
+			if (active.Id != null ? stick.Id == active.Id : stick.Id == null && stick.Role == active.Role) {
+				active = stick;
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static void UpdateAnalogControls(MobileJoystickConfig config)

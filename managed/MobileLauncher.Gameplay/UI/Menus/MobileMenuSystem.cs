@@ -1521,6 +1521,8 @@ public partial class MobileMenuSystem : MobileSystem
 				PropertyAt(panel, 260, firstRow, 158, 42), .7f, true, Color.White);
 			if (Hit(role)) {
 				control.JoystickRole = (MobileJoystickRole)(((int)control.JoystickRole + 1) % Enum.GetValues<MobileJoystickRole>().Length);
+				if (string.IsNullOrEmpty(control.TextureName) || control.TextureName is "JoystickKnob" or "AttackAimUse" or "AttackAimOnly")
+					control.TextureName = control.JoystickRole == MobileJoystickRole.Move ? "JoystickKnob" : "AttackAimUse";
 				RecordCustomEdit();
 			}
 			DrawCustomDeleteRow(sb, panel, DrawAppearanceRow(sb, control, panel, secondRow), 42);

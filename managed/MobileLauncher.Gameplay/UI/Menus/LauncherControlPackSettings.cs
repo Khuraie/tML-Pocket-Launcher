@@ -23,7 +23,13 @@ internal static class LauncherControlPackSettings
 				try { run(); } catch (Exception error) { status = T("PackFailed") + ": " + error.Message; Main.NewText(status, Color.OrangeRed); }
 			}, Display = display
 		});
-		Action("PackOpenFolder", LauncherControlPack.OpenDirectory);
+		Action("PackOpenFolder", () => {
+			LauncherControlPack.OpenDirectory();
+			if (LauncherControlPack.IsAndroidHost) {
+				status = LauncherControlPack.ImportRoot;
+				Main.NewText(LauncherControlPack.ImportRoot, Color.LightGreen);
+			}
+		});
 		Action("PackRefresh", refresh);
 		string[] sources;
 		try { sources = LauncherControlPack.Sources(); } catch (Exception error) { sources = Array.Empty<string>(); status = error.Message; }
@@ -59,6 +65,14 @@ internal static class LauncherControlPackSettings
 			Preview();
 			string report = Path.Combine(LauncherControlPack.ImportRoot, "import-report.txt");
 			File.WriteAllText(report, preview.Preset.Name + Environment.NewLine + status + Environment.NewLine + string.Join(Environment.NewLine, preview.Warnings));
+			if (LauncherControlPack.IsAndroidHost) {
+				status = report;
+				Main.NewText(report, Color.LightGreen);
+				Main.NewText(preview.Preset.Name + " · " + MobileSettingsCatalog.Text("PackSummary", preview.Preset.Controls.Count, preview.Warnings.Count), Color.White);
+				foreach (string warning in preview.Warnings.Take(6))
+					Main.NewText(warning, Color.Gold);
+				return;
+			}
 			System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = report, UseShellExecute = true });
 		});
 		Action("PackImportReplace", () => {

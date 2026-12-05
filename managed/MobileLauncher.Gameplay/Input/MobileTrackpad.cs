@@ -24,6 +24,8 @@ internal static class MobileTrackpad
     private static int fingerId = NoContact;
     private static bool active, moved, dragging, pressed;
     private static long startedAt, lastTapAt = -DoubleTapMilliseconds - 1;
+    private static bool hasLastSdlMouse, lastSdlMousePressed;
+    private static Vector2 lastSdlMousePosition;
 
     [DllImport("main", EntryPoint = "tml_pocket_bridge_touch_mouse_enabled")]
     private static extern int TouchMouseEnabled();
@@ -64,7 +66,13 @@ internal static class MobileTrackpad
                 SDL2.SDL.SDL_GetWindowSize(window, out int width, out int height);
                 position *= Bounds / new Vector2(Math.Max(1, width), Math.Max(1, height));
             }
-            return (position, Main.hasFocus && (buttons & SDL2.SDL.SDL_BUTTON_LMASK) != 0);
+            bool sdlPressed = Main.hasFocus && (buttons & SDL2.SDL.SDL_BUTTON_LMASK) != 0;
+            if (PlayerInput.UsingGamepad && !sdlPressed && hasLastSdlMouse && !lastSdlMousePressed && position == lastSdlMousePosition)
+                return null;
+            hasLastSdlMouse = true;
+            lastSdlMousePosition = position;
+            lastSdlMousePressed = sdlPressed;
+            return (position, sdlPressed);
         }
         if (!Enabled || !Main.hasFocus || MobileMenuSystem.UsesDirectEditorTouch) {
             ClearGesture();
@@ -185,6 +193,8 @@ internal static class MobileTrackpad
     {
         ClearGesture();
         switchingContacts.Clear();
+        hasLastSdlMouse = lastSdlMousePressed = false;
+        lastSdlMousePosition = Vector2.Zero;
         cursor = new(.5f, .5f);
     }
 }

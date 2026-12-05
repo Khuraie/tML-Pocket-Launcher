@@ -17,6 +17,7 @@ public class MobileJoystickPlayer
 		if (player.whoAmI != Main.myPlayer) return;
 		CursorUseApplied = false;
 		if (MobileJoystickConfig.Instance?.EnableMobileControls == true
+			&& !PlayerInput.UsingGamepad
 			&& (Main.mapFullscreen || player.talkNPC >= 0
 				|| Main.ingameOptionsWindow || Main.inFancyUI || Main.playerInventory && !MobileJoystickInput.InventoryGameplayControls)) {
 			player.controlUseItem = player.controlUseTile = player.controlHook = player.controlMount = false;

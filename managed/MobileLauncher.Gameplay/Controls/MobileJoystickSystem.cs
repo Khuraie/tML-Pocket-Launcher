@@ -222,7 +222,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			if (stick.Role == MobileJoystickRole.Grapple) continue;
 			bool moving = stick.Role == MobileJoystickRole.Move;
 			if (telescope ? !moving || stick.Radius <= 0 : !MobileJoystickInput.IsStickAvailable(stick)) continue;
-			bool active = telescope ? StargazingTouch.MoveStick == stick : (moving ? MobileJoystickInput.MoveStick : MobileJoystickInput.AimStick) == stick;
+			bool active = telescope ? StargazingTouch.MoveStick == stick : (moving ? MobileJoystickInput.IsMoveStickActive(stick) : MobileJoystickInput.IsAimStickActive(stick));
 			Vector2 offset = !active ? Vector2.Zero : telescope ? StargazingTouch.Movement : moving ? MobileJoystickInput.JoystickVector : MobileJoystickInput.AttackKnobOffset;
 			if (CustomControlTextures.Draw(spriteBatch, stick.CustomTexture, stick.Center + offset * stick.Radius * .46f,
 				new Vector2(stick.Radius * 2), active ? Color.White : color)) continue;

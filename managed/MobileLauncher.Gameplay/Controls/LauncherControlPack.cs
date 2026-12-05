@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -14,6 +13,7 @@ internal sealed class LauncherControlPack
 {
 	internal MobileCustomPreset Preset { get; private set; }
 	internal readonly List<string> Warnings = new();
+	internal static bool IsAndroidHost => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TML_ANDROID_GAME_ROOT"));
 	internal static string ImportRoot => Path.Combine(Main.SavePath, "ModConfigs", "MobileJoystick", "ControlPacks");
 	private static bool IsArchive(string path) => Path.GetExtension(path).ToLowerInvariant() is ".zip" or ".ralpack";
 	internal static string[] Sources()
@@ -26,7 +26,7 @@ internal sealed class LauncherControlPack
 	internal static void OpenDirectory()
 	{
 		Directory.CreateDirectory(ImportRoot);
-		Process.Start(new ProcessStartInfo { FileName = ImportRoot, UseShellExecute = true });
+		Utils.OpenFolder(ImportRoot);
 	}
 	internal static LauncherControlPack Read(string path)
 	{
