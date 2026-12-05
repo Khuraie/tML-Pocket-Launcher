@@ -59,7 +59,7 @@ internal sealed class LauncherControlPack
 		foreach (JToken token in controls) {
 			if (token is not JObject raw) throw new InvalidDataException(MobileControlsText.Get("PackInvalidControl"));
 			var data = (JObject)raw.DeepClone();
-			if (data.Value<string>("type") is "dpad" or "touchpad" or "mousewheel" or "text") continue;
+			if (data.Value<string>("type") is "dpad" or "mousewheel" or "text") continue;
 			MobileLauncherControl.Validate(data);
 			float x = data.Value<float?>("x") ?? 0, y = data.Value<float?>("y") ?? 0;
 			if (!float.IsFinite(x) || !float.IsFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) throw new InvalidDataException(MobileControlsText.Get("PackInvalidPosition"));

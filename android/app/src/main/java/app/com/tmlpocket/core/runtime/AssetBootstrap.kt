@@ -15,6 +15,10 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.zip.ZipFile
+import java.io.InterruptedIOException
+import app.com.tmlpocket.feature.releases.TmlRelease
+import app.com.tmlpocket.feature.releases.TmlReleaseClient
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONObject
 import org.tukaani.xz.XZInputStream
@@ -25,14 +29,81 @@ object AssetBootstrap {
     private const val VERIFIED_STAMP_FILE = ".verified-stamp.json"
     internal val cryptoLibraryMode = OsConstants.S_IRUSR or OsConstants.S_IXUSR
 
+    private const val DOWNLOAD_REQUIRED = "请在设置 → 游戏与运行中下载 .NET 11 运行时"
+
+    // Older APKs extracted the same signed-off files and recorded their sizes here.
+    fun net11Installed(context: Context): Boolean {
+        val runtime = DotnetRuntime.NET11_ARM64
+        val root = File(context.filesDir, runtime.assets)
+        val stamp = readVerifiedStamp(root) ?: return false
+        val sizes = stamp.optJSONObject("sizes") ?: return false
+        return sizes.length() > 0 && sizes.has(runtime.cryptoLibrary) && filesMatchSizes(root, sizes, sizes)
+    }
+
+    fun downloadNet11(context: Context, cancelled: () -> Boolean, progress: (String, Int) -> Unit) {
+        val runtime = DotnetRuntime.NET11_ARM64
+        require(runtime in DotnetRuntime.supported)
+        val rid = "android-arm64"
+        val digest = "9fc85212e1f348bb73dd05986be09436dcf8e610db37648e25cc6e96aae69683"
+        val id = "microsoft.netcore.app.runtime.$rid"
+        val url = "https://api.nuget.org/v3-flatcontainer/$id/${runtime.version}/$id.${runtime.version}.nupkg"
+        val release = TmlRelease(11, runtime.version, id, false, url, -1, "sha256:$digest")
+        val archive = TmlReleaseClient().download(release, File(context.cacheDir, id), cancelled) { done, total ->
+            progress("正在下载 .NET 11 运行时", if (total > 0) (100 * done / total).toInt() else -1)
+        }
+        try {
+            progress("正在安装 .NET 11 运行时", 100)
+            withLauncherLock(context) {
+                val text = context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() }
+                val manifest = JSONObject(text)
+                val staging = createStagingDirectory(context.filesDir, "net11.staging", "无法创建运行时暂存目录")
+                try {
+                    ZipFile(archive).use { zip ->
+                        for (relative in manifest.keys()) {
+                            if (cancelled()) throw InterruptedIOException("已取消")
+                            val file = File(staging, relative)
+                            val entry = when {
+                                '/' !in relative -> relative // Package license and notices.
+                                relative.endsWith(".so") -> "runtimes/$rid/native/${file.name}"
+                                else -> "runtimes/$rid/lib/net11.0/${file.name}"
+                            }
+                            file.parentFile?.mkdirs()
+                            zip.getInputStream(requireNotNull(zip.getEntry(entry)) { "Missing $entry" }).use { input ->
+                                file.outputStream().use { out ->
+                                    if (relative == runtime.cryptoLibrary) Os.fchmod(out.fd, cryptoLibraryMode)
+                                    input.copyTo(out)
+                                }
+                            }
+                            if (relative.endsWith(".so") && relative != runtime.cryptoLibrary) {
+                                check(file.setExecutable(true, true))
+                            }
+                        }
+                    }
+                    check(runtimeIsReady(staging, manifest)) { "解压后的 .NET 运行时校验失败" }
+                    writeVerifiedStamp(staging, manifest, currentApkStamp(context), sha256(text.toByteArray()), File(staging, runtime.cryptoLibrary))
+                    check(File(staging, VERIFIED_STAMP_FILE).isFile)
+                    if (cancelled()) throw InterruptedIOException("已取消")
+                    replaceDirectory(staging, File(context.filesDir, runtime.assets))
+                } finally {
+                    deleteTreeBestEffort(staging)
+                }
+            }
+        } finally {
+            archive.delete()
+        }
+    }
+
     @Synchronized
     fun migrateTouchMod(userData: File) = LegacyTouchMod.migrate(userData)
 
+    fun prepareLauncher(context: Context, runtime: DotnetRuntime): Pair<File, File> =
+        withLauncherLock(context) { prepareLauncherAssets(context, runtime) }
+
     @Synchronized
-    fun prepareLauncher(context: Context, runtime: DotnetRuntime): Pair<File, File> {
+    private fun <T> withLauncherLock(context: Context, action: () -> T): T {
         context.filesDir.mkdirs()
         return FileOutputStream(File(context.filesDir, "launcher-assets.lock"), true).channel.use { channel ->
-            channel.lock().use { prepareLauncherAssets(context, runtime) }
+            channel.lock().use { action() }
         }
     }
 
@@ -54,6 +125,7 @@ object AssetBootstrap {
                 null
             }
             if (!runtimeIsReady(runtimeRoot, runtimeManifest, runtime.cryptoLibrary, packagedCryptoDigest)) {
+                check(runtime != DotnetRuntime.NET11_ARM64) { DOWNLOAD_REQUIRED }
                 val staging = createStagingDirectory(context.filesDir, "runtime.staging", "无法创建运行时暂存目录")
                 try {
                     val extractedDigests = extractRuntime(context, staging, runtime)

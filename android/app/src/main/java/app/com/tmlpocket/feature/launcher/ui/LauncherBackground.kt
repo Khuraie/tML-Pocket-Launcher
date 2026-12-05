@@ -184,14 +184,14 @@ internal fun LauncherBackground(ui: LauncherUi) {
             else null
         }
     val density = LocalDensity.current.density
-    val frame = if (scene != null && background in listOf("custom", "diy", "video") && Build.VERSION.SDK_INT >= 33) scene.frame(p) else null
+    val frame = if (scene != null && glass && Build.VERSION.SDK_INT >= 33) scene.frame(p, dark) else null
     val optical =
         if (
             scene != null &&
                 frame != null &&
                 effects != null &&
                 Build.VERSION.SDK_INT >= 33 &&
-                background in setOf("custom", "diy")
+                background != "video"
         ) {
             val area = scene.viewport
             val effect =
@@ -293,12 +293,17 @@ internal fun LauncherBackground(ui: LauncherUi) {
             }
             else -> if (glass) LiquidBackdrop(dark) else if (p.optString("themeStyle","tml") == "tml") TmlBackdrop(dark)
         }
-        if (background in listOf("diy", "custom"))
+        val clearGlass = glass && p.optString("liquidVariant", "clear") != "regular"
+        if (background in listOf("diy", "custom") || (background == "video" && clearGlass))
             Spacer(
                 Modifier.fillMaxSize()
                     .background(
-                        if (glass) (if (dark) Color(0x57060912) else Color(0x29f4f6fc))
-                        else (if (dark) Color(0x73151c19) else Color(0x59f5f6f3))
+                        when {
+                            // GlassStyle.Clear requires content behind it to be dimmed/calm (dimmingLayer = 0.35).
+                            clearGlass -> if (dark) Color(0x59060912) else Color(0x45F4F6FC)
+                            glass -> if (dark) Color(0x57060912) else Color(0x29F4F6FC)
+                            else -> if (dark) Color(0x73151C19) else Color(0x59F5F6F3)
+                        }
                     )
             )
     }

@@ -28,7 +28,7 @@ export function useLiquidGlassConfig() {
   const scheme = useResolvedScheme();
   const prefs = state.preferences;
   const active = prefs.themeStyle === 'liquid';
-  const variant: GlassVariant = prefs.liquidVariant || 'regular';
+  const variant: GlassVariant = prefs.liquidVariant || 'clear';
   const lensing = prefs.liquidLensing ? 'auto' : 'off';
 
   let customTint: string | undefined;

@@ -69,7 +69,7 @@ public partial class MobileInventorySystem
 		guideQuery = !guideQuery;
 		Main.guideItem = guideQuery ? guideSlot[0] : new Item();
 		recipeStart = 0;
-		selectedRecipe = heldCraftRecipe = -1;
+		selectedRecipe = -1;
 		MobileInventoryNative.ResetCrafting();
 		Recipe.FindRecipes();
 	}

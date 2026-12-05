@@ -1,12 +1,12 @@
 Configs: {
 	MobileJoystickConfig: {
-		DisplayName: Mobile Joystick Config
+		DisplayName: Mobile control settings
 
 		Headers: {
-			General: General Header
-			Layout: Layout Header
-			Touch: Touch Header
-			Text: Text Header
+			General: General
+			Layout: Layout
+			Touch: Touch input
+			Text: Text
 		}
 
 		EnableMobileControls: {
@@ -50,7 +50,7 @@ Configs: {
 		}
 
 		JoystickUpJumps: {
-			Label: Joystick Up Jumps
+			Label: Push the joystick up to jump
 			Tooltip: ""
 		}
 
@@ -1096,11 +1096,15 @@ UI: {
 	TapAnyControlToEditItOrHoldAndDragToMoveIt: Tap any control to edit it, or hold and drag to move it.
 	TapAnywhereToAddANewButton: Tap anywhere to add a new button
 	TapAnywhereToAddANewJoystick: Tap anywhere to add a new joystick
+	Touchpad: Touchpad
+	TapAnywhereToAddANewTouchpad: Tap anywhere to place the touchpad
 	TapAnywhereToAddANewRadialMenu: Tap anywhere to add a new radial menu
 	ImproveGamePreset: ImproveGame preset
 	TargetLockDisabled: Target lock disabled
 	TargetLockEnabled: Target lock enabled
-	TargetLockMode: Target lock mode
+	TargetLockMode: Target lock priority
+	NearestTarget: Nearest target
+	TargetNearCursor: Target nearest the cursor
 	Team: Team
 	Texture: Texture
 	TheHostLauncherIsUnavailableInThisVersion: The host launcher is unavailable in this version.

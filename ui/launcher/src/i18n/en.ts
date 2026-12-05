@@ -10,6 +10,12 @@ import nativeMessages from './en-native';
 
 const english: Record<string, string> = {
   ...updates,
+  '轻磨砂控件更新': 'Frosted control changes',
+  '更新日期': 'Update date',
+  '更新内容': 'What changed',
+  '普通控件使用轻磨砂底色，默认透明度为 10%。': 'Standard controls use a lightly frosted background with 10% transparency by default.',
+  '控件模糊跟随背景模糊滑杆，取其数值的 35%，上限为 8px。': 'Control blur uses 35% of the background blur setting, up to 8 px.',
+  '侧栏保留玻璃选中效果，开关采用纯色轨道和滑块。': 'The sidebar uses glass to highlight the selection. Switches use solid tracks and thumbs.',
   ...nativeMessages,
   ...controlPacks,
   ...demo,

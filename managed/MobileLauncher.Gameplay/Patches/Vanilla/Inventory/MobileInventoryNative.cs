@@ -27,10 +27,22 @@ internal static class MobileInventoryNative
 	internal static bool CanDrawModSlots => Accessories != null && Dyes != null && DrawCounter != null && DrawSlot != null;
 	internal static bool[] ModVisibility => Hidden?.GetValue(Main.LocalPlayer.GetModPlayer<ModAccessorySlotPlayer>()) as bool[];
 	internal static void CraftHover(int recipe) => HoverRecipe?.Invoke(recipe);
-	internal static void CraftIntoInventory(int recipe)
+	internal static void CraftIntoInventory(int recipe, bool firstPress)
 	{
 		if (!CanCraft || !Main.mouseItem.IsAir || !Main.guideItem.IsAir) return;
-		HoverRecipe(recipe);
+		bool left = Main.mouseLeft;
+		int stackSplit = Main.stackSplit;
+		try {
+			if (firstPress) ResetCrafting();
+			// A short tap can be released before the next draw. Deliver the accepted action once.
+			Main.mouseLeft = true;
+			Main.stackSplit = 1;
+			HoverRecipe(recipe);
+		}
+		finally {
+			Main.mouseLeft = left;
+			Main.stackSplit = stackSplit;
+		}
 		if (Main.mouseItem.IsAir) return;
 		Main.mouseItem = Main.LocalPlayer.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettingsShowAsNew);
 		Recipe.FindRecipes();

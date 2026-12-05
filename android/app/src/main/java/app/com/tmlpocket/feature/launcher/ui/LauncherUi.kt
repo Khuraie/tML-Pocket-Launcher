@@ -1,12 +1,11 @@
 package app.com.tmlpocket.feature.launcher.ui
 
-import android.content.Context
+import app.com.tmlpocket.feature.launcher.LauncherStrings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
-import app.com.tmlpocket.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -88,10 +87,8 @@ internal class LauncherUi(
         "system" -> activity.resources.configuration.locales[0].language
         else -> choice.substringBefore('-')
     }
-    private val english by lazy {
-        activity.resources.openRawResource(R.raw.launcher_en).bufferedReader().use { JSONObject(it.readText()) }
-    }
-    override fun t(source: String): String = if (language == "zh") source else english.optString(source, source)
+    private val strings = LauncherStrings(activity.resources)
+    override fun t(source: String): String = strings.translate(language, source)
     var toast by mutableStateOf("")
         private set
     private var toastTimer: Job? = null

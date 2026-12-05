@@ -43,7 +43,8 @@ public sealed class MobileLauncherControl
 	}
 	internal static MobileCustomControlKind Kind(string type) => type switch {
 		"button" => MobileCustomControlKind.Button, "joystick" => MobileCustomControlKind.Joystick,
-		"radialmenu" => MobileCustomControlKind.RadialMenu, _ => throw new InvalidDataException("Unknown control type: " + type)
+		"radialmenu" => MobileCustomControlKind.RadialMenu, "touchpad" => MobileCustomControlKind.Touchpad,
+		_ => throw new InvalidDataException("Unknown control type: " + type)
 	};
 	internal static JObject Defaults(string type)
 	{
@@ -54,6 +55,8 @@ public sealed class MobileLauncherControl
 			["strokeWidth"] = 1.5, ["cornerRadius"] = 8, ["isVisible"] = true, ["isPassThrough"] = false, ["isSizeRatioLocked"] = true, ["multitouch"] = true
 		};
 		switch (type) {
+			case "touchpad": data["width"] = .45; data["height"] = .32; data["shape"] = "RECTANGLE";
+				data["isSizeRatioLocked"] = false; break;
 			case "button": data["mode"] = "KEYBOARD"; data["keycode"] = "UNKNOWN"; data["isToggle"] = false;
 				data["shape"] = "RECTANGLE"; data["polygonPoints"] = new JArray(); break;
 			case "joystick": data["mode"] = "KEYBOARD"; data["joystickKeys"] = new JArray("KEYBOARD_W", "KEYBOARD_D", "KEYBOARD_S", "KEYBOARD_A");

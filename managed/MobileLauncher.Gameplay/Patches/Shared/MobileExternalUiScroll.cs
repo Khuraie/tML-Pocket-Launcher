@@ -158,23 +158,32 @@ public sealed partial class MobileExternalUiSystem
 				if (!ReferenceEquals(panel.Interface.CurrentState, panel.State)) continue;
 				string stateName = panel.State.GetType().FullName;
 				// Magic Storage has dedicated NewUIScrollbar handling in MobileInventorySystem.
-				if (stateName == MagicStorageStateName || stateName == MagicCraftingStateName) continue;
-
 				Vector2 uiPoint = screenPoint / panel.Scale;
-				UIScrollbar found = FindHitUiScrollbar(panel.State, uiPoint);
-				if (found == null) continue;
-				scrollbar = found;
-				scale = panel.Scale;
-				return true;
+				UIElement hit = panel.State.GetElementAt(uiPoint);
+				if (hit == null) continue;
+				if (stateName != MagicStorageStateName && stateName != MagicCraftingStateName) {
+					scrollbar = FindHitUiScrollbar(hit, uiPoint);
+					if (scrollbar != null) {
+						scale = panel.Scale;
+						return true;
+					}
+				}
+				// A control in the foreground owns its tap even when a scrollbar lies behind it.
+				if (hit != panel.State && !IsViewportContainer(hit, panel.State)) return false;
 			}
 		}
 		return false;
 	}
 
-	private static UIScrollbar FindHitUiScrollbar(UIElement parent, Vector2 uiPoint)
+	private static UIScrollbar FindHitUiScrollbar(UIElement hit, Vector2 uiPoint)
 	{
-		foreach (UIElement child in parent.Children) {
-			if (child is UIScrollbar bar) {
+		for (UIElement element = hit; element != null; element = element.Parent) {
+			if (element is UIScrollbar direct)
+				return TryReadUiScrollbarMetrics(direct, out _, out _, out _, out _, includeHandleRect: false) ? direct : null;
+		}
+		// Expand into the bar's own container, but never over a neighbouring control.
+		foreach (UIElement child in hit.Children) {
+			if (child is UIScrollbar bar && !bar.IgnoresMouseInteraction) {
 				CalculatedStyle dims = bar.GetDimensions();
 				if (dims.Width > 1f && dims.Height > 1f) {
 					// Generous touch hitbox around thin desktop UIScrollbars (Recipe Browser, Boss Checklist, Calamity, etc.).
@@ -187,8 +196,6 @@ public sealed partial class MobileExternalUiSystem
 					}
 				}
 			}
-			UIScrollbar nested = FindHitUiScrollbar(child, uiPoint);
-			if (nested != null) return nested;
 		}
 		return null;
 	}

@@ -39,8 +39,14 @@ internal fun LauncherTheme(preferences: JSONObject, content: @Composable () -> U
     fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) =
         TextStyle(fontSize = size.sp, lineHeight = height.sp, fontWeight = weight)
     val shape = RoundedCornerShape(if (skin == "tml") 6.dp else 16.dp)
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp, LocalLauncherMotion provides preferences.optBoolean("motion",true), LocalLauncherSkin provides skin) {
-        MaterialTheme(colors, Shapes(small = shape, medium = if (skin == "liquid") RoundedCornerShape(26.dp) else shape, large = shape, extraLarge = shape), Typography(
+    val ripple = if (skin == "liquid") null else LocalRippleConfiguration.current
+    CompositionLocalProvider(
+        LocalMinimumInteractiveComponentSize provides 0.dp,
+        LocalLauncherMotion provides preferences.optBoolean("motion", true),
+        LocalLauncherSkin provides skin,
+        LocalRippleConfiguration provides ripple,
+    ) {
+        MaterialTheme(colors, Shapes(small = shape, medium = if (skin == "liquid") RoundedCornerShape(DefaultSquircleRadius) else shape, large = shape, extraLarge = shape), Typography(
             headlineMedium = type(24,29,FontWeight.SemiBold), headlineSmall = type(20,25,FontWeight.SemiBold),
             titleLarge = type(18,23,FontWeight.SemiBold), titleMedium = type(15,20,FontWeight.SemiBold),
             titleSmall = type(13,18,FontWeight.SemiBold), bodyLarge = type(14,20), bodyMedium = type(13,18),

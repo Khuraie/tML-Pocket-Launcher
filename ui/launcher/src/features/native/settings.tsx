@@ -69,6 +69,12 @@ export function NativeRuntimeSettings() {
           </SettingRow>
           {nativeState?.dotnetRuntimes && (
             <SettingRow title={t('.NET 运行时')} description={t('按实例保存，重启游戏后生效。')}>
+              {preferences?.dotnetRuntime === '11' && nativeState.net11DownloadSupported && !nativeState.net11Installed && (
+                <Button variant="ghost" disabled={nativeState.busy}
+                  onClick={() => void nativeRequest('runtime.download11').catch((error: Error) => notify(t(error.message)))}>
+                  {t(nativeState.busy && nativeState.operation === 'runtime.download11' ? '下载中' : '下载运行时')}
+                </Button>
+              )}
               {nativeState.dotnetRuntimes.length === 1 ? (
                 <Badge tone="green">.NET {nativeState.dotnetRuntimes[0]}</Badge>
               ) : (
@@ -83,12 +89,12 @@ export function NativeRuntimeSettings() {
               )}
             </SettingRow>
           )}
-          <SettingRow title={t('.NET 10 模组开发包')} description={t('约 6.9 MiB，所有实例共用。在游戏内的「创意工坊 → 开发模组」创建或编译项目。用手机编辑器修改当前实例 ModSources 下的源码。')}>
+          <SettingRow title={t('模组开发环境')} description={t('约 6.9 MiB，所有实例共用。在游戏内的「创意工坊 → 开发模组」创建或编译项目。用手机编辑器修改当前实例 ModSources 下的源码。')}>
             {nativeState?.modDevelopmentInstalled ? <Badge tone="green">{t('已安装')}</Badge> :
               <Button variant="ghost" disabled={!nativeState || nativeState.busy}
                 onClick={() => void nativeRequest('modDevelopment.download').catch((error: Error) => notify(t(error.message)))}>
                 {nativeState?.busy && nativeState.operation === 'modDevelopment.download'
-                  ? `${t('正在下载')} ${Math.max(0, nativeState.progress)}%` : t('下载开发包')}
+                  ? `${t('正在下载')} ${Math.max(0, nativeState.progress)}%` : t('下载开发环境')}
               </Button>}
           </SettingRow>
           {childLimit !== 'unsupported' && (

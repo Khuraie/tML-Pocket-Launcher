@@ -130,6 +130,15 @@ public partial class MobileInventorySystem
 		itemDetailsItem = source.Item;
 	}
 
+	internal static Item TouchRecipeItem()
+	{
+		if (!Active) return null;
+		var bag = Instance;
+		if (bag.itemDetailsSource is { } source && ReferenceEquals(source.Item, bag.itemDetailsItem))
+			return source.Item;
+		return bag.leftPage == 0 && (uint)bag.selectedSlot < 50 ? Main.LocalPlayer.inventory[bag.selectedSlot] : null;
+	}
+
 	private Rectangle DetailsBounds(float width, float height) => itemDetailsSource.HasValue
 		? layout.ItemDetails(recipeDetailsAnchor, width, height) : layout.RecipeDetails(recipeDetailsAnchor, width, height);
 

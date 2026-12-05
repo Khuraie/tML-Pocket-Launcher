@@ -13,7 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import app.com.tmlpocket.R
+import app.com.tmlpocket.feature.launcher.LauncherStrings
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.ui.*
 import java.io.File
@@ -32,11 +32,9 @@ class ControlPropertiesActivity : ComponentActivity() {
         val launcher = LauncherSettings(this)
         val preferences = launcher.read()
         val language = launcher.localizedContext().resources.configuration.locales[0].language
-        val english by lazy {
-            resources.openRawResource(R.raw.launcher_en).bufferedReader().use { JSONObject(it.readText()) }
-        }
+        val strings = LauncherStrings(resources)
         val ui = object : ControlUi {
-            override fun t(source: String) = if (language == "zh") source else english.optString(source, source)
+            override fun t(source: String) = strings.translate(language, source)
             override fun run(block: suspend () -> Unit) {
                 lifecycleScope.launch {
                     try {

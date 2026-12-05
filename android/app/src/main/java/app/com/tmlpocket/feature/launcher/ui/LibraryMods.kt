@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
@@ -42,7 +43,14 @@ internal fun LibraryThumbnail(data: String) {
             }.getOrNull()
         }
     }
-    image?.let { Image(it, null, Modifier.size(52.dp)) }
+    val liquid = LocalLauncherSkin.current == "liquid"
+    image?.let {
+        Image(
+            it,
+            null,
+            Modifier.size(52.dp).then(if (liquid) Modifier.clip(GlassSquircleShape(14.dp)) else Modifier),
+        )
+    }
 }
 
 @Composable
@@ -67,7 +75,7 @@ internal fun LibraryMods(ui: LauncherUi) {
     var filter by rememberSaveable { mutableStateOf("all") }
     var sort by rememberSaveable { mutableStateOf("name") }
     var required by remember { mutableStateOf<JSONObject?>(null) }
-    var bulk by rememberSaveable { mutableStateOf(false) }
+    var pendingBulkEnabled by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(candidateKey, refresh) {
         if (candidates.isEmpty()) return@LaunchedEffect
@@ -114,12 +122,14 @@ internal fun LibraryMods(ui: LauncherUi) {
             }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.modTitle() })
         }
     }
-    LazyVerticalGrid(GridCells.Adaptive(320.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp),
+    val topInset = LocalLiquidTopInset.current
+    LazyVerticalGrid(GridCells.Adaptive(320.dp), modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = topInset + 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 LibraryModToolbar(ui, query, { query = it }, filter, { filter = it }, sort, { sort = it },
-                    checking, candidates.isNotEmpty(), { refresh++ }, ready && manageable.isNotEmpty(), { bulk = true })
+                    checking, candidates.isNotEmpty(), { refresh++ }, ready && manageable.isNotEmpty(), { pendingBulkEnabled = it })
                 if (sorted.isEmpty() && (mods.isEmpty() || filter != "all" || query.isNotBlank())) LibraryEmptyMods(ui, mods.isNotEmpty()) { query = ""; filter = "all" }
             }
         }
@@ -160,16 +170,18 @@ internal fun LibraryMods(ui: LauncherUi) {
             }
         }
     }
-    if (bulk) LauncherAlertDialog(onDismissRequest = { bulk = false }, title = { Text(ui.t("批量管理")) },
-        text = { Column {
-            Text(ui.t("作用于全部可管理模组。停用时会联动停用依赖项，下次启动生效。"))
-            listOf(true, false).forEach { enabled ->
-                LibraryButton(ui.t(if (enabled) "全部启用" else "全部停用"), ready) {
-                    bulk = false
+    pendingBulkEnabled?.let { enabled ->
+        LauncherAlertDialog(onDismissRequest = { pendingBulkEnabled = null },
+            title = { Text(ui.t(if (enabled) "全部启用？" else "全部停用？")) },
+            text = { Text(ui.t("作用于全部可管理模组。停用时会联动停用依赖项，下次启动生效。")) },
+            confirmButton = {
+                Button(enabled = ready && manageable.isNotEmpty(), onClick = {
+                    pendingBulkEnabled = null
                     enable(manageable.map { it.getString("id") }, enabled)
-                }
-            }
-        } }, confirmButton = { TextButton(onClick = { bulk = false }) { Text(ui.t("关闭")) } })
+                }) { Text(ui.t(if (enabled) "全部启用" else "全部停用")) }
+            },
+            dismissButton = { TextButton(onClick = { pendingBulkEnabled = null }) { Text(ui.t("取消")) } })
+    }
     required?.let { missing ->
         LauncherAlertDialog(onDismissRequest = { required = null }, title = { Text(ui.t("缺少必需模组")) },
             text = { Column {

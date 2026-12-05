@@ -129,7 +129,11 @@ internal class LauncherController(private val context: Context) {
     fun snapshot(): JSONObject {
         val result = JSONObject()
         for (key in data.keys()) result.put(key, data.get(key))
+        val preferences = currentPreferences()
+        val runtime = data.optJSONObject("runtimeAvailability")?.optBoolean(preferences.optString("dotnetRuntime")) == true
         return result
+            .put("runtime", runtime)
+            .put("ready", data.optBoolean("ready") && runtime)
             .put("releaseSource", client.source.label)
             .put("systemLocale", context.resources.configuration.locales[0].toLanguageTag())
             .put("busy", busy)
@@ -143,7 +147,7 @@ internal class LauncherController(private val context: Context) {
             .put("downloadCanPause", busy && method == "download" && downloadCanPause)
             .put("launchStage", launchStage ?: JSONObject.NULL)
             .put("storageGranted", gameStorage.granted)
-            .put("preferences", currentPreferences())
+            .put("preferences", preferences)
             .put("dotnetRuntimes", JSONArray(DotnetRuntime.supported.map { it.major }))
             .put("renderers", rendererOptionsJson())
             .put("deviceTotalRamMiB", deviceTotalRamMiB)
@@ -417,6 +421,7 @@ internal class LauncherController(private val context: Context) {
                     "packs.apply",
                     "patches.toggle",
                     "patches.delete",
+                    "runtime.download11",
                     "workshop.download",
                     "controls.save",
                     "controls.packs.save",
@@ -442,6 +447,11 @@ internal class LauncherController(private val context: Context) {
                 main.post { if (!closed) emit() }
             }
             when (name) {
+                "runtime.download11" -> {
+                    checkDownloadNetwork()
+                    AssetBootstrap.downloadNet11(context, cancelled, ::progress)
+                    true
+                }
                 "modDevelopment.download" -> {
                     checkDownloadNetwork()
                     modDevelopment.install(context.cacheDir, cancelled, ::progress)
@@ -648,7 +658,7 @@ internal class LauncherController(private val context: Context) {
                     patches.toggle(
                         params.getString("id"),
                         params.getBoolean("enabled"),
-                        installer.packageStatus(PackageKind.TMODLOADER),
+                        installer.packageStatus(PackageKind.TMODLOADER, instances.versionId()),
                     )
                     true
                 }
@@ -750,6 +760,9 @@ internal class LauncherController(private val context: Context) {
     private fun checkLaunch(params: JSONObject, cancelled: () -> Boolean): JSONObject {
         val instance = instances.activeId()
         require(!params.has("instance") || params.getString("instance") == instance) { "当前游戏实例已更改，请重新打开布局编辑器" }
+        if (DotnetRuntime.select(settings.read().optString("dotnetRuntime")) == DotnetRuntime.NET11_ARM64) {
+            check(AssetBootstrap.net11Installed(context)) { "请在设置 → 游戏与运行中下载 .NET 11 运行时" }
+        }
         launchProgress("resources", "正在检查游戏资源…")
         backups.recover()
         val installed =
@@ -1086,19 +1099,22 @@ internal class LauncherController(private val context: Context) {
         val packages = installer.launcherStatus(instances.versionId())
         val prefsVersion = preferencesVersion.get()
         val preferences = settings.read()
-        val runtime =
-            runCatching {
-                    context.assets.open(DotnetRuntime.select(preferences.optString("dotnetRuntime")).archive).close()
-                    context.assets.open("launcher/manifest.json").close()
-                    true
-                }
-                .getOrDefault(false)
+        val optionalNet11 = DotnetRuntime.NET11_ARM64 in DotnetRuntime.supported
+        val net11Installed = optionalNet11 && AssetBootstrap.net11Installed(context)
+        val launcherInstalled = runCatching { context.assets.open("launcher/manifest.json").close() }.isSuccess
+        val runtimeAvailability = JSONObject()
+        for (runtime in DotnetRuntime.supported) {
+            val installed = if (runtime == DotnetRuntime.NET11_ARM64) net11Installed
+                else runCatching { context.assets.open(runtime.archive).close() }.isSuccess
+            runtimeAvailability.put(runtime.major, launcherInstalled && installed)
+        }
         val state = packages
+            .put("net11DownloadSupported", optionalNet11)
+            .put("net11Installed", net11Installed)
             .put("modDevelopmentInstalled", modDevelopment.installed)
-            .put("ready", packages.getBoolean("ready") && runtime)
             .put("instances", instances.list())
             .put("activeInstance", instances.activeId())
-            .put("runtime", runtime)
+            .put("runtimeAvailability", runtimeAvailability)
             .put("mods", mods.list())
             .put("packs", mods.packs())
             .put("patches", patches.list())

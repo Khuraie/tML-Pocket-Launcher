@@ -51,6 +51,8 @@ object GameRuntime {
             setEnvironment("COREHOST_TRACE", "1")
         }
         setEnvironment("TML_ANDROID", "1")
+        setEnvironment("TML_SERVER_HOST", prepared.assemblyPath)
+        setEnvironment("TML_SERVER_CRYPTO", File(prepared.runtimeRoot, runtime.cryptoLibrary).absolutePath)
         val patchRepository = PatchRepository(File(context.filesDir, "patches"))
         setEnvironment("TML_MOBILE_PATCHES", patchRepository.enabledBuiltinIds().joinToString(","))
         setEnvironment("TML_ANDROID_GAME_ROOT", prepared.workingDirectory)
@@ -163,8 +165,12 @@ object GameRuntime {
         } else {
             (totalMem * 50L / 100L).coerceAtLeast(512L * mib)
         }
-        val hardLimitHex = hardLimitBytes.toString(16)
-        setEnvironment("DOTNET_GCHeapHardLimit", hardLimitHex)
+        // CoreCLR does not support an explicit GC heap hard limit in a 32-bit process.
+        val hardLimit = if (android.os.Process.is64Bit()) {
+            val hex = hardLimitBytes.toString(16)
+            setEnvironment("DOTNET_GCHeapHardLimit", hex)
+            "0x$hex"
+        } else "default"
 
         // Android page-cache pressure makes CoreCLR shrink Gen0 unless GCHighMemPercent is raised.
         // Keep 98% for default and balanced conservation; only skip it under aggressive (7) conservation.
@@ -200,7 +206,7 @@ object GameRuntime {
             gen0Hex = "400000" // 4 MiB Gen0 floor prevents page-cache Gen0 collapse under balanced conservation
             setEnvironment("DOTNET_GCgen0size", gen0Hex)
         }
-        Log.i(TAG, "CoreCLR GC limits: profile=$performanceProfile conserve=$gcConserveMemory hardLimit=0x$hardLimitHex highMemPct=$highMemHex gen0Size=$gen0Hex")
+        Log.i(TAG, "CoreCLR GC limits: profile=$performanceProfile conserve=$gcConserveMemory hardLimit=$hardLimit highMemPct=$highMemHex gen0Size=$gen0Hex")
     }
 
     internal fun loadAndroidCryptoProvider(runtimeRoot: String, runtime: DotnetRuntime) {

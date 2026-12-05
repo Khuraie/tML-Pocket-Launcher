@@ -26,7 +26,8 @@ internal static class RuntimeLogging
                 Console.SetError(error);
             }
 
-            var path = Path.Combine(workingDirectory, "dotnet-runtime.log");
+            var logName = Environment.GetEnvironmentVariable("TML_DEDICATED_SERVER") == "1" ? "dotnet-server.log" : "dotnet-runtime.log";
+            var path = Path.Combine(workingDirectory, logName);
             try
             {
                 var fileStream = new FileStream(

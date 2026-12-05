@@ -46,9 +46,10 @@ class PatchRepository(private val directory: File) {
             ),
             Builtin(
                 "mobile-hosting",
-                "手机联机托管 · 实验性",
-                "在适配版本中，可从游戏多人入口或使用 /mobilehost 创建房间。",
+                "轻量联机（实验性）",
+                "在游戏进程内开服，可大幅降低内存（RAM）占用，但可能导致房主游戏卡死等问题。关闭时使用原版独立服务器。",
                 "0.1.0",
+                required = false,
                 target = "2026.09.3.1 / 2026.10.3.1",
             ),
         )
@@ -166,13 +167,13 @@ class PatchRepository(private val directory: File) {
     }
 
     companion object {
-        private fun matchesVersion(actual: String?, target: String): Boolean =
-            target.isBlank() ||
-                actual
-                    ?.removePrefix("v")
-                    ?.split('.')
-                    ?.map { it.toIntOrNull() }
-                    ?.take(target.split('.').size) == target.split('.').map { it.toIntOrNull() }
+        private fun matchesVersion(actual: String?, target: String): Boolean {
+            if (target.isBlank()) return true
+            val version = actual?.removePrefix("v")?.split('.')?.map { it.toIntOrNull() } ?: return false
+            return target.split('/').any { candidate ->
+                version == candidate.trim().split('.').map(String::toInt)
+            }
+        }
 
         fun validateArguments(args: List<String>) {
             require(args.size <= 64 && args.all { it.length <= 1024 && '\u0000' !in it }) {

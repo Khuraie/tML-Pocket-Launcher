@@ -27,15 +27,45 @@ import org.json.JSONObject
 @Composable
 internal fun LibraryLocalResourceTabs(ui: LauncherUi, textures: Boolean) {
     val bounds = remember { mutableStateMapOf<String, Rect>() }
-    val width = if (LocalConfiguration.current.screenWidthDp <= 480) 54.dp else 64.dp
+    val compact = LocalConfiguration.current.screenWidthDp <= 480
+    val liquid = LocalLauncherSkin.current == "liquid"
     val active = if (textures) "textures" else "mods"
-    val inset = with(LocalDensity.current) { ((width - 28.dp) / 2).toPx() }
-    Box {
-        MovingHighlight(bounds[active]?.let { Rect(it.left + inset,it.top,it.right - inset,it.bottom) }, true)
-        Row {
+    val density = LocalDensity.current
+    val horizontalPad = if (compact) 9.dp else 12.dp
+    val indicatorPadPx = with(density) { (if (compact) 6.dp else 10.dp).toPx() }
+    val minIndicatorPx = with(density) { 20.dp.toPx() }
+    val containerModifier =
+        if (liquid) Modifier.launcherGlass(GlassRole.Control, 22.dp, capsule = true).padding(3.dp)
+        else Modifier
+    Box(containerModifier) {
+        MovingHighlight(
+            if (liquid) bounds[active]
+            else bounds[active]?.let {
+                val inset = indicatorPadPx.coerceAtMost(((it.width - minIndicatorPx) / 2f).coerceAtLeast(0f))
+                Rect(it.left + inset, it.top, it.right - inset, it.bottom)
+            },
+            tab = true,
+            segmented = liquid,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
             listOf("mods" to "模组", "textures" to "资源").forEach { (id, label) ->
-                Box(Modifier.size(width, 38.dp).measureHighlight(id, bounds).clickable { ui.navigate(id) }, contentAlignment = Alignment.Center) {
-                    Text(ui.t(label), fontSize = 14.sp, color = if (active == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                val tabInput = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .height(if (liquid) 36.dp else 38.dp)
+                        .widthIn(min = if (compact) 48.dp else 56.dp)
+                        .measureHighlight(id, bounds)
+                        .clickable(interactionSource = tabInput, indication = null) { ui.navigate(id) }
+                        .padding(horizontal = horizontalPad),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        ui.t(label),
+                        fontSize = if (compact) 13.sp else 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = if (active == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
         }
@@ -103,8 +133,14 @@ internal fun LibraryPacks(ui: LauncherUi) {
                 }
             }
         }
+        val topInset = LocalLiquidTopInset.current
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            LazyVerticalGrid(GridCells.Fixed(1), modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 14.dp)) {
+            LazyVerticalGrid(
+                GridCells.Fixed(1),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(top = topInset + 4.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 14.dp),
+            ) {
                 item {
                     Column {
                         Text(ui.t("模组包"), style = MaterialTheme.typography.titleMedium)
@@ -137,7 +173,7 @@ internal fun LibraryPacks(ui: LauncherUi) {
                     }
                 }
             }
-            if (wide) Column(Modifier.width(sidebarWidth).verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) { filterBody() }
+            if (wide) Column(Modifier.width(sidebarWidth).verticalScroll(rememberScrollState()).padding(start = 4.dp, end = 4.dp, top = topInset + 4.dp, bottom = 8.dp)) { filterBody() }
         }
     }
     share?.let { SharePackDialog(ui, it) { share = null } }
@@ -225,19 +261,20 @@ internal fun LibraryTextures(ui: LauncherUi) {
             revision++
         } }
     }
-    LazyVerticalGrid(GridCells.Adaptive(320.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp),
+    val topInset = LocalLiquidTopInset.current
+    LazyVerticalGrid(GridCells.Adaptive(320.dp), modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = topInset + 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column {
-            LibraryActions {
-                LibraryLocalResourceTabs(ui, textures = true)
-                Box(Modifier.width(172.dp)) { LibraryField(ui.t("搜索本地资源"), query) { query = it } }
-                LibraryImportButton(ui, "texture", "导入材质") { revision++ }
-                LibraryButton(ui.t("刷新"), !loading) { revision++ }
-            }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (error.isNotEmpty()) Text(ui.t(error), color = MaterialTheme.colorScheme.error)
-            if (!loading && error.isEmpty() && visible.isEmpty()) Text(ui.t(if (entries.isEmpty()) "还没有资源" else "没有匹配的资源"))
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LibraryManagementToolbar(ui, true, query, { query = it }, ui.t("搜索本地资源")) { _ ->
+                    LibraryImportButton(ui, "texture", "导入材质") { revision++ }
+                    LibrarySurfaceButton(ui.t("刷新"), enabled = !loading, onClick = { revision++ },
+                        modifier = Modifier.height(44.dp))
+                }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (error.isNotEmpty()) Text(ui.t(error), color = MaterialTheme.colorScheme.error)
+                if (!loading && error.isEmpty() && visible.isEmpty()) Text(ui.t(if (entries.isEmpty()) "还没有资源" else "没有匹配的资源"))
             }
         }
         items(visible, key = { it.optBoolean("archived").toString() + "/" + it.getString("file") }) { entry ->

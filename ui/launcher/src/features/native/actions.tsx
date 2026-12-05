@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui';
 import { useTranslation } from '../../i18n';
 import { useLauncher, type LauncherContextValue } from '../../state/launcher';
@@ -108,17 +108,26 @@ export function useNativeActions(launcher: LauncherContextValue) {
       ),
     });
   };
-  const accounts = (platform: 'steam' | 'gog') =>
-    platform === 'steam'
-      ? openSteam()
-      : openDialog({
-          title: t('GOG 登录与下载'),
-          description: t(
-            '登录拥有 Terraria 的账户，下载并校验游戏资源。安装时保留现有模组与存档。',
-          ),
-          body: <NativeGogPanel />,
-          surface: 'gog',
-        });
+  const openingGog = useRef(false);
+  const accounts = async (platform: 'steam' | 'gog') => {
+    if (platform === 'steam') return openSteam();
+    if (openingGog.current) return;
+    openingGog.current = true;
+    try {
+      const { gog } = await nativeRequest<{ gog: { phase: string } }>('store.status');
+      if (gog.phase !== 'ready' && (await nativeRequest('store.gog.authorize')) === false) return;
+      openDialog({
+        title: t('GOG 登录与下载'),
+        description: t('登录拥有 Terraria 的账户，下载并校验游戏资源。安装时保留现有模组与存档。'),
+        body: <NativeGogPanel />,
+        surface: 'gog',
+      });
+    } catch (error) {
+      notify(t(error instanceof Error ? error.message : 'GOG 登录失败'));
+    } finally {
+      openingGog.current = false;
+    }
+  };
   const addMods = () => openDialog({
     title: t('导入'),
     description: t('选择要导入的文件类型。'),
@@ -251,7 +260,7 @@ function NativeEnvironment() {
       <dt>tModLoader</dt>
       <dd>{state?.tml || t('未安装或校验未通过')}</dd>
       <dt>{t('Android 运行时')}</dt>
-      <dd>{state?.runtime ? t('已随 APK 提供') : t('运行时资产缺失')}</dd>
+      <dd>{state?.runtime ? t('已就绪') : t(state?.net11DownloadSupported && state.preferences?.dotnetRuntime === '11' ? '请在设置 → 游戏与运行中下载 .NET 11 运行时' : '运行时资产缺失')}</dd>
       <dt>{t('启动')}</dt>
       <dd>{state?.ready ? t('资源已就绪，启动时再次检查依赖') : t('请先完成资源准备')}</dd>
     </dl>

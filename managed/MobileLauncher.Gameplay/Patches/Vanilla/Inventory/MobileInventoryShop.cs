@@ -14,14 +14,12 @@ public partial class MobileInventorySystem
 {
 	private int selectedShopSlot = -1, selectedShopNpc = -1;
 	private Item[] selectedShopStock;
-	private Item heldShopItem;
-	private bool ownsShopRepeat;
 
 	private void SelectShopItem(Item[] stock, int index, Rectangle bounds)
 	{
 		selectedShopStock = stock; selectedShopNpc = Main.LocalPlayer.talkNPC;
 		selectedShopSlot = index;
-		heldShopItem = null;
+		repeatingOutput = null;
 		if (!stock[index].IsAir) OpenItemDetails(new InventoryGestureSlot(stock, ItemSlot.Context.ShopItem, index, bounds, false));
 		else CloseRecipeDetails();
 	}
@@ -53,14 +51,7 @@ public partial class MobileInventorySystem
 		if (available) MobileJoystickSystem.DrawItemIcon(Main.spriteBatch, shop.item[selectedShopSlot], buy.Center.ToVector2() - new Vector2(0, buy.Width * (8f / 62)), buy.Width * .65f, Color.White);
 		Text(T("Buy"), new Rectangle(buy.X, buy.Bottom - (int)(buy.Width * (22f / 62)), buy.Width, (int)(buy.Width * (22f / 62))), .8f);
 		Item offer = available ? shop.item[selectedShopSlot] : null;
-		bool clicked = available && Click(buy);
-		bool held = available && pointerDown && !pointerReleased && Hover(buy);
-		if (clicked && held) heldShopItem = offer;
-		if (!held || !ReferenceEquals(offer, heldShopItem)) EndShopRepeat();
-		if (clicked || heldShopItem != null && !used) {
-			used = true;
-			// Draw advances the native stack timer, including during autopause.
-			if (heldShopItem != null) Main.preventStackSplitReset = ownsShopRepeat = true;
+		if (TakeTransactionPress(offer, buy, crafting: false)) {
 			BuyShopItem(selectedShopSlot);
 		}
 		double price = Main.LocalPlayer.currentShoppingSettings.PriceAdjustment;
@@ -81,13 +72,6 @@ public partial class MobileInventorySystem
 		for (int i = 0; stock != null && i < Math.Min(40, stock.Length); i++)
 			if (layout.ShopSlot(i).Contains(point)) return true;
 		return false;
-	}
-
-	private void EndShopRepeat()
-	{
-		heldShopItem = null;
-		if (!ownsShopRepeat) return;
-		Main.preventStackSplitReset = ownsShopRepeat = false;
 	}
 
 	private void DrawShopSellAction()
@@ -111,11 +95,18 @@ public partial class MobileInventorySystem
 		if (!MobileShop || Main.npcShop >= Main.instance.shop.Length) return;
 		bool intoInventory = Main.mouseItem.IsAir;
 		bool oldRight = Main.mouseRight;
+		int stackSplit = Main.stackSplit, fastStack = Main.superFastStack;
 		try {
 			Main.mouseRight = true;
+			Main.stackSplit = 1;
+			Main.superFastStack = 0;
 			ItemSlot.RightClick(Main.instance.shop[Main.npcShop].item, ItemSlot.Context.ShopItem, index);
 		}
-		finally { Main.mouseRight = oldRight; }
+		finally {
+			Main.mouseRight = oldRight;
+			Main.stackSplit = stackSplit;
+			Main.superFastStack = fastStack;
+		}
 		if (intoInventory && !Main.mouseItem.IsAir) {
 			Main.mouseItem = Main.LocalPlayer.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettingsShowAsNew);
 			Recipe.FindRecipes();

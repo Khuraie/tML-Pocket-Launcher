@@ -4,6 +4,18 @@ using MobileLauncher.Bootstrap.Platform;
 using MobileLauncher.Bootstrap.Runtime;
 using MobileLauncher.Host;
 
+if (Environment.GetEnvironmentVariable("TML_STUDIO_ANALYSIS") == "1" && args.Length == 3)
+{
+    using var resolver = new GameAssemblyResolver(args[0]);
+    return EditorLanguage.Run(args[0], args[1], args[2]);
+}
+
+if (Environment.GetEnvironmentVariable("TML_STUDIO_BUILD") == "1" && args.Length == 5)
+{
+    using var compilerResolver = new GameAssemblyResolver(args[0], GameAssemblyResolver.BundledCompatibilityDirectory);
+    return MobileLauncher.Bootstrap.Compatibility.EditorModBuild.Run(args[0], args[1], args[2], args[3], args[4]);
+}
+
 var gameRoot = Environment.GetEnvironmentVariable("TML_ANDROID_GAME_ROOT")
     ?? Directory.GetCurrentDirectory();
 var cacheRoot = Environment.GetEnvironmentVariable("TML_ANDROID_CACHE")
@@ -28,7 +40,7 @@ AssemblyLoadContext.Default.Resolving += (_, name) =>
 
 var isAndroid = OperatingSystem.IsAndroid() ||
     !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANDROID_ROOT"));
-IAndroidBridge bridge = isAndroid
+IAndroidBridge bridge = isAndroid && Environment.GetEnvironmentVariable("TML_DEDICATED_SERVER") != "1"
     ? new JniAndroidBridge(gameRoot, cacheRoot)
     : new NullAndroidBridge(gameRoot, cacheRoot);
 

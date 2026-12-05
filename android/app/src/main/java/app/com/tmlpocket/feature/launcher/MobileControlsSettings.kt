@@ -105,8 +105,8 @@ internal class MobileControlsSettings(val userData: File) {
         fun boundedJson(profile: JSONObject): String = profile.toString().also {
             require(it.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "触控配置文件过大（上限 2 MiB）" }
         }
-        private val SUPPORTED_TYPES = setOf("joystick", "button", "radialmenu")
-        private val SUPPORTED_KINDS = SUPPORTED_TYPES + setOf("0", "1", "2")
+        private val SUPPORTED_TYPES = setOf("joystick", "button", "radialmenu", "touchpad")
+        private val SUPPORTED_KINDS = SUPPORTED_TYPES + setOf("0", "1", "2", "4")
         private val REMOVED_BINDINGS = setOf("SPECIAL_TOUCHPAD_RIGHT_BUTTON", "MOUSE_WHEEL_UP", "MOUSE_WHEEL_DOWN")
         private val CONTROL_FIELDS = setOf(
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "ControlScale",

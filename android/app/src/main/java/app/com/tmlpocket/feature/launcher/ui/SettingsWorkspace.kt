@@ -42,7 +42,7 @@ private val hits = listOf(
     SettingHit("触控与输入","单指点按映射为鼠标左键","直接触控单指轻点映射为左键点击","tap click touch mouse"),
     SettingHit("触控与输入","键鼠自动隐藏触控","使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏","kbm keyboard mouse auto hide hotbar"),
     SettingHit("触控与输入","模组快捷键轮盘","4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）","hotkey wheel calamity rage adrenaline dash"),
-    SettingHit("外观","界面语言","切换启动器显示语言（中文、English、Русский）","language locale i18n"),
+    SettingHit("外观","界面语言","切换启动器显示语言","language locale i18n"),
     SettingHit("外观","主题模式与样式","浅色/深色、泰拉风、玻璃风与液态玻璃效果","theme dark light tml liquid glass skin"),
     SettingHit("外观","启动器方向","横屏或竖屏显示启动器","orientation landscape portrait"),
     SettingHit("外观","自定义背景","纯色、自定义色调、图片或本地视频背景","wallpaper background tint video image"),

@@ -1,15 +1,16 @@
 import { createContext, useContext, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import english from './en';
-import russianMessages from './ru.json';
+import russian from '../../../../android/app/src/main/res/raw/launcher_ru.json';
+import spanish from '../../../../android/app/src/main/res/raw/launcher_es.json';
+import portuguese from '../../../../android/app/src/main/res/raw/launcher_pt.json';
 import { translateNativeDetail } from './en-native';
 
-const russian: Record<string, string> = russianMessages;
-export type LauncherLocale = 'zh-CN' | 'en' | 'ru';
+export type LauncherLocale = 'zh-CN' | 'en' | 'ru' | 'es' | 'pt';
 export type LanguagePreference = 'system' | LauncherLocale;
 type Values = Readonly<Record<string, string | number | boolean | null | undefined>>;
 
 export function isLanguagePreference(value: unknown): value is LanguagePreference {
-  return value === 'system' || value === 'zh-CN' || value === 'en' || value === 'ru';
+  return value === 'system' || value === 'zh-CN' || value === 'en' || value === 'ru' || value === 'es' || value === 'pt';
 }
 
 export function resolveLocale(
@@ -21,16 +22,18 @@ export function resolveLocale(
     const base = language.split('-')[0]?.toLowerCase();
     if (base === 'zh') return 'zh-CN';
     if (base === 'en') return 'en';
-    if (base === 'ru') return 'ru';
+    if (base === 'ru' || base === 'es' || base === 'pt') return base;
   }
   return 'en';
 }
 
+const catalogs: Partial<Record<LauncherLocale, Record<string, string>>> = { ru: russian, es: spanish, pt: portuguese };
+
 function createTranslation(locale: LauncherLocale) {
+  const overrides = catalogs[locale];
   return {
     locale,
     t(source: string, values?: Values): string {
-      const overrides = locale === 'ru' ? russian : undefined;
       let message = source;
       if (overrides && Object.hasOwn(overrides, source) && overrides[source]) message = overrides[source];
       else if (locale !== 'zh-CN') {

@@ -10,7 +10,7 @@ public enum MobileCustomControlKind
 	Joystick,
 	Button,
 	RadialMenu,
-	// Keep legacy names readable until validation removes these controls.
+	// Preserve serialized kind values, including retired controls.
 	DPad,
 	Touchpad,
 	Mousewheel,
@@ -151,7 +151,8 @@ internal static class MobileCustomControls
 		HashSet<string> ids = new(StringComparer.Ordinal);
 		List<MobileCustomControl> valid = new();
 		foreach (MobileCustomControl control in preset.Controls) {
-			if (control == null || control.Kind is not (MobileCustomControlKind.Joystick or MobileCustomControlKind.Button or MobileCustomControlKind.RadialMenu)) continue;
+			if (control == null || control.Kind is not (MobileCustomControlKind.Joystick or MobileCustomControlKind.Button or MobileCustomControlKind.RadialMenu or MobileCustomControlKind.Touchpad)) continue;
+			if (control.Kind == MobileCustomControlKind.Touchpad && control.Launcher?.Type != "touchpad") continue;
 			// Old presets may contain modes removed from the editor/importer.
 			if (control.Launcher != null && (!MobileLauncherControl.SupportsMode(control.Launcher.Data)
 				|| LauncherControlBindings.ControlKeys(control.Launcher.Data).Any(LauncherControlBindings.RemovedBinding))) continue;

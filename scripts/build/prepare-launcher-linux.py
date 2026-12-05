@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 REQUIRED_SUBMODULES = [
     ("external/SDL", "a11d64ff44fdeb22af604d7bc1c77e941bfd0d67"),
-    ("external/FNA3D", "d8f5025adc24e0afdd2c747e2c93b7b03f34616d"),
+    ("external/FNA3D", "39a1246b72ce566459e6c695750f68a59abdaf16"),
     ("external/FAudio", "c370ada0eedcab8d9c270b5c5fc2274f4e7f3ec6"),
 ]
 
@@ -171,8 +171,9 @@ def prepare_launcher_assets() -> None:
             str(host_project),
             "-c",
             "Release",
-            "-r",
-            "linux-arm64",
+            "-p:UseAppHost=false",
+            "-p:DebugType=None",
+            "-p:DebugSymbols=false",
             "--self-contained",
             "false",
             "-o",
@@ -188,8 +189,9 @@ def prepare_launcher_assets() -> None:
             str(stores_project),
             "-c",
             "Release",
-            "-r",
-            "linux-arm64",
+            "-p:UseAppHost=false",
+            "-p:DebugType=None",
+            "-p:DebugSymbols=false",
             "--self-contained",
             "false",
             "-o",
@@ -200,6 +202,30 @@ def prepare_launcher_assets() -> None:
     )
 
     shutil.copytree(publish_root, asset_root)
+
+    compat11 = asset_root / "MonoMod.Android11"
+    compat11.mkdir(parents=True, exist_ok=True)
+    monomod_arm32_dir = REPO_ROOT / "external/monomod-arm32"
+    for dll in monomod_arm32_dir.glob("*.dll"):
+        shutil.copy2(dll, compat11 / dll.name)
+    shutil.copy2(monomod_arm32_dir / "LICENSE", compat11 / "LICENSE")
+
+    run(
+        [
+            dotnet,
+            "run",
+            "--project",
+            str(patcher_project),
+            "-c",
+            "Release",
+            "--",
+            "--dotnet11",
+            str(monomod_arm32_dir / "MonoMod.Core.dll"),
+            str(compat11 / "MonoMod.Core.dll"),
+        ],
+        cwd=REPO_ROOT,
+        env=env,
+    )
 
     run(
         [
@@ -230,7 +256,16 @@ def prepare_launcher_assets() -> None:
     prepare_game_references()
 
     run(
-        [dotnet, "build", str(gameplay_project), "-c", "Release", "--nologo"],
+        [
+            dotnet,
+            "build",
+            str(gameplay_project),
+            "-c",
+            "Release",
+            "-p:DebugType=None",
+            "-p:DebugSymbols=false",
+            "--nologo",
+        ],
         cwd=REPO_ROOT,
         env=env,
     )
@@ -246,6 +281,8 @@ def prepare_launcher_assets() -> None:
             str(patches_project),
             "-c",
             "Release",
+            "-p:DebugType=None",
+            "-p:DebugSymbols=false",
             "--nologo",
             f"-p:LauncherRoot={REPO_ROOT}",
             f"-p:DirectoryBuildPropsPath={REPO_ROOT / 'managed/Directory.Build.props'}",
@@ -261,6 +298,10 @@ def prepare_launcher_assets() -> None:
         REPO_ROOT / "external/tML-Pocket-Patches/LICENSE",
         asset_root / "RotatingartLauncher-LICENSE.txt",
     )
+
+    for pattern in ("*.pdb", "*.xml"):
+        for extra in asset_root.rglob(pattern):
+            extra.unlink()
 
     hashes: dict[str, str] = {}
     for file_path in sorted(p for p in asset_root.rglob("*") if p.is_file()):
@@ -282,6 +323,7 @@ def prepare_launcher_assets() -> None:
         "formatVersion": 3,
         "assembly": "MobileLauncher.Host.dll",
         "runtime": "10.0.4",
+        "supportedRuntimes": ["10.0.4", "11.0.0"],
         "files": hashes,
     }
     (asset_root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

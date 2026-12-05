@@ -20,7 +20,7 @@ internal static partial class MobileWorldInteraction
 	private static int aimOnlyFinger = NoContact;
 	private static bool aimOnlyTouchHeld;
 	private static bool DirectRight => rightOnlyContact && OwnsWorldPress || MobileInventorySystem.WorldRightUseHeld;
-	private static bool GuardLeft => DirectRight || suppressTouchMouseTail || suppressStickLeft || machinePressHandled || MobileExternalUiSystem.BlocksWorldClickThrough;
+	private static bool GuardLeft => DirectRight || suppressTouchMouseTail || suppressStickLeft || machinePressHandled;
 
 	private static void SuppressLeftTrigger()
 	{
@@ -30,9 +30,9 @@ internal static partial class MobileWorldInteraction
 
 	internal static void BeforeItemCheck(Player player)
 	{
-		if (player.whoAmI != Main.myPlayer || !GuardLeft
-			|| MobileJoystickInput.IsActionDown(MobileControlAction.MouseLeftAndRight)) return;
-		SuppressLeftTrigger();
+		if (player.whoAmI != Main.myPlayer || MobileJoystickInput.IsActionDown(MobileControlAction.MouseLeftAndRight)) return;
+		if (GuardLeft) SuppressLeftTrigger();
+		else if (!MobileExternalUiSystem.BlocksWorldClickThrough) return;
 		// Vanilla resolves right-click before ItemCheck and may already have armed an alternate use.
 		if (player.altFunctionUse == 0) player.controlUseItem = false;
 	}
@@ -64,6 +64,9 @@ internal static partial class MobileWorldInteraction
 	private static bool rawLeft, rawRight, rawLeftPressed, rawLeftReleased;
 	internal static bool OwnsWorldPress => contactId != NoContact;
 	internal static bool UsesRightTrigger => rightDown;
+	internal static bool LeftControlHeld { get; private set; }
+	internal static bool RightControlHeld => rightDown && !OwnsWorldPress && !MobileInventorySystem.WorldUseHeld;
+	internal static bool ControlMouseChord => LeftControlHeld && RightControlHeld && !GuardLeft;
 
 	internal static void Reset()
 	{
@@ -75,7 +78,7 @@ internal static partial class MobileWorldInteraction
 		machinePressHandled = trackpadDown = false;
 		rightOnlyContact = worldAltUse = directToolPress = directToolStarted = suppressTouchMouseTail = false;
 		stickRightWasDown = suppressStickLeft = false;
-		tilePending = rightDown = rightPressed = false;
+		tilePending = LeftControlHeld = rightDown = rightPressed = false;
 		if (syntheticWasDown && !rawRight) {
 			Main.mouseRight = false;
 			Main.mouseRightRelease = true;
@@ -93,7 +96,7 @@ internal static partial class MobileWorldInteraction
 		rawLeftReleased = PlayerInput.Triggers.JustReleased.MouseLeft;
 		bool wasDown = syntheticWasDown;
 		directToolStarted = false;
-		rightDown = rightPressed = false;
+		LeftControlHeld = rightDown = rightPressed = false;
 		bool mobileBag = MobileJoystickInput.InventoryGameplayControls;
 		if (!MobileJoystickInput.CanUseWorldItem || MobileJoystickInput.WasActionPressed(MobileControlAction.Inventory)) {
 			Reset();
@@ -152,6 +155,7 @@ internal static partial class MobileWorldInteraction
 			if (contact.State != TouchLocationState.Pressed || MobileJoystickInput.ContactBelongsToControl(contact)
 				|| contact.Position.X < 0 || contact.Position.Y < 0 || contact.Position.X >= PlayerInput.RealScreenWidth || contact.Position.Y >= PlayerInput.RealScreenHeight
 				|| MobileInventorySystem.OwnsContact(contact.Id) || MobileInventorySystem.BlocksControl(contact.Position) || OverUi(contact.Position)) continue;
+			MobileTargetLock.ObserveWorldTouch(contact.Position);
 			Vector2 world = ToWorld(contact.Position);
 			Point tile = world.ToTileCoordinates();
 			bool nonTile = HasChatTarget(world) || HasProjectileTarget(world);
@@ -180,16 +184,17 @@ internal static partial class MobileWorldInteraction
 		bool explicitUseButton = MobileJoystickInput.IsActionDown(MobileControlAction.UseItem);
 		bool swapHasInteractTarget = Main.HasSmartInteractTarget || Main.SmartInteractShowingGenuine || Main.SmartInteractShowingFake || Main.HoveringOverAnNPC;
 		bool swapUseLeft = MobileJoystickInput.IsActionDown(MobileControlAction.SwapUseInteract) && !swapHasInteractTarget;
+		LeftControlHeld = MobileJoystickInput.AttackHeld && MobileJoystickInput.AimAndUseMode || explicitUseButton || swapUseLeft;
 		bool otherLeft = DirectUseHeld || MobileInventorySystem.WorldLeftUseHeld || MobileJoystickInput.AimAndUseMode
 			|| explicitUseButton || swapUseLeft;
 		suppressStickLeft = !otherLeft && (aimRight || aimOnlyTouchHeld || stickRightWasDown || suppressStickLeft && sdlLeft);
 		stickRightWasDown = aimRight;
 		bool buttonRight = MobileJoystickInput.IsActionDown(MobileControlAction.Interact);
-		if (MobileCalamityMechInput.HasActiveMech) {
+		if (MobileCalamityMechInput.HasActiveMech && !LeftControlHeld) {
 			// The aim wheel uses the same repeat cadence as a held world touch.
 			buttonRight &= MobileJoystickInput.WasActionPressed(MobileControlAction.Interact);
 		}
-		bool explicitRight = (aimRight && !explicitUseButton && !swapUseLeft) || buttonRight
+		bool explicitRight = aimRight || buttonRight
 			|| MobileJoystickInput.IsActionDown(MobileControlAction.SmartInteract)
 			|| (MobileJoystickInput.IsActionDown(MobileControlAction.SwapUseInteract) && swapHasInteractTarget);
 		if (DirectUseHeld) SetPointer(target);
@@ -198,7 +203,7 @@ internal static partial class MobileWorldInteraction
 			&& explicitRight && (mobileBag || !MobileInventorySystem.BlocksWorldUse));
 		rightPressed = rightDown && (!wasDown || startedContact || aimRight && MobileJoystickInput.AttackJustPressed
 			|| bagRight && MobileInventorySystem.WorldRightUseStarted);
-        bool repeat = RepeatRightPress(rightDown && !mobileBag && (aimRight || rightOnlyContact && OwnsWorldPress), rightPressed);
+        bool repeat = RepeatRightPress(rightDown && !ControlMouseChord && !mobileBag && (aimRight || rightOnlyContact && OwnsWorldPress), rightPressed);
         if (repeat) {
             rightPressed = true;
             if (rightOnlyContact && OwnsWorldPress) {
@@ -255,10 +260,9 @@ internal static partial class MobileWorldInteraction
 			Main.blockMouse = false;
 			return;
 		}
-		if (GuardLeft) {
-			SuppressLeftTrigger();
-			player.controlUseItem = false;
-		}
+		if (GuardLeft) SuppressLeftTrigger();
+		// Mod UI reads Main.mouseLeft after player input. Block item use without consuming its click.
+		if (GuardLeft || MobileExternalUiSystem.BlocksWorldClickThrough) player.controlUseItem = false;
 		if (!rightDown) return;
 		// Native mouse snapshots can be restored between input polling and SetControls.
 		if (MobileInventorySystem.WorldRightUseHeld) SetPointer(MobileInventorySystem.WorldUsePosition);
@@ -267,12 +271,13 @@ internal static partial class MobileWorldInteraction
 			if (MobileJoystickInput.AimRightClickHeld) MobileJoystickPlayer.ApplyTouchAim();
 			else if (MobileJoystickInput.HasTouchAimPosition) SetPointer(MobileJoystickInput.TouchAimPosition);
 		}
-		player.controlUseItem = false;
+		// The two touch owners remain independent when the weapon button joins the aim stick.
+		player.controlUseItem = ControlMouseChord;
 		player.controlUseTile = !OwnsWorldPress || tilePending || worldAltUse;
 		if (DirectRight) SuppressLeftTrigger();
 		if (rightPressed) {
 			player.releaseUseTile = true;
-			if (DirectRight || MobileJoystickInput.AimRightClickHeld) player.releaseUseItem = true;
+			if (!ControlMouseChord && (DirectRight || MobileJoystickInput.AimRightClickHeld)) player.releaseUseItem = true;
 		}
 		player.mouseInterface = false;
 		Main.blockMouse = false;

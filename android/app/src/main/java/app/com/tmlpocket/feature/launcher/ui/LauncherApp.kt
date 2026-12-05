@@ -22,7 +22,7 @@ import org.json.JSONObject
 
 internal val destinations = linkedMapOf(
     "home" to "首页", "games" to "游戏", "instances" to "游戏实例", "versions" to "tModLoader 版本", "installed-versions" to "版本管理",
-    "mods" to "模组管理", "packs" to "模组包", "textures" to "资源包", "patches" to "补丁管理",
+    "mods" to "模组管理", "packs" to "模组包", "mod-projects" to "开发模组", "textures" to "资源包", "patches" to "补丁管理",
     "steam" to "Steam", "gog" to "GOG", "workshop" to "模组浏览器", "workshop-resources" to "创意工坊资源",
     "downloads" to "下载任务", "controls" to "控制管理", "files" to "文件浏览器", "backups" to "存档备份",
     "settings" to "设置", "storage" to "游戏目录", "logs" to "诊断日志", "activity" to "操作记录",

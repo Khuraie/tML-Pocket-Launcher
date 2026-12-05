@@ -21,6 +21,10 @@ if ($null -ne $jarCommand) {
     }
 }
 
+if ($entries -match '^assets/runtime-arm64-net11/dotnet\.tar\.xz$') {
+    throw 'APK contains a downloadable .NET 11 runtime archive'
+}
+
 foreach ($required in @(
     'lib/arm64-v8a/libmain.so',
     'lib/arm64-v8a/libtheorafile.so',
@@ -35,7 +39,6 @@ foreach ($required in @(
     'assets/mobile-controls/control-textures.json',
     'assets/mobile-controls/asset-aliases.json',
     'assets/runtime/dotnet.tar.xz',
-    'assets/runtime-arm64-net11/dotnet.tar.xz',
     'assets/runtime-arm64-net11/file-sha256.json',
     'assets/launcher/MonoMod.Android11/MonoMod.Core.dll',
     'assets/launcher/manifest.json',

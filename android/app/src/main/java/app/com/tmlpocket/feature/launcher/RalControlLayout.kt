@@ -67,6 +67,7 @@ internal object RalControlLayout {
                 "button" -> "Button"
                 "joystick" -> "Joystick"
                 "radialmenu" -> "RadialMenu"
+                "touchpad" -> "Touchpad"
                 else -> continue
             }
             val mode = data.optString("mode", "KEYBOARD")

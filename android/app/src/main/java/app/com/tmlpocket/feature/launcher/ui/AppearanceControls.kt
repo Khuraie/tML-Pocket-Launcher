@@ -50,7 +50,11 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun WorkspaceAction(ui: LauncherUi, label: String, icon: Int, action: () -> Unit) {
-    TextButton(onClick = action, modifier = if (LocalLauncherSkin.current == "liquid") Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = .54f), CircleShape) else Modifier) {
+    val liquid = LocalLauncherSkin.current == "liquid"
+    TextButton(
+        onClick = action,
+        modifier = if (liquid) Modifier.launcherGlass(GlassRole.Control, 22.dp, capsule = true).launcherGlassPress(22.dp, capsule = true) else Modifier,
+    ) {
         Icon(painterResource(icon), null, Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Text(ui.t(label), fontSize = 12.sp)
@@ -81,7 +85,7 @@ internal fun WallpaperCards(ui: LauncherUi, background: String, busy: Boolean, c
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
             listOf("none" to "纯色", "diy" to "自定色", "custom" to "图片背景", "video" to "视频背景").forEach { (id, label) ->
                 val selected = id == background
-                val shape = RoundedCornerShape(if (LocalLauncherSkin.current == "liquid") 18.dp else 10.dp)
+                val shape = if (liquid) GlassSquircleShape(18.dp) else RoundedCornerShape(10.dp)
                 Box(Modifier.width(width).height(if (compact) 79.dp else 88.dp)
                     .then(if (selected) Modifier.drawSelectionOutline(colors.primary) else Modifier)
                     .clip(shape).background(if (liquid && selected) colors.primaryContainer else colors.background)
@@ -207,7 +211,7 @@ internal fun LiquidControls(ui: LauncherUi) {
                         if (pickTintAfterExit) { pickTintAfterExit = false; palette = true }
                     }
                 }
-                val shape = RoundedCornerShape(24.dp)
+                val shape = GlassSquircleShape(24.dp)
                 Column(Modifier.width(286.dp).heightIn(max = maxHeight).graphicsLayer {
                     val t = if (open) progress.value else 1f - progress.value
                     val frames = if (open) glassEnter else glassExit
@@ -224,8 +228,8 @@ internal fun LiquidControls(ui: LauncherUi) {
                         Text(ui.t("调整液态玻璃"), style = MaterialTheme.typography.titleSmall)
                         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f), CircleShape).padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("regular" to "标准玻璃", "clear" to "晶透玻璃").forEach { (id, label) ->
-                                val active = ui.preferences.optString("liquidVariant", "regular") == id
+                            listOf("clear" to "晶透玻璃", "regular" to "标准玻璃").forEach { (id, label) ->
+                                val active = ui.preferences.optString("liquidVariant", "clear") == id
                                 Box(Modifier.weight(1f).height(36.dp).clip(CircleShape)
                                     .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                                     .selectable(active, role = Role.RadioButton) { ui.save("liquidVariant", id) }, contentAlignment = Alignment.Center) {
@@ -278,7 +282,7 @@ internal fun ActivityList(ui: LauncherUi) {
         Column(Modifier.fillMaxWidth().heightIn(min = 210.dp).padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
             Icon(painterResource(R.drawable.launcher_reset), null, Modifier.size(24.dp))
-            Text(ui.t(if (filter == "全部") "暂无记录" else "暂无${filter}记录"))
+            Text(if (filter == "全部") ui.t("暂无记录") else ui.t("暂无{filter}记录").replace("{filter}", ui.t(filter)))
             Text(ui.t("操作后会显示在这里，不会在刷新后保留。"), fontSize = 12.sp)
         }
     }

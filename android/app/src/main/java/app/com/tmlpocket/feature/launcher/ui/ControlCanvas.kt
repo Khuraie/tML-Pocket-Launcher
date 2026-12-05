@@ -284,7 +284,8 @@ private val glyphs =
 private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opacity: Float) {
     val data = c.paint
     val stick = c.kind == 0
-    val style = data?.optString("shape", "CIRCLE") ?: "CIRCLE"
+    val defaultShape = if (c.kind == 4) "RECTANGLE" else "CIRCLE"
+    val style = data?.optString("shape", defaultShape) ?: defaultShape
     val shape =
         when (style) {
             "RECTANGLE" ->

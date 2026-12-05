@@ -28,7 +28,7 @@ def stage(output, package, rid):
         if hashlib.sha256(package.read_bytes()).hexdigest() != DIGESTS[rid]:
             raise ValueError(f"Unexpected runtime package digest for {rid}")
         hashes = {}
-        with zipfile.ZipFile(package) as source, tarfile.open(temp / "dotnet.tar.xz", "w:xz", preset=3) as archive:
+        with zipfile.ZipFile(package) as source, tarfile.open(temp / "dotnet.tar.xz", "w:xz", preset=7) as archive:
             for entry in source.namelist():
                 path = Path(entry)
                 if entry in ("LICENSE.TXT", "THIRD-PARTY-NOTICES.TXT"):

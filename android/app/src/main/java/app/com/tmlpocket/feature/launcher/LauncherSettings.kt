@@ -34,7 +34,7 @@ class LauncherSettings(private val context: Context) {
                     result.put("themeStyle", "tml")
                 }
                 if (!result.has("liquidVariant") || result.optString("liquidVariant").isBlank()) {
-                    result.put("liquidVariant", "regular")
+                    result.put("liquidVariant", "clear")
                 }
                 if (!result.has("liquidLensing")) {
                     result.put("liquidLensing", true)
@@ -56,15 +56,12 @@ class LauncherSettings(private val context: Context) {
             }
 
     fun localizedContext(preferences: JSONObject = read()): Context {
-        val language = when (preferences.optString("language")) {
-            "zh-CN" -> Locale.SIMPLIFIED_CHINESE
-            "en" -> Locale.ENGLISH
-            "ru" -> Locale.forLanguageTag("ru")
-            else -> when (context.resources.configuration.locales[0].language) {
-                "zh" -> Locale.SIMPLIFIED_CHINESE
-                "ru" -> Locale.forLanguageTag("ru")
-                else -> Locale.ENGLISH
-            }
+        val selected = preferences.optString("language", "system")
+        val tag = if (selected == "system") context.resources.configuration.locales[0].language else selected
+        val language = when (tag) {
+            "zh", "zh-CN" -> Locale.SIMPLIFIED_CHINESE
+            "ru", "es", "pt" -> Locale.forLanguageTag(tag)
+            else -> Locale.ENGLISH
         }
         val configuration = Configuration(context.resources.configuration).apply { setLocale(language) }
         return context.createConfigurationContext(configuration)
@@ -79,7 +76,7 @@ class LauncherSettings(private val context: Context) {
                 "dotnetRuntime" -> require(DotnetRuntime.supported.any { it.major == value })
                 "cpuScheduling" -> require(value in listOf("system", "performance"))
                 "performanceProfile" -> require(value in PERFORMANCE_PROFILES)
-                "language" -> require(value in listOf("system", "zh-CN", "en", "ru"))
+                "language" -> require(value in listOf("system", "zh-CN", "en", "ru", "es", "pt"))
                 "theme" -> require(value in listOf("dark", "light", "system", "tml"))
                 "themeStyle" -> require(value in listOf("default", "tml", "liquid"))
                 "liquidVariant" -> require(value in listOf("regular", "clear"))

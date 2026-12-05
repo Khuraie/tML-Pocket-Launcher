@@ -167,9 +167,9 @@ const english: Record<string, string> = {
   '启用后自动应用已验证的移动端优化预设（低延迟 GC、合批与绘制快路径、大小核并行、资源缓存、屏外粒子剔除与温控预算），可在 userdata/PerfConfig.json 中按项微调。':
     'Applies the verified mobile optimization preset on launch (low-latency GC, draw/batch fast paths, big.LITTLE parallel tuning, asset cache, off-screen particle culling, and thermal budgets). Individual flags can be tuned in userdata/PerfConfig.json.',
   帧率显示: 'FPS display',
-  '手机联机托管 · 实验性': 'Mobile multiplayer hosting · Experimental',
-  '在适配版本中，可从游戏多人入口或使用 /mobilehost 创建房间。':
-    'On supported versions, host a room from the multiplayer menu or with /mobilehost.',
+  '轻量联机（实验性）': 'Lightweight hosting (experimental)',
+  '在游戏进程内开服，可大幅降低内存（RAM）占用，但可能导致房主游戏卡死等问题。关闭时使用原版独立服务器。':
+    'Hosting in the game process can substantially reduce RAM use, but the host’s game may freeze or encounter other issues. Turn this off to use the original dedicated server.',
 
   // Installed mods and dependencies
   操作未完成: 'Operation failed',

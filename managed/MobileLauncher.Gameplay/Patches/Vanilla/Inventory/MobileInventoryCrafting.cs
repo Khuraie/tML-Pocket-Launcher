@@ -21,7 +21,7 @@ public partial class MobileInventorySystem
 		new ItemFilters.BuildingBlock(), null, new ItemFilters.Accessories(), null,
 		new ItemFilters.Weapon(), new ItemFilters.Armor()
 	};
-	private int craftingCategory = 9, selectedRecipe = -1, heldCraftRecipe = -1;
+	private int craftingCategory = 9, selectedRecipe = -1;
 	private string craftingSearch = "";
 	private bool craftingCategoryOpen;
 	private int cachedCraftNumAvailable = -1, cachedCraftCategory = -1, cachedCraftGuideHash = -1;
@@ -144,13 +144,13 @@ public partial class MobileInventorySystem
 					selectedRecipe = id;
 					OpenRecipeDetails(r);
 					Main.focusRecipe = Array.IndexOf(Main.availableRecipe, id, 0, Main.numAvailableRecipes);
-					heldCraftRecipe = -1;
+					repeatingOutput = null;
 				}
 			}
 		}
 		if (IconButton(layout.CraftFilterButton(craftingExpanded), "Category" + craftingCategory, CraftCategoryName(craftingCategory), craftingCategoryOpen)) {
 			craftingCategoryOpen = !craftingCategoryOpen;
-			heldCraftRecipe = -1;
+			repeatingOutput = null;
 		}
 		if (IconButton(layout.CraftSearchButton(craftingExpanded), "Search", T("Search"), craftingSearch.Length > 0)) OpenCraftingSearch();
 		if (craftingSearch.Length > 0) {
@@ -183,7 +183,7 @@ public partial class MobileInventorySystem
 		CloseRecipeDetails();
 		craftingExpanded = !craftingExpanded;
 		craftingCategoryOpen = false;
-		heldCraftRecipe = -1;
+		repeatingOutput = null;
 		recipeStart = Math.Max(0, craftingRecipes.IndexOf(selectedRecipe)) / CraftPageSize * CraftPageSize;
 	}
 
@@ -201,14 +201,12 @@ public partial class MobileInventorySystem
 		}
 		Text(T("Craft"), ActionInset(r, 0, 42, 62, 20), .8f);
 		Tooltip(r, T("Craft"));
-		if (!pointerDown || !Hover(r) || !enabled || craftingCategoryOpen) { heldCraftRecipe = -1; return; }
-		if (pointerPressed && !used) heldCraftRecipe = selectedRecipe;
-		if (used || heldCraftRecipe != selectedRecipe) return;
-		used = true;
+		Item result = enabled && !craftingCategoryOpen ? Main.recipe[selectedRecipe].createItem : null;
+		if (!TakeTransactionPress(result, r, crafting: true)) return;
 		int available = Array.IndexOf(Main.availableRecipe, selectedRecipe, 0, Main.numAvailableRecipes);
 		if (available < 0) return;
 		Main.focusRecipe = available;
-		MobileInventoryNative.CraftIntoInventory(available);
+		MobileInventoryNative.CraftIntoInventory(available, pointerPressed);
 	}
 
 	private void OpenCraftingSearch()

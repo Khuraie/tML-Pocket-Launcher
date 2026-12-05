@@ -111,12 +111,14 @@ internal fun StoreAction(
     content: @Composable RowScope.() -> Unit,
 ) {
     val liquid = LocalLauncherSkin.current == "liquid"
-    val radius = if (liquid) 12.dp else 9.dp
-    val shape = RoundedCornerShape(radius)
+    val radius = if (liquid) 22.dp else 9.dp
+    val shape = if (liquid) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(radius)
     val surface =
-        modifier
-            .launcherGlass(if (primary) GlassRole.Selected else GlassRole.Control, radius)
-            .then(if (enabled) Modifier.launcherGlassPress(radius) else Modifier)
+        if (liquid)
+            modifier
+                .launcherGlass(if (primary) GlassRole.Selected else GlassRole.Control, radius, capsule = true)
+                .then(if (enabled) Modifier.launcherGlassPress(radius, capsule = true) else Modifier)
+        else modifier
     if (primary && !liquid) {
         Button(onClick, surface, enabled = enabled, shape = shape, content = content)
     } else {
@@ -126,7 +128,7 @@ internal fun StoreAction(
             enabled = enabled,
             shape = shape,
             border = if (liquid) null else ButtonDefaults.outlinedButtonBorder(enabled),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = if (liquid) 14.dp else 10.dp, vertical = 4.dp),
             content = content,
         )
     }
@@ -135,11 +137,12 @@ internal fun StoreAction(
 @Composable
 internal fun StoreCard(content: @Composable ColumnScope.() -> Unit) {
     val liquid = LocalLauncherSkin.current == "liquid"
-    val radius = 12.dp
+    val radius = if (liquid) 24.dp else 12.dp
+    val shape = if (liquid) GlassSquircleShape(radius) else RoundedCornerShape(radius)
     Surface(
-        modifier = Modifier.fillMaxWidth().launcherGlass(GlassRole.Panel, radius),
+        modifier = Modifier.fillMaxWidth().then(if (liquid) Modifier.launcherGlass(GlassRole.Panel, radius) else Modifier),
         color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(radius),
+        shape = shape,
         border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(content = content)
@@ -213,7 +216,7 @@ internal fun SteamLoginFrame(ui: LauncherUi, content: @Composable ColumnScope.()
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Image(
-                        painterResource(R.drawable.store_terraria),
+                        painterResource(R.drawable.launcher_terraria),
                         null,
                         Modifier.size(36.dp)
                             .border(1.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(8.dp))

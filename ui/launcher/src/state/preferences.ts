@@ -20,7 +20,7 @@ export const defaultPreferences: Preferences = {
   language: 'system',
   theme: 'system',
   themeStyle: 'tml',
-  liquidVariant: 'regular',
+  liquidVariant: 'clear',
   liquidLensing: true,
   liquidBlur: 18,
   liquidHighlight: 65,

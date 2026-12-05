@@ -6,7 +6,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -50,13 +53,38 @@ internal fun LibraryImports(ui: LauncherUi) {
 internal fun LibraryImportMenu(ui: LauncherUi) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf<String?>(null) }
-    FilledTonalButton(onClick = { choosing = true }, enabled = !ui.state.optBoolean("busy"),
-        contentPadding = PaddingValues(horizontal = 16.dp)) {
-        Icon(painterResource(R.drawable.launcher_download), null, Modifier.size(15.dp))
-        Spacer(Modifier.width(7.dp))
-        Text(ui.t("导入"), fontSize = 12.sp)
+    val liquid = LocalLauncherSkin.current == "liquid"
+    val enabled = !ui.state.optBoolean("busy")
+    if (liquid) {
+        val colors = MaterialTheme.colorScheme
+        val dark = colors.background.luminance() < .45f
+        val input = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val shape = androidx.compose.foundation.shape.CircleShape
+        Box(
+            Modifier
+                .height(40.dp)
+                .graphicsLayer { alpha = if (enabled) 1f else .5f }
+                .launcherGlass(GlassRole.TopBar, 28.dp, capsule = true)
+                .background(colors.primary.copy(alpha = if (dark) .24f else .14f), shape)
+                .then(if (enabled) Modifier.launcherGlassPress(28.dp, capsule = true) else Modifier)
+                .clickable(input, null, enabled, role = Role.Button) { choosing = true }
+                .padding(horizontal = 15.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Icon(painterResource(R.drawable.launcher_download), null, Modifier.size(15.dp), tint = colors.primary)
+                Text(ui.t("导入"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
+            }
+        }
+    } else {
+        FilledTonalButton(onClick = { choosing = true }, enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 16.dp)) {
+            Icon(painterResource(R.drawable.launcher_download), null, Modifier.size(15.dp))
+            Spacer(Modifier.width(7.dp))
+            Text(ui.t("导入"), fontSize = 12.sp)
+        }
     }
-    if (choosing) LauncherPopup({ choosing = false }) {
+    if (choosing) LauncherImportScreen({ choosing = false }) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val padding = if (maxWidth < 500.dp) 24.dp else 29.dp
             val columns = ((maxWidth - padding * 2 + 8.dp) / 153.dp).toInt().coerceIn(1,3)
@@ -76,7 +104,8 @@ internal fun LibraryImportMenu(ui: LauncherUi) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { (id,title,detail) ->
                                 LauncherButton(onClick = { choosing = false; kind = id }, modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 10.dp,vertical = 7.dp)) {
+                                    cornerRadius = 20.dp,
+                                    contentPadding = PaddingValues(horizontal = 14.dp,vertical = 10.dp)) {
                                     Icon(painterResource(R.drawable.launcher_folder), null, Modifier.size(20.dp))
                                     Column(Modifier.weight(1f).heightIn(min = 56.dp).padding(start = 5.dp),verticalArrangement = Arrangement.Center) {
                                         Text(ui.t(title),fontSize = 13.sp,lineHeight = 20.sp,fontWeight = FontWeight.SemiBold)
@@ -110,7 +139,7 @@ internal fun LibraryImportButton(ui: LauncherUi, kind: String, label: String = "
 }
 
 @Composable
-private fun LibraryImportPicker(ui: LauncherUi, kind: String, dismiss: () -> Unit, onComplete: () -> Unit) {
+internal fun LibraryImportPicker(ui: LauncherUi, kind: String, dismiss: () -> Unit, onComplete: () -> Unit) {
     LibraryFilePicker(ui, kind, dismiss) { files, _ ->
         if (kind == "backup-import") ui.request("backups.import", files.getJSONObject(0))
         else ui.request("import", params("kind" to kind, "files" to files))
@@ -183,7 +212,8 @@ internal fun LibraryFilePicker(
     val locations = if (roots.any { it.first == "storage" }) roots + listOf("@Download" to ui.t("下载目录"), "@Documents" to ui.t("文档目录")) else roots
     val location = if (root == "storage" && path in listOf("Download", "Documents")) "@" + path else root
     var info by rememberSaveable { mutableStateOf(false) }
-    LauncherPopup(onDismissRequest = { if (!pending) onDismiss() }, kind = LauncherPopupKind.Files) {
+    val dismissPicker = { if (!pending) onDismiss() }
+    val picker: @Composable () -> Unit = {
         val label = ui.t(when (kind) {
             "terraria-steam" -> "Steam 资源 · ZIP"
             "terraria-gog" -> "GOG 安装包 · .sh"
@@ -224,7 +254,7 @@ internal fun LibraryFilePicker(
             }
             val tools: @Composable () -> Unit = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FileField(ui.t("搜索当前目录"), query, !pending, Modifier.weight(1f)) { query = it; offset = 0 }
+                    CompactInputField(ui.t("搜索当前目录"), query, !pending, Modifier.weight(1f)) { query = it; offset = 0 }
                     FileChoice(ui.t("文件排序"), sort,
                         listOf("name" to ui.t("名称"), "modified" to ui.t("最近修改"), "size" to ui.t("文件大小")), !pending) {
                         sort = it; offset = 0
@@ -306,7 +336,7 @@ internal fun LibraryFilePicker(
             }
             if (needsName) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(ui.t("文件名"), fontSize = 12.sp)
-                FileField(ui.t("导出文件名"), name, !pending, Modifier.weight(1f)) { name = it.take(128) }
+                CompactInputField(ui.t("导出文件名"), name, !pending, Modifier.weight(1f)) { name = it.take(128) }
             }
             if (pending) Text(ui.t(ui.state.libraryString("message")), fontSize = 12.sp)
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -348,6 +378,8 @@ internal fun LibraryFilePicker(
             }
         }
     }
+    if (destinationMode) LauncherPopup(dismissPicker, LauncherPopupKind.Files, picker)
+    else LauncherImportScreen(dismissPicker, picker)
 }
 
 @Composable
@@ -370,7 +402,7 @@ private fun FileChoice(label: String, value: String, choices: List<Pair<String,S
 }
 
 @Composable
-private fun FileField(label: String, value: String, enabled: Boolean, modifier: Modifier, change: (String) -> Unit) {
+internal fun CompactInputField(label: String, value: String, enabled: Boolean, modifier: Modifier, change: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     BasicTextField(value, change, modifier.height(38.dp).border(1.dp, colors.outlineVariant, RoundedCornerShape(10.dp))
         .semantics { contentDescription = label }.padding(horizontal = 10.dp), enabled = enabled, singleLine = true,

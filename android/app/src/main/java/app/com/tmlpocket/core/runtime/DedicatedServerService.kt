@@ -1,0 +1,101 @@
+package app.com.tmlpocket.core.runtime
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Binder
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Process
+import android.os.ResultReceiver
+import android.system.Os
+import android.util.Log
+import app.com.tmlpocket.core.platform.NativeCoreClr
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONArray
+import kotlin.system.exitProcess
+
+class DedicatedServerService : Service() {
+    private var running = false
+
+    override fun onBind(intent: Intent): IBinder? = null
+
+    @Suppress("DEPRECATION")
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val reply = intent?.getParcelableExtra<ResultReceiver>("reply")
+        val owner = intent?.extras?.getBinder("owner")
+        val args = intent?.getStringArrayExtra("args")
+        val environment = intent?.getBundleExtra("environment")
+        if (running || owner == null || args == null || args.firstOrNull() != "-server" || environment == null) {
+            reply?.send(-1, null)
+            if (!running) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        running = true
+        val thread = Thread(null, {
+            val result = runCatching {
+                environment.keySet().forEach { key -> Os.setenv(key, environment.getString(key)!!, true) }
+                System.loadLibrary("SDL3")
+                System.loadLibrary("SDL2_compat")
+                System.loadLibrary("FAudio_sdl3")
+                System.loadLibrary("FNA3D_sdl3")
+                System.loadLibrary("theorafile")
+                System.loadLibrary("main")
+                System.load(requireNotNull(Os.getenv("TML_SERVER_CRYPTO")))
+                check(NativeCoreClr.nativeChdir(requireNotNull(Os.getenv("TML_ANDROID_GAME_ROOT"))) == 0)
+                // Before a client joins there is no socket disconnect to trigger tML's autoshutdown.
+                owner.linkToDeath({ NativeCoreClr.nativeSetEnv("TML_SERVER_OWNER_EXITED", "1") }, 0)
+                reply?.send(Process.myPid(), null)
+                Log.i(TAG, "Launching dedicated server in process ${Process.myPid()}")
+                NativeCoreClr.nativeLaunch(requireNotNull(Os.getenv("TML_SERVER_HOST")), args, requireNotNull(Os.getenv("DOTNET_ROOT")))
+            }.getOrElse {
+                Log.e(TAG, "Dedicated server failed", it)
+                reply?.send(-1, null)
+                1
+            }
+            stopSelf()
+            exitProcess(result)
+        }, "dedicated-server", GameRuntime.THREAD_STACK_BYTES)
+        thread.start()
+        return START_NOT_STICKY
+    }
+
+    companion object {
+        private const val TAG = "tMLPocketServer"
+        private val owner = Binder()
+
+        fun launch(context: Context, arguments: String): Int {
+            val json = JSONArray(arguments)
+            val args = Array(json.length()) { json.getString(it) }
+            val environment = Bundle()
+            // NativeCoreClr sets libc's environment after ART has cached System.getenv().
+            for (name in listOf("DOTNET_ROOT", "HOME", "TMPDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
+                "XDG_CACHE_HOME", "TML_ANDROID", "TML_ANDROID_CACHE", "TML_ANDROID_GAME_ROOT",
+                "TML_TMODLOADER_ASSEMBLY", "TML_ANDROID_CONTENT", "TML_ANDROID_TERRARIA_ROOT",
+                "TML_SERVER_HOST", "TML_SERVER_CRYPTO", "DOTNET_EnableDiagnostics",
+                "DOTNET_gcConcurrent", "DOTNET_TieredCompilation", "DOTNET_Thread_DefaultStackSize")) {
+                Os.getenv(name)?.let { environment.putString(name, it) }
+            }
+            environment.putString("TML_DEDICATED_SERVER", "1")
+            val ready = CountDownLatch(1)
+            val pid = AtomicInteger(-1)
+            val reply = object : ResultReceiver(null) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                    pid.set(resultCode)
+                    ready.countDown()
+                }
+            }
+            val request = Intent(context, DedicatedServerService::class.java)
+                .putExtra("args", args).putExtra("environment", environment).putExtra("reply", reply)
+                .putExtras(Bundle().apply { putBinder("owner", owner) })
+            context.startService(request)
+            if (!ready.await(20, TimeUnit.SECONDS)) {
+                context.stopService(request)
+                return -1
+            }
+            return pid.get()
+        }
+    }
+}

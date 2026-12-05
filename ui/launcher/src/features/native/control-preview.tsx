@@ -194,7 +194,7 @@ const controlLabel = (control: Control, t: ReturnType<typeof useTranslation>['t'
         ]
       : control.Kind === 2 || control.Kind === 'RadialMenu'
         ? '轮盘'
-        : ACTION_LABELS[enumIndex(control.Action, ACTIONS)],
+        : control.Kind === 4 || control.Kind === 'Touchpad' ? '触控板' : ACTION_LABELS[enumIndex(control.Action, ACTIONS)],
   );
 
 const actionGlyphs = [

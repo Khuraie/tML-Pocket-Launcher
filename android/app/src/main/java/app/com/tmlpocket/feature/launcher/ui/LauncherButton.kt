@@ -14,18 +14,33 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun LauncherButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-    selected: Boolean = false, highlighted: Boolean = false,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp,vertical = 5.dp), content: @Composable RowScope.() -> Unit) {
+internal fun LauncherButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    highlighted: Boolean = false,
+    cornerRadius: Dp? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
     val skin = LocalLauncherSkin.current
+    val liquid = skin == "liquid"
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .45f
     val input = remember { MutableInteractionSource() }
-    val down by input.collectIsPressedAsState()
-    val offset by animateFloatAsState(if (down && LocalLauncherMotion.current) 1f else 0f,tween(100),label = "button press")
+    val offsetState = if (liquid) null else run {
+        val down by input.collectIsPressedAsState()
+        animateFloatAsState(
+            if (down && LocalLauncherMotion.current) 1f else 0f,
+            tween(100),
+            label = "button press",
+        )
+    }
     val fill = when {
         highlighted && skin == "tml" -> if (dark) colors.primaryContainer else Color(0xffd3e0f5)
         selected -> colors.primaryContainer
@@ -33,18 +48,60 @@ internal fun LauncherButton(onClick: () -> Unit, modifier: Modifier = Modifier, 
         else -> colors.surface
     }
     val edge = if (selected) colors.primary else if (skin == "tml" && !dark) Color(0xff24365c) else colors.outline
-    val liquid = skin == "liquid"
-    val shape = if (liquid) androidx.compose.foundation.shape.CircleShape else MaterialTheme.shapes.small
-    Box(modifier.graphicsLayer { alpha = if (enabled) 1f else .5f; translationY = offset * 1.dp.toPx() }
-        .then(if(skin == "tml") Modifier.padding(bottom = 2.dp).background(edge.copy(alpha = .24f),shape).padding(bottom = 2.dp) else Modifier)
-        .clip(shape).then(if (skin == "liquid") Modifier.launcherGlass(GlassRole.Control,28.dp) else Modifier.background(fill))
-        .then(if (liquid && (selected || highlighted)) Modifier.background(if (highlighted) colors.primary.copy(alpha = .72f) else colors.primaryContainer, shape) else Modifier)
-        .border(if(selected && !liquid) 2.dp else 1.dp,edge.copy(alpha = if (liquid) .32f else 1f),shape)
-        .then(if (skin == "liquid" && enabled) Modifier.launcherGlassPress(28.dp) else Modifier)
-        .clickable(input,null,enabled,role = Role.Button,onClick = onClick),contentAlignment = Alignment.Center) {
-        Row(Modifier.heightIn(min = 46.dp).padding(contentPadding),verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            CompositionLocalProvider(LocalContentColor provides (if (liquid && highlighted) Color.White else LocalContentColor.current)) { content() }
+    val isCapsule = cornerRadius == null
+    val effectiveRadius = cornerRadius ?: 28.dp
+    val fallbackShape = MaterialTheme.shapes.small
+    val shape = remember(liquid, effectiveRadius, isCapsule, fallbackShape) {
+        if (liquid) glassShape(effectiveRadius, capsule = isCapsule) else fallbackShape
+    }
+    Box(
+        modifier
+            .graphicsLayer {
+                alpha = if (enabled) 1f else .5f
+                if (offsetState != null) translationY = offsetState.value * 1.dp.toPx()
+            }
+            .then(
+                if (skin == "tml")
+                    Modifier.padding(bottom = 2.dp).background(edge.copy(alpha = .24f), shape).padding(bottom = 2.dp)
+                else Modifier
+            )
+            .clip(shape)
+            .then(
+                if (liquid)
+                    Modifier.launcherGlass(
+                        if (selected) GlassRole.Selected else GlassRole.Control,
+                        effectiveRadius,
+                        capsule = isCapsule,
+                    )
+                else Modifier.background(fill)
+            )
+            .then(
+                if (liquid && (selected || highlighted))
+                    Modifier.background(
+                        if (highlighted) colors.primary.copy(alpha = .76f)
+                        else colors.primary.copy(alpha = if (dark) .22f else .14f),
+                        shape,
+                    )
+                else Modifier
+            )
+            .then(
+                if (!liquid) Modifier.border(if (selected) 2.dp else 1.dp, edge, shape)
+                else Modifier
+            )
+            .then(if (liquid && enabled) Modifier.launcherGlassPress(effectiveRadius, capsule = isCapsule) else Modifier)
+            .clickable(input, null, enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.heightIn(min = 46.dp).padding(contentPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            CompositionLocalProvider(
+                LocalContentColor provides (if (liquid && highlighted) Color.White else LocalContentColor.current)
+            ) {
+                content()
+            }
         }
     }
 }

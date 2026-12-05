@@ -8,6 +8,8 @@
     <MonoMod_ReallySkipCheckTargetRuntime>true</MonoMod_ReallySkipCheckTargetRuntime>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The editor loads Roslyn from the selected tModLoader installation. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" PrivateAssets="all" ExcludeAssets="runtime;analyzers" />
     <ProjectReference Include="../MobileLauncher.Bootstrap/MobileLauncher.Bootstrap.csproj" />
   </ItemGroup>
 </Project>

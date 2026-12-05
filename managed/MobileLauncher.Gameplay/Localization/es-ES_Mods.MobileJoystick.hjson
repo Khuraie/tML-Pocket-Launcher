@@ -1,0 +1,1031 @@
+{
+  "Configs": {
+    "MobileJoystickConfig": {
+      "DisplayName": "Ajustes de los controles móviles",
+      "Headers": {
+        "General": "General",
+        "Layout": "Disposición",
+        "Touch": "Entrada táctil",
+        "Text": "Texto"
+      },
+      "EnableMobileControls": {
+        "Label": "Activar los controles móviles",
+        "Tooltip": ""
+      },
+      "UseMobileInventory": {
+        "Label": "Inventario móvil",
+        "Tooltip": "Utilice el inventario móvil, la artesanía, el equipo, la vivienda y las páginas PvP. Los editores especiales nativos y la vista de extensión nativa permanecen disponibles."
+      },
+      "EnableTouchInput": {
+        "Label": "Entrada táctil habilitada",
+        "Tooltip": ""
+      },
+      "EnableMouseFallback": {
+        "Label": "Usar el ratón como alternativa",
+        "Tooltip": ""
+      },
+      "EnablePinchZoom": {
+        "Label": "Pulsera para ampliar",
+        "Tooltip": "Difundir o pellizcar dos dedos en la vista del juego para acercarse o salir."
+      },
+      "HideGameControls": {
+        "Label": "Ocultar los controles del juego",
+        "Tooltip": "Ocultar joysticks, barra caliente y botones de juego. Un control personalizado puede mostrarlos otra vez."
+      },
+      "AutoHideControlsForKeyboardMouse": {
+        "Label": "Controles táctiles automáticos para teclado &amp; ratón",
+        "Tooltip": "Ocultar automáticamente los controles táctiles virtuales y utilizar la interfaz de usuario del escritorio cuando un teclado físico o el ratón está activo. Pulse la pantalla para restaurar los controles táctiles."
+      },
+      "HotbarOrientation": {
+        "Label": "Orientación en la barra caliente",
+        "Tooltip": "Elija una barra de dos columnas verticales o horizontal de una sola hoja."
+      },
+      "JoystickUpJumps": {
+        "Label": "Empuje el joystick para saltar",
+        "Tooltip": ""
+      },
+      "ShowTopButtons": {
+        "Label": "Mostrar los botones principales",
+        "Tooltip": ""
+      },
+      "ShowModHotkeyWheel": {
+        "Label": "Menú radial de atajos de mods",
+        "Tooltip": "Mostrar una rueda radial rápida de 4 vías para teclas superiores mod (Rage, Adrenaline, Dash, Relocator) cuando se cargan los módulos con llaveros."
+      },
+      "UseMobileMinimap": {
+        "Label": "Minimapa móvil",
+        "Tooltip": "Utilice un minimapa de paisaje compacto mientras que los controles móviles están activos."
+      },
+      "ControlScale": {
+        "Label": "Escala de control",
+        "Tooltip": ""
+      },
+      "Opacity": {
+        "Label": "Opacidad",
+        "Tooltip": ""
+      },
+      "EdgePadding": {
+        "Label": "margen de seguridad izquierdo/derecho",
+        "Tooltip": ""
+      },
+      "JoystickDeadzone": {
+        "Label": "Zona muerta del joystick",
+        "Tooltip": ""
+      },
+      "AimDistance": {
+        "Label": "Apuntar distancia",
+        "Tooltip": ""
+      },
+      "LeftStickOffsetX": {
+        "Label": "Ataque izquierdo del palillo X",
+        "Tooltip": ""
+      },
+      "LeftStickOffsetY": {
+        "Label": "Stick izquierdo Offset Y",
+        "Tooltip": ""
+      },
+      "RightStickOffsetX": {
+        "Label": "Directo Stick Offset X",
+        "Tooltip": ""
+      },
+      "RightStickOffsetY": {
+        "Label": "Directo Stick Offset Y",
+        "Tooltip": ""
+      },
+      "ControlLayout": {
+        "Label": "Disposición de los controles",
+        "Tooltip": ""
+      },
+      "ActiveCustomPresetIndex": {
+        "Label": "Índice de Prestaciones Aduanas Activas",
+        "Tooltip": ""
+      },
+      "CustomPresets": {
+        "Label": "Prestaciones personalizadas",
+        "Tooltip": ""
+      },
+      "QuickStackToNearbyChests": {
+        "Label": "Ataque rápido a los pechos cercanos",
+        "Tooltip": ""
+      },
+      "UIFontScale": {
+        "Label": "Escala de la fuente de la interfaz",
+        "Tooltip": ""
+      },
+      "CursorSensitivity": {
+        "Label": "Sensibilidad del cursor",
+        "Tooltip": "Ajustar el movimiento del cursor al arrastrar el palo de objetivo o rueda de interacción, sin redimensionar la rueda."
+      },
+      "CursorOpacity": {
+        "Label": "Opacidad del cursor",
+        "Tooltip": "Establece reticle táctil y visibilidad de la cuadrícula de precisión independientemente de la opacidad del control."
+      },
+      "InterfaceLayout": {
+        "Label": "Disposición de la interfaz",
+        "Tooltip": ""
+      },
+      "AimReticleSize": {
+        "Label": "Apunte Reticle Tamaño",
+        "Tooltip": ""
+      },
+      "AimCrosshairSize": {
+        "Label": "Aim Crosshair Tamaño",
+        "Tooltip": ""
+      }
+    },
+    "MobileControlLayoutMode": {
+      "Tooltip": "",
+      "Simple": {
+        "Label": "Simple",
+        "Tooltip": ""
+      },
+      "Advanced": {
+        "Label": "Avances",
+        "Tooltip": ""
+      },
+      "Custom": {
+        "Label": "Aduanas",
+        "Tooltip": ""
+      }
+    },
+    "MobileCustomPreset": {
+      "Tooltip": "",
+      "Name": {
+        "Label": "Nombre",
+        "Tooltip": ""
+      },
+      "Controls": {
+        "Label": "Controles",
+        "Tooltip": ""
+      }
+    },
+    "MobileCustomControl": {
+      "Tooltip": "",
+      "Id": {
+        "Label": "Id",
+        "Tooltip": ""
+      },
+      "Kind": {
+        "Label": "Tipo",
+        "Tooltip": ""
+      },
+      "JoystickRole": {
+        "Label": "Función de joystick",
+        "Tooltip": ""
+      },
+      "Action": {
+        "Label": "Medida",
+        "Tooltip": ""
+      },
+      "TextureName": {
+        "Label": "Nombre de la textura",
+        "Tooltip": ""
+      },
+      "X": {
+        "Label": "X",
+        "Tooltip": ""
+      },
+      "Y": {
+        "Label": "Y...",
+        "Tooltip": ""
+      },
+      "Size": {
+        "Label": "Tamaño",
+        "Tooltip": ""
+      },
+      "Multitouch": {
+        "Label": "Multitáctil",
+        "Tooltip": ""
+      },
+      "RadialActions": {
+        "Label": "Acciones del menú radial",
+        "Tooltip": ""
+      },
+      "RadialModKeybinds": {
+        "Tooltip": "",
+        "Label": "Atajos de mods en el menú radial"
+      },
+      "ModKeybind": {
+        "Tooltip": "",
+        "Label": "Atajo del mod"
+      },
+      "Launcher": {
+        "Label": "Lanzador",
+        "Tooltip": ""
+      },
+      "KeyboardKey": {
+        "Label": "Teclado de teclado",
+        "Tooltip": ""
+      },
+      "RadialKeyboardKeys": {
+        "Label": "Llaves de teclado radial",
+        "Tooltip": ""
+      }
+    },
+    "MobileCustomControlKind": {
+      "Tooltip": "",
+      "Joystick": {
+        "Label": "Joystick",
+        "Tooltip": ""
+      },
+      "Button": {
+        "Label": "Botón",
+        "Tooltip": ""
+      },
+      "RadialMenu": {
+        "Label": "Menú radial",
+        "Tooltip": ""
+      },
+      "DPad": {
+        "Label": "Cruceta",
+        "Tooltip": ""
+      },
+      "Touchpad": {
+        "Label": "Panel táctil",
+        "Tooltip": ""
+      },
+      "Mousewheel": {
+        "Label": "Rueda del ratón",
+        "Tooltip": ""
+      },
+      "Text": {
+        "Label": "Texto",
+        "Tooltip": ""
+      }
+    },
+    "MobileJoystickRole": {
+      "Tooltip": "",
+      "Move": {
+        "Label": "Muévanse",
+        "Tooltip": ""
+      },
+      "Aim": {
+        "Label": "Apuntar",
+        "Tooltip": ""
+      },
+      "Unbound": {
+        "Tooltip": "",
+        "Label": "Sin límites"
+      },
+      "Grapple": {
+        "Tooltip": "",
+        "Label": "Gancho"
+      }
+    },
+    "MobileControlAction": {
+      "Tooltip": "",
+      "Jump": {
+        "Label": "Salto",
+        "Tooltip": ""
+      },
+      "Grapple": {
+        "Label": "Gancho",
+        "Tooltip": ""
+      },
+      "Heal": {
+        "Label": "Cura",
+        "Tooltip": ""
+      },
+      "Mana": {
+        "Label": "Maná",
+        "Tooltip": ""
+      },
+      "Buff": {
+        "Label": "Mejora",
+        "Tooltip": ""
+      },
+      "Mount": {
+        "Label": "Monte",
+        "Tooltip": ""
+      },
+      "SmartInteract": {
+        "Label": "Interacto inteligente",
+        "Tooltip": ""
+      },
+      "SmartCursor": {
+        "Label": "Cursor inteligente",
+        "Tooltip": ""
+      },
+      "AimModeToggle": {
+        "Label": "Modo objetivo Toggle",
+        "Tooltip": "Pulse para cambiar el clic izquierdo/derecha. Doble punción para apuntar solamente. Pulse de nuevo para restaurar el modo de clic anterior."
+      },
+      "TargetLockToggle": {
+        "Label": "Meta Lock Toggle",
+        "Tooltip": ""
+      },
+      "Interact": {
+        "Label": "Ratón derecho Haga clic",
+        "Tooltip": ""
+      },
+      "UseItem": {
+        "Label": "Usar objeto",
+        "Tooltip": ""
+      },
+      "Inventory": {
+        "Label": "Inventario",
+        "Tooltip": ""
+      },
+      "Map": {
+        "Label": "Mapa",
+        "Tooltip": ""
+      },
+      "MapStyle": {
+        "Label": "Mapa Estilo",
+        "Tooltip": ""
+      },
+      "Settings": {
+        "Label": "Configuración",
+        "Tooltip": ""
+      },
+      "Chat": {
+        "Label": "Chat",
+        "Tooltip": ""
+      },
+      "ZoomIn": {
+        "Label": "Acercar",
+        "Tooltip": ""
+      },
+      "ZoomOut": {
+        "Label": "Alejar",
+        "Tooltip": ""
+      },
+      "Zoom": {
+        "Label": "Zoom",
+        "Tooltip": ""
+      },
+      "QuickPotions": {
+        "Label": "Pociones rápidas",
+        "Tooltip": ""
+      },
+      "RadialMenu": {
+        "Label": "Menú radial",
+        "Tooltip": ""
+      },
+      "Unbound": {
+        "Label": "Sin límites",
+        "Tooltip": ""
+      },
+      "SwapUseInteract": {
+        "Label": "Interacción de uso del swap",
+        "Tooltip": ""
+      },
+      "CycleUseProfile": {
+        "Label": "Perfil de uso del ciclo",
+        "Tooltip": ""
+      },
+      "QuickMount": {
+        "Label": "Montaje rápido",
+        "Tooltip": ""
+      },
+      "AutoSelect": {
+        "Label": "Auto Seleccionar",
+        "Tooltip": ""
+      },
+      "Loadout1": {
+        "Label": "Conjunto 1",
+        "Tooltip": ""
+      },
+      "Loadout2": {
+        "Label": "Conjunto 2",
+        "Tooltip": ""
+      },
+      "Loadout3": {
+        "Label": "Conjunto 3",
+        "Tooltip": ""
+      },
+      "SwitchLoadout": {
+        "Label": "Cambiar de conjunto",
+        "Tooltip": ""
+      },
+      "ModKeybind": {
+        "Tooltip": "",
+        "Label": "Atajo del mod"
+      },
+      "LauncherControl": {
+        "Label": "Control de lanzadores",
+        "Tooltip": ""
+      },
+      "KeyboardKey": {
+        "Label": "Teclado de teclado",
+        "Tooltip": ""
+      },
+      "MapAlphaCycle": {
+        "Label": "Mapa del Ciclo Estilo",
+        "Tooltip": "Ciclo minimap apagado, enmarcado y transparente los modos de superposición."
+      },
+      "ToggleGameControls": {
+        "Label": "Controles de juegos de Toggle",
+        "Tooltip": ""
+      }
+    },
+    "MobileInterfaceLayoutProfile": {
+      "Tooltip": "",
+      "FormatVersion": {
+        "Label": "Versión de formato",
+        "Tooltip": ""
+      },
+      "Regions": {
+        "Label": "Regiones",
+        "Tooltip": ""
+      }
+    },
+    "MobileLauncherControl": {
+      "Tooltip": "",
+      "Data": {
+        "Label": "Datos",
+        "Tooltip": ""
+      },
+      "Assets": {
+        "Label": "Activos",
+        "Tooltip": ""
+      }
+    },
+    "MobileHotbarOrientation": {
+      "Tooltip": "",
+      "Vertical": {
+        "Label": "Vertical",
+        "Tooltip": ""
+      },
+      "Horizontal": {
+        "Label": "Horizontal",
+        "Tooltip": ""
+      }
+    }
+  },
+  "UI": {
+    "FargoMode": "Modo",
+    "FargoAttributes": "Efectos",
+    "FargoSkillMenu": "Habilidades activas",
+    "ControlCircle": "Círculo",
+    "ControlRectangle": "Rectángulo",
+    "StickCapSize": "Gorra de palo",
+    "DefaultLayoutName": "Diseño predeterminado",
+    "CalamityLayoutName": "Diseño compacto de Calamidad",
+    "PlayerLayoutName": "Diseño hecho por el jugador",
+    "FieldLabel": "{0}:",
+    "LauncherControl": "Control de arranque",
+    "MapAlphaCycle": "Ciclo de mapa estilo",
+    "CalamityRage": "Calamidad · Rage",
+    "CalamityAdrenaline": "Calamidad · Adrenalina",
+    "CalamityStealth": "Calamidad · Stealth",
+    "CalamityCharge": "Calamidad · Carga",
+    "PackArchiveTooLarge": "El paquete de distribución ZIP es demasiado grande.",
+    "PackTooManyFiles": "El paquete de distribución contiene demasiados archivos.",
+    "PackInvalidPath": "Camino inválido en el paquete de distribución.",
+    "PackExtractedSize": "El paquete de distribución extraído supera el límite de tamaño.",
+    "PackDuplicateFile": "Duplicar nombre de archivo en el paquete de distribución.",
+    "PackManifestCount": "El paquete de distribución debe contener exactamente un manifiesto.json.",
+    "PackMissingFile": "Desaparecido o sobredimensionado archivo del paquete de distribución: {0}",
+    "PackInvalidLength": "Longitud del archivo de la distribución inválida.",
+    "PackTrailingJson": "Datos sobrantes al final del JSON",
+    "PackJsonSize": "El paquete de control JSON es demasiado grande",
+    "PackUnsupportedVersion": "Versión de diseño sin soporte: {0}",
+    "PackControlCount": "Controles previstos 1–256",
+    "PackInvalidControl": "Control inválido",
+    "PackInvalidPosition": "Posición de control inválido",
+    "PackNoSupportedControls": "El diseño no contiene controles compatibles",
+    "PackOversizedFile": "Archivo demasiado grande: {0}",
+    "AutoTrashButton": "Papelera automática",
+    "AutoTrash": "Arrastre a una ranura reciente para auto-trash. Pulse para recuperar.",
+    "AutoTrashRecent": "Basura reciente",
+    "AutoTrashRules": "Tipos bloqueados",
+    "RecipeBrowserPanel": "Navegador de recetas · Panel principal",
+    "RecipeBrowserFavorites": "Recipe Browser · Favoritos",
+    "GuideQuery": "Consulta",
+    "RequiredCraftingStation": "Estación de arte: {0}",
+    "PlaceGuideQueryItem": "Coloque un artículo en la ranura Guía para ver recetas que lo utilizan.",
+    "SwitchToCrafting": "Query → Artesanía",
+    "SwitchToGuideQuery": "Artesanía → Consulta de guía",
+    "PackNextSources": "Siguiente página de archivos fuente",
+    "PackUnboundKey": "{0} no tiene ninguna acción en las ligaduras actuales del cliente.",
+    "LauncherRecordKey": "Grabar tecla teclado",
+    "LauncherPressKey": "Presione una tecla de teclado...",
+    "LauncherLayerNormal": "Normal",
+    "LauncherLayerPressed": "Presionado",
+    "LauncherLayerToggled": "Activado",
+    "LauncherLayerDisabled": "Discapacitados",
+    "LauncherLayerBackground": "Antecedentes",
+    "LauncherLayerKnob": "Pomo",
+    "LauncherLayerBackgroundPressed": "Antecedentes prensados",
+    "LauncherLayerKnobPressed": "Cangrejo prensado",
+    "LauncherLayerExpanded": "Antecedentes ampliados",
+    "LauncherLayerSector": "Sector",
+    "LauncherLayerSectorSelected": "Sector seleccionado",
+    "LauncherLayerIndicator": "Indicador táctil",
+    "LauncherControlPacks": "Paquetes de control del lanzador",
+    "PackOpenFolder": "Carpeta de control abierto",
+    "PackRefresh": "Lista de fuentes de reserva",
+    "PackSource": "Paquete de control (.ralpack, .zip) o diseño JSON",
+    "PackNoSources": "Coloque un archivo .ralpack, .zip o diseño JSON en la carpeta primero",
+    "PackTarget": "Preset para reemplazar",
+    "PackPreview": "Comprobar compatibilidad",
+    "PackReport": "Informe de compatibilidad abierto",
+    "PackImportReplace": "Reemplazar preset y habilitar",
+    "PackSummary": "{0} controles, {1} advertencias",
+    "PackImported": "Importado en preset {0}",
+    "PackFailed": "La operación del paquete de control falló",
+    "PackPassThroughWarning": "El paso a través del toque mundial está deshabilitado para evitar la entrada duplicada.",
+    "Save": "Guardar",
+    "Accessories": "Accesorios",
+    "Achievements": "Logros",
+    "Add": "Añadir",
+    "Advanced": "Avances",
+    "Aim": "Apuntar",
+    "AimAndUse": "Objetivo y uso",
+    "MouseLeftClick": "Haga clic izquierdo",
+    "MouseRightClick": "Haga clic derecho",
+    "MouseMiddleClick": "Botón del ratón medio",
+    "MouseLeftAndRightClick": "Botones izquierdo + derecho del ratón",
+    "MouseAimOnly": "Objetivo sólo",
+    "AimDistance": "Apunte la distancia",
+    "AimMode": "Modo de Objetivos",
+    "AimOnly": "Objetivo sólo",
+    "All": "Todo",
+    "AllInputs": "Todas las entradas",
+    "Ambient": "Ambiental",
+    "Ammo": "Munición",
+    "Apply": "Aplicar",
+    "Armor": "Armadura",
+    "Audio": "Audio",
+    "AudioHeading": "Audio",
+    "Auto": "Auto",
+    "AutoSelect": "Auto Seleccionar",
+    "Autofire": "Disparo automático",
+    "AutopauseWithInventory": "Autopausa con inventario",
+    "Autosave": "Guardado automático",
+    "Back": "Volver",
+    "Background": "Antecedentes",
+    "BasicActions": "Acciones básicas",
+    "FullKeyboard": "teclado completo",
+    "Bestiary": "Bestiario",
+    "BlockSwap": "Cambio de bloques",
+    "Blocks": "Bloqueos",
+    "BloodAndGore": "Sangre y gore",
+    "BorderHue": "Hueca de frontera",
+    "BorderLightness": "Ligereza fronteriza",
+    "BorderOpacity": "Opacidad fronteriza",
+    "BorderSaturation": "Saturación fronteriza",
+    "BossBarStyle": "Estilo de la barra jefe",
+    "BossHealthText": "Texto de salud del jefe",
+    "Brightness": "Brillante",
+    "BuildingGrid": "Cuadrícula de edificios",
+    "Button": "Botón",
+    "Buy": "Comprar",
+    "Cancel": "Cancelar",
+    "CancelSplit": "Cancelación",
+    "CharacterJourney": "Viaje",
+    "CharacterVoicesAreUnavailableInThisVersion": "Las voces de carácter no están disponibles en esta versión",
+    "Chat": "Chat",
+    "Chest": "Cofre",
+    "ChooseAction": "Elija la acción",
+    "ChooseTexture": "Elegir textura",
+    "Classic": "Clásico",
+    "Close": "Cerrar",
+    "CloseShop": "Tienda cercana",
+    "Coins": "Monedas",
+    "CoinsAndAmmo": "Monedas y municiones",
+    "ColorHue": "Tono",
+    "ColorSaturation": "Saturación",
+    "Connect": "Conectar",
+    "Consumables": "Consumibles",
+    "Container": "Contenedor",
+    "ControlOpacity": "Control de opacidad",
+    "ControlSize": "Tamaño de control",
+    "Controls": "Controles",
+    "CopyToPreset": "Copiado para preestablecido",
+    "Corruption": "Corrupción",
+    "Craft": "Fabricar",
+    "Crafting": "Formación",
+    "CraftingArea": "Formación",
+    "CraftingIsProvidedByTheNativeInterface": "La preparación es proporcionada por la interfaz nativa",
+    "Create": "Crear",
+    "CreateASaveToStart": "Crear un ahorro para empezar",
+    "CreatedOn": "Creado: {0}",
+    "Crimson": "Carmesí",
+    "CrossPlatform": "Multiplataforma:",
+    "CrosshairSize": "Tamaño de Crosshair",
+    "CursorAndBorderColors": "Colores de cursor y frontera",
+    "CursorColors": "Colores del cursor",
+    "CursorHue": "Tono del cursor",
+    "CursorLightness": "Ligereza del cursor",
+    "CursorOpacity": "Cursor opacidad",
+    "CursorSaturation": "Saturación del cursor",
+    "CursorSensitivity": "Sensibilidad del cursor",
+    "PinchZoom": "Pulsera para ampliar",
+    "Custom": "Aduanas",
+    "CustomFirst": "Personal de aduana 1",
+    "CustomMode": "Modo personalizado",
+    "CustomPresetName": "Personalizado {0}",
+    "MobileDefaultPresetTarget": "Por defectos móviles (salvado a preset {0})",
+    "CycleUseProfile": "Perfil de uso del ciclo",
+    "Defaults": "Valores predeterminados",
+    "DeleteControl": "Eliminar el control",
+    "DepositAll": "Depósito de todos",
+    "Difficulty": "Dificultad",
+    "DisableQuickStackToNearbyChests": "Desactivar la pila rápida a los pechos cercanos",
+    "Disabled": "Fuera.",
+    "Discard": "Divulgación",
+    "DisplayConditionsNotMet": " (No se cumplen las condiciones de juego)",
+    "EdgePadding": "Margen del borde",
+    "Edit": "Editar",
+    "Edit3": "Edita...",
+    "EditEllipsis": "Edita...",
+    "Emotes": "Emociones",
+    "EnableMap": "Mapa habilitado",
+    "EnableQuickStackToNearbyChests": "Permite una pila rápida a los pechos cercanos",
+    "Enabled": "Activado",
+    "EnterAValidIPAddressOrHostName": "Introduzca una dirección IP válida o nombre de host.",
+    "EnterYourName": "Ingrese su nombre...",
+    "Equip": "Equipar",
+    "Unequip": "Desequipar",
+    "EquipmentVisibility": "Visión del equipo",
+    "Equipment": "Equipo",
+    "Dyes": "Tintes",
+    "EquipmentAndLoadouts": "Equipo y cargas",
+    "Evil": "Mal",
+    "Expert": "Experto",
+    "ExtraSlotsPrefix": "Tragamonedas adicionales ",
+    "Eyes": "Ojos",
+    "Favorite": "Favorito",
+    "FrameSkip": "Salto de fotogramas",
+    "Free": "Gratis",
+    "Fullscreen": "Pantalla completa",
+    "Furniture": "Mobiliario",
+    "GameControls": "Controles de juego",
+    "GameControlsHidden": "Controles de juego ocultos",
+    "GameControlsShown": "Controles de juego mostrados",
+    "GameZoom": "Zoom",
+    "General": "General",
+    "Grapple": "Gancho",
+    "GrappleAim": "Objetivo de grapa",
+    "Hair": "Cabello",
+    "HairColor": "Color de pelo",
+    "Hardcore": "Hardcore",
+    "HealthAndManaStyle": "Estilo de salud y maná",
+    "HeatDistortion": "Deformación del calor",
+    "HiddenSuffix": " (hidden)",
+    "InfoPhoneEmpty": "No hay pantallas de información activa",
+    "InfoPhoneButton": "Celular",
+    "Hide": "Escóndete",
+    "HideGameControls": "Ocultar los controles del juego",
+    "AutoHideControlsForKeyboardMouse": "Controles táctiles automáticos (KBM)",
+    "High": "Alto",
+    "HighlightNewItems": "Nuevos elementos",
+    "Hold": "Espera.",
+    "Host": "Anfitrión",
+    "HostLaunchFailedSeeTheLog": "El lanzamiento de un anfitrión falló.",
+    "Hotbar": "Barra de acceso rápido",
+    "HotbarOrientation": "Orientación en la barra caliente",
+    "MobileMinimap": "Minimapa móvil",
+    "Horizontal": "Horizontal",
+    "Housing": "Vivienda",
+    "HoverControl": "Control de palanca",
+    "IPAddress": "Dirección IP:",
+    "Interact": "Interacción",
+    "Interface": "Interfaz",
+    "GameLanguage": "Lenguaje del juego",
+    "InterfaceLayoutCouldNotBeSavedCheckFilePermissionsAndRetry": "No se puede guardar el diseño de la interfaz. Compruebe los permisos y reingrese del archivo.",
+    "OutsideInventory": "HUD",
+    "InsideInventory": "Inventario",
+    "GameMainMenu": "Título",
+    "LayoutHousing": "Vivienda",
+    "LayoutPvp": "Equipo / PvP",
+    "LayoutContainer": "Cofre",
+    "LayoutShop": "Tienda",
+    "LayoutReforge": "Reforjar",
+    "LayoutStackSplit": "Dividir pila",
+    "LayoutLife": "Vida",
+    "LayoutMana": "Maná",
+    "LayoutBuffs": "Mejoras",
+    "LayoutChat": "Chat",
+    "LayoutEmotes": "Emociones",
+    "LayoutMinimap": "Minimapa",
+    "LayoutInfoDisplays": "Pantallas de información",
+    "LayoutPerformanceHud": "Rendimiento y ejecución",
+    "LayoutTitleSinglePlayer": "Jugador único",
+    "LayoutTitleMultiplayer": "Multijugador",
+    "LayoutTitleAchievements": "Logros",
+    "LayoutTitleWorkshop": "Steam Workshop",
+    "LayoutTitleSettings": "Configuración",
+    "LayoutTitleCredits": "Créditos",
+    "LayoutTitleExit": "Salir",
+    "LayoutCharacterSelect": "Selección de caracteres",
+    "LayoutWorldSelect": "Selección mundial",
+    "LayoutMultiplayerBrowser": "Servidor navegador",
+    "LayoutCharacterCreate": "Creación de caracteres",
+    "LayoutWorldCreate": "Creación mundial",
+    "LayoutPauseMenu": "Menú de pausa",
+    "LayoutSettingsMenu": "Panel de configuración",
+    "LayoutNpcDialog": "Diálogo NPC",
+    "MoreControlProperties": "Más propiedades",
+    "InterfaceLayoutEditor": "Editor de diseño de interfaz",
+    "InvasionProgress": "Progresos en la invasión",
+    "Inventory": "Inventario",
+    "InventoryControls": "Controles de inventario",
+    "InventorySlots": "Inventario",
+    "ToggleGameControls": "Ocultar / mostrar los controles del juego",
+    "Invite": "Invitar",
+    "InviteFriends": "Invitar amigos",
+    "InviteOnly": "Invitar sólo",
+    "InviteOnlyRequiresSteamNetworking": "Solo para invitados se necesita Steam networking.",
+    "ItemGrid": "Cuadrícula de elementos",
+    "ItemNames": "Nombres de los artículos",
+    "Join": "Únete",
+    "Journey": "Viaje",
+    "Joystick": "Joystick",
+    "JoystickRole": "Función de joystick",
+    "Jump": "Salto",
+    "KeyBindings": "Llaves clave",
+    "LabelSeparator": ": ",
+    "Large": "Grande",
+    "LeftStickUpToJump": "Seguido izquierdo arriba para saltar",
+    "LightingMode": "Modo de iluminación",
+    "Loadout1": "Conjunto 1",
+    "Loadout2": "Conjunto 2",
+    "Loadout3": "Conjunto 3",
+    "Local": "Local",
+    "Lock": "Cerradura",
+    "LockCalamityMeters": "Cierre los metros de calamidad",
+    "LootAll": "Arreglos",
+    "Low": "Baja",
+    "Map": "Mapa",
+    "MapStyle": "Mapa Estilo",
+    "Master": "Maestro",
+    "Materials": "Materiales",
+    "MaxPlayers": "Jugadores máximos:",
+    "Medium": "Mediana",
+    "Mediumcore": "Mediumcore",
+    "Menu": "Menú",
+    "MinimapScale": "Escala de minimapa",
+    "MobileCrossPlatformSessionsAreUnavailableInTModLoader": "Las sesiones multiplataforma móvil no están disponibles en tModLoader.",
+    "Mod": "Mod",
+    "ModConfiguration": "Configuración Mod",
+    "ModConfigurationAllMods": "Configuración Mod (todos los mods)",
+    "ModKeybind": "Atajo del mod",
+    "ModHotkeyWheel": "Menú radial de atajos de mods",
+    "ModKeybinds": "Atajos de mods",
+    "ModUI": "Interfaz de mods",
+    "HideLayoutToolbar": "Ocultar barra de herramientas",
+    "ShowLayoutToolbar": "Mostrar barra de herramientas",
+    "CalamityDifficulty": "Calamity · Dificultad",
+    "CalamityFlightBar": "Calamidad · Tiempo de vuelo",
+    "ModdedEquipmentExtensionsAreUnavailable": "Las extensiones de equipo modificadas no están disponibles",
+    "MouseTouchSimulation": "simulación de tacto ratón",
+    "SingleTapLeftClick": "Grifo único como clic izquierdo",
+    "ShowMouseCursor": "Mostrar cursor del ratón (modo trackpad)",
+    "TogglePointerMode": "Interruptor entre el tacto y el ratón",
+    "DirectTouchMode": "Modo de pantalla táctil",
+    "TrackpadMode": "Modo de ratón",
+    "ShowKeyboard": "Mostrar teclado",
+    "PreviousHotbarSlot": "anterior hotbar ranura",
+    "NextHotbarSlot": "Siguiente hotbar ranura",
+    "PerformanceDisplay": "Visualización de rendimiento",
+    "PerformanceMean": "Tiempo del marco de Avg",
+    "PerformanceWorst": "Marco más bajo",
+    "PerformanceResolution": "Resolución de renderizado",
+    "PerformanceManagedMemory": "Comprobación gestionada",
+    "Move": "Muévanse",
+    "MoveOnly": "Muévete.",
+    "Multiplayer": "Multijugador",
+    "MultitouchLabel": "Multitáctil:",
+    "ShowInInventory": "Mostrar cuando el inventario está abierto",
+    "Music": "Música",
+    "Name": "Nombre",
+    "NativeMinimapBorder": "Frontera de minimapa nativa",
+    "New": "Nuevo",
+    "NewPlayer": "Nuevo jugador",
+    "NewWorld": "Nuevo Mundo",
+    "NoCompatibleExternalModUIIsAvailable": "No está disponible ningún mod UI externo compatible.",
+    "OpenModPanelForLayoutPreview": "Abra un panel mod para prever su diseño aquí.",
+    "InventoryArtwork": "Texturas de inventario",
+    "InventoryEditElements": "Elementos",
+    "InventoryEditGroups": "Grupos",
+    "InventoryLeftPanel": "Inventario de la izquierda",
+    "InventoryRightPanel": "Artesanía/equipos adecuados",
+    "InventoryElementSlot": "Tragamonedas",
+    "InventoryCraftCategories": "Filtros de receta",
+    "InventoryElementPage": "Página de inventario",
+    "InventoryClearSearch": "Búsqueda clara",
+    "InventoryPreviousPage": "Página anterior",
+    "InventoryNextPage": "Página siguiente",
+    "InventorySplitInput": "Fuente",
+    "InventorySplitOutput": "Dividir pila",
+    "InventoryElementTexture": "PNG del elemento",
+    "ResetInventoryElement": "Elemento de reajuste",
+    "ChooseInventoryPng": "Elija PNG",
+    "ResetInventoryPng": "Reiniciar la textura",
+    "InventoryPngLimits": "PNG hasta 256×256, 128 KiB",
+    "InvArtBag": "Bolsa",
+    "InvArtBlockSwapOff": "Cierre del bloque",
+    "InvArtBlockSwapOn": "Cierre de bloque en",
+    "InvArtCategory0": "Apariencia",
+    "InvArtCategory1": "Mobiliario",
+    "InvArtCategory10": "Armas",
+    "InvArtCategory11": "Armadura",
+    "InvArtCategory2": "Equipo",
+    "InvArtCategory3": "Consumibles",
+    "InvArtCategory4": "Materiales",
+    "InvArtCategory5": "Herramientas",
+    "InvArtCategory6": "Bloqueos",
+    "InvArtCategory7": "Miscelánea",
+    "InvArtCategory8": "Accesorios",
+    "InvArtCategory9": "Todo",
+    "InvArtCraft": "Fabricar",
+    "InvArtCraftEmpty": "Casilla de fabricación vacía",
+    "InvArtDefense": "Defensa",
+    "InvArtDeposit": "Depósito",
+    "InvArtEmptyAccessory": "Accesorio vacío",
+    "InvArtEmptyAmmo": "Munición vacía",
+    "InvArtEmptyBody": "Torso vacío",
+    "InvArtEmptyCoin": "Casilla de monedas vacía",
+    "InvArtEmptyDye": "Tinte vacío",
+    "InvArtEmptyGrapple": "Grapple vacío",
+    "InvArtEmptyHead": "Cabeza vacía",
+    "InvArtEmptyLegs": "Piernas vacías",
+    "InvArtEmptyLightPet": "Mascotas de luz vacías",
+    "InvArtEmptyMinecart": "Vagoneta vacía",
+    "InvArtEmptyMount": "Montaje vacío",
+    "InvArtEmptyPet": "Mascota vacía",
+    "InvArtEmptyVanityAccessory": "Accesorio de apariencia vacío",
+    "InvArtEmptyVanityBody": "Torso de apariencia vacío",
+    "InvArtEmptyVanityHead": "Cabeza de apariencia vacía",
+    "InvArtEmptyVanityLegs": "Leges de Vanidad Vacío",
+    "InvArtEquipment": "Equipo",
+    "InvArtFavorite": "Favorito",
+    "InvArtGrid": "Cuadrícula",
+    "InvArtHouse": "Vivienda",
+    "InvArtInventorySort": "Inventario Ordenar",
+    "InvArtLoadout": "Conjunto",
+    "InvArtLoot": "Lotería",
+    "InvArtPvp": "JcJ",
+    "InvArtQuickStack": "Apilar rápidamente",
+    "InvArtQuickStackCurrent": "Corriente rápida de Stack",
+    "InvArtQuickStackNearby": "Estanque rápido cerca",
+    "InvArtRestock": "Reabastecer",
+    "InvArtRuler": "Regla",
+    "InvArtSearch": "Buscar",
+    "InvArtSettings": "Configuración",
+    "InvArtSliderKnob": "Pomo del deslizador",
+    "InvArtSliderTrack": "Guía del deslizador",
+    "InvArtSlot": "Ranura",
+    "InvArtSlotFavorite": "Ranura Favorita",
+    "InvArtSlotFavoriteSelected": "Ranura Favorita Seleccionada",
+    "InvArtSlotGreen": "Ranura Verde",
+    "InvArtSlotNew": "Ranura nueva",
+    "InvArtSlotOccupied": "Ranura ocupada",
+    "InvArtSlotPink": "Ranura rosa",
+    "InvArtSlotPurple": "Ranura púrpura",
+    "InvArtSlotSelected": "Ranura seleccionada",
+    "InvArtSlotShop": "Casilla de la tienda",
+    "InvArtSlotTeal": "Teal de Ranura",
+    "InvArtSort": "Ordenar",
+    "InvArtSplit": "Dividir",
+    "InvArtTabSelected": "Pestaña seleccionada",
+    "InvArtTool": "Herramienta",
+    "InvArtToolOutline": "Objetivo de la herramienta",
+    "InvArtToolSelected": "Herramienta seleccionada",
+    "InvArtTrash": "Papelera",
+    "InvArtUnfavorite": "Desfavorite",
+    "InvArtVisibilityOff": "Visibilidad Off",
+    "InvArtVisibilityOn": "Visibilidad sobre",
+    "ModUiConflictLegend": "Rojo: solapa Púrpura: vista previa solamente Azul: mod editable UI",
+    "BossChecklistLogButton": "Botón de registro del jefe",
+    "NoEditableModUi": "No hay interfaces de mods que se puedan editar",
+    "NoCompatibleModUI": "No hay interfaces de mods compatibles",
+    "NoMatchingRecipes": "No hay recetas que coincidan",
+    "NoModKeybindsAreLoaded": "No hay atajos de mods cargados",
+    "NoSavedSessionsTapAdd": "Sin sesiones guardadas. Pulsa Añadir",
+    "NoValue": "No valor",
+    "None": "Ninguno",
+    "Normal": "Clásico",
+    "Off": "Fuera.",
+    "On": "Activado",
+    "Opacity": "Opacidad",
+    "OpaqueTooltips": "Extremidades de herramientas opacas",
+    "Open": "Abierto",
+    "OpenUse": "Abrir / Usar",
+    "Other": "Otros",
+    "Pants": "Pantalones",
+    "Parallax": "Paralaje",
+    "Password": "Contraseña:",
+    "PlacementPreview": "Colocación de la vista previa",
+    "Play": "Jugar",
+    "Port": "Puerto:",
+    "PortMustBeBetween1And65535": "El puerto debe estar entre 1 y 65535.",
+    "Price": "Precio",
+    "Quality": "Calidad",
+    "QuickBuff": "Mejora rápida",
+    "QuickHeal": "Curación rápida",
+    "QuickMana": "Maná rápido",
+    "QuickMount": "Montaje rápido",
+    "QuickPotions": "Pociones rápidas",
+    "QuickStack": "Apilar rápidamente",
+    "QuickStackInventory": "Apilar rápidamente",
+    "RadialMenu": "Menú radial",
+    "RadialMenuAction": "Menú radial",
+    "Random": "Aleatorio",
+    "Randomize": "Aleatorio",
+    "Remember": "Recuerda:",
+    "Remote": "Remoto",
+    "Rename": "Renombrar",
+    "ResetRegion": "Región de reasentamiento",
+    "ResolutionClickToCycle": "Resolución (haga clic en el ciclo)",
+    "Restock": "Reabastecer",
+    "Resume": "Resumen",
+    "ReticleSize": "Tamaño de la retícula",
+    "ReverseArmorSetKey": "llave de armadura inversa",
+    "Ruler": "Regla",
+    "SaveExit": "Guardar y salir",
+    "SavedSessions": "Períodos de sesiones ahorrados",
+    "SavedWhenYouReturn": "Ahorrado cuando regrese",
+    "SaySomething": "Di algo...",
+    "Search": "Buscar",
+    "Seed": "Semillas",
+    "SelectAHeadThenClickARoom": "Seleccione una cabeza, luego haga clic en una habitación",
+    "SelectPlayer": "Seleccione el reproductor",
+    "SelectWorld": "Seleccionar mundo",
+    "Sell": "Vender",
+    "Send": "Enviar",
+    "Settings": "Configuración",
+    "SettingsCouldNotBeSavedCheckFilePermissionsAndRetry": "Ajustes no se pueden guardar. Chequee permisos de archivo y reingrese.",
+    "Shirt": "Camiseta",
+    "Shoes": "Zapatos",
+    "Show": "Mostrar",
+    "ShownSuffix": " (shown)",
+    "Simple": "Simple",
+    "Size": "Tamaño",
+    "ModButtonName": "Nombre",
+    "MoveEditorBar": "Mover barra de herramientas",
+    "EditorBarSize": "Tamaño de la barra eléctrica",
+    "SizeLabel": "Tamaño:",
+    "Skin": "Piel",
+    "Small": "Pequeñas",
+    "SmartAxeAfterPickaxe": "Hacha inteligente después de pickaxe",
+    "SmartBlockPlacement": "Colocación inteligente de bloques",
+    "SmartCursor": "Cursor inteligente",
+    "SmartCursorDisabled": "Desactivado el cursor inteligente",
+    "SmartCursorEnabled": "Cursor inteligente habilitado",
+    "SmartDoors": "Puertas inteligentes",
+    "SmartInteract": "Interacto inteligente",
+    "Softcore": "Softcore",
+    "Sort": "Ordenar",
+    "SortContainer": "Clasificar contenedor",
+    "Sound": "Sonido",
+    "SplitStack": "Dividir pila",
+    "StickDeadzone": "Zona muerta de palo",
+    "StormEffects": "Efectos de la tormenta",
+    "Style": "Estilo",
+    "SwapUseInteract": "Uso de la cintura/interacto",
+    "SwitchEquipmentLoadout": "Equipo de interruptor de carga",
+    "SwitchLoadout": "Cambiar de conjunto",
+    "TapAnyControlToEditItOrHoldAndDragToMoveIt": "Toque cualquier control para editarlo, o mantenga y arrastre para moverlo.",
+    "TapAnywhereToAddANewButton": "Pulsa en cualquier lugar para añadir un nuevo botón",
+    "TapAnywhereToAddANewJoystick": "Toque en cualquier lugar para añadir un nuevo joystick",
+    "Touchpad": "Panel táctil",
+    "TapAnywhereToAddANewTouchpad": "Toque en cualquier lugar para colocar el touchpad",
+    "TapAnywhereToAddANewRadialMenu": "Toque en cualquier lugar para añadir un nuevo menú radial",
+    "ImproveGamePreset": "Preestablecimiento de mejoraGame",
+    "TargetLockDisabled": "Desactivado el objetivo",
+    "TargetLockEnabled": "Cerradura de destino habilitada",
+    "TargetLockMode": "Prioridad para fijar objetivos",
+    "NearestTarget": "Objetivo más cercano",
+    "TargetNearCursor": "Objetivo más cercano al cursor",
+    "Team": "Equipo",
+    "Texture": "Textura",
+    "TheHostLauncherIsUnavailableInThisVersion": "El lanzador anfitrión no está disponible en esta versión.",
+    "Toggle": "Alternar",
+    "TogglePvP": "Activar o desactivar el JcJ",
+    "ToggleSmartCursor": "Toggle cursor inteligente",
+    "Tools": "Herramientas",
+    "TopShortcuts": "Atajos superiores",
+    "Touch": "Táctil",
+    "TouchControls": "Controles táctiles",
+    "TouchInput": "Entrada táctil",
+    "TryTheseControlsAndMoveThemWhereTheyFeelComfortableOrEditYourOwnCustomLayout": "Prueba estos controles y muévelos donde se sientan cómodos,\no editar su propio diseño personalizado.",
+    "UIFontSize": "Tamaño de la fuente UI",
+    "UIScale": "Escala UI",
+    "UnableToSaveSettings": "Incapaz de guardar la configuración",
+    "Unbind": "Sin límites",
+    "Unbound": "Sin límites",
+    "Vertical": "Vertical",
+    "Undershirt": "Ropa interior",
+    "Unfavorite": "Desfavorite",
+    "Use": "Uso",
+    "UseAddToJoinALocalTModLoaderSessionByIP": "Pulsa Añadir para unirte por IP a una sesión local de tModLoader",
+    "UseItem": "Usar objeto",
+    "UseTwoSticksToMoveAndAimSuitableForAdvancedPlay": "Usa dos palos para mover y apuntar. Adecuado para el juego avanzado.",
+    "UseTwoSticksToMoveAndAimWithSeparateShortcutButtons": "Use dos palos para mover y apuntar, con botones de acceso directo separados.",
+    "Vacuum": "Vacuo",
+    "Vanity": "Apariencia",
+    "Video": "Video",
+    "Voice": "Voz",
+    "Waves": "Olas",
+    "Weapons": "Armas",
+    "WindSway": "Caminata de viento",
+    "WorldGeneral": "General",
+    "Zoom": "Zoom",
+    "ZoomIn": "Acercar",
+    "ZoomOut": "Alejar"
+  }
+}

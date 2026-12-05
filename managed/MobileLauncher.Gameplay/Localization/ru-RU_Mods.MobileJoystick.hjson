@@ -1,0 +1,1031 @@
+{
+  "Configs": {
+    "MobileJoystickConfig": {
+      "DisplayName": "Настройки Мобильного Джойстика",
+      "Headers": {
+        "General": "Основное",
+        "Layout": "Расстановка Управления",
+        "Touch": "Касания",
+        "Text": "Текст"
+      },
+      "EnableMobileControls": {
+        "Label": "Включить Мобильное Управление",
+        "Tooltip": ""
+      },
+      "UseMobileInventory": {
+        "Label": "Мобильный Инвентарь",
+        "Tooltip": "Использовать мобильные страницы инвентаря, создания предметов, экипировки, жилья и PvP. Специальные редакторы и дополнительные панели по-прежнему доступны."
+      },
+      "EnableTouchInput": {
+        "Label": "Включить сенсорный ввод",
+        "Tooltip": ""
+      },
+      "EnableMouseFallback": {
+        "Label": "Нажимать на мобильные кнопки мышкой",
+        "Tooltip": ""
+      },
+      "EnablePinchZoom": {
+        "Label": "Масштабирование двумя пальцами",
+        "Tooltip": "Разведите два пальца на игровом экране, чтобы приблизить изображение, или сведите их, чтобы отдалить."
+      },
+      "HideGameControls": {
+        "Label": "Скрыть Управление",
+        "Tooltip": "Скрывает джойстики, хотбар и другие кнопки"
+      },
+      "AutoHideControlsForKeyboardMouse": {
+        "Label": "Скрывать сенсорное управление при использовании клавиатуры и мыши",
+        "Tooltip": "При использовании физической клавиатуры или мыши сенсорные кнопки скрываются, а интерфейс переключается на настольный. Коснитесь экрана, чтобы вернуть сенсорное управление."
+      },
+      "HotbarOrientation": {
+        "Label": "Ориентация Хотбара",
+        "Tooltip": "Выбор сделать хотбар вертикальный либо горизонтальный"
+      },
+      "JoystickUpJumps": {
+        "Label": "Джойстик Вверх Для Прыжка",
+        "Tooltip": ""
+      },
+      "ShowTopButtons": {
+        "Label": "Показывать Верхние Кнопки",
+        "Tooltip": ""
+      },
+      "ShowModHotkeyWheel": {
+        "Label": "Колесо горячих клавиш модов",
+        "Tooltip": "Показывать колесо с четырьмя действиями модов (ярость, адреналин, рывок и телепортация), когда загружены моды с горячими клавишами."
+      },
+      "UseMobileMinimap": {
+        "Label": "Мобильная Миникарта",
+        "Tooltip": "Показ миникарты когда мобильное управление включено"
+      },
+      "ControlScale": {
+        "Label": "Размер Управления",
+        "Tooltip": ""
+      },
+      "Opacity": {
+        "Label": "Прозрачность",
+        "Tooltip": ""
+      },
+      "EdgePadding": {
+        "Label": "Безопасный Отступ Влево/Вправо",
+        "Tooltip": ""
+      },
+      "JoystickDeadzone": {
+        "Label": "Мёртвая Зона",
+        "Tooltip": ""
+      },
+      "AimDistance": {
+        "Label": "Дистанция Прицела",
+        "Tooltip": ""
+      },
+      "LeftStickOffsetX": {
+        "Label": "Сдвиг Левого Стика По Оси X",
+        "Tooltip": ""
+      },
+      "LeftStickOffsetY": {
+        "Label": "Сдвиг Левого Стика По Оси Y",
+        "Tooltip": ""
+      },
+      "RightStickOffsetX": {
+        "Label": "Сдвиг Правого Стика По Оси X",
+        "Tooltip": ""
+      },
+      "RightStickOffsetY": {
+        "Label": "Сдвиг Правого Стика По Оси Y",
+        "Tooltip": ""
+      },
+      "ControlLayout": {
+        "Label": "Расстановка Управления",
+        "Tooltip": ""
+      },
+      "ActiveCustomPresetIndex": {
+        "Label": "Включенный Кастомный Пресет",
+        "Tooltip": ""
+      },
+      "CustomPresets": {
+        "Label": "Кастомные Пресеты",
+        "Tooltip": ""
+      },
+      "QuickStackToNearbyChests": {
+        "Label": "Быстро Сложить В Ближайшие Сундуки",
+        "Tooltip": ""
+      },
+      "UIFontScale": {
+        "Label": "Размер шрифта",
+        "Tooltip": ""
+      },
+      "CursorSensitivity": {
+        "Label": "Чувствительность курсора",
+        "Tooltip": "Изменяет чувствительность курсора при перетаскивании стика прицеливания или колеса взаимодействия. Размер колеса сохраняется."
+      },
+      "CursorOpacity": {
+        "Label": "Прозрачность Курсора",
+        "Tooltip": "Настраивает видимость прицела и сетки точного наведения отдельно от прозрачности кнопок."
+      },
+      "InterfaceLayout": {
+        "Label": "Расстановка Интерфейса",
+        "Tooltip": ""
+      },
+      "AimReticleSize": {
+        "Label": "Размер Сетки Прицела",
+        "Tooltip": ""
+      },
+      "AimCrosshairSize": {
+        "Label": "Размер Прицела",
+        "Tooltip": ""
+      }
+    },
+    "MobileControlLayoutMode": {
+      "Tooltip": "",
+      "Simple": {
+        "Label": "Простые",
+        "Tooltip": ""
+      },
+      "Advanced": {
+        "Label": "Продвинутые",
+        "Tooltip": ""
+      },
+      "Custom": {
+        "Label": "Кастомные",
+        "Tooltip": ""
+      }
+    },
+    "MobileCustomPreset": {
+      "Tooltip": "",
+      "Name": {
+        "Label": "Название",
+        "Tooltip": ""
+      },
+      "Controls": {
+        "Label": "Управление",
+        "Tooltip": ""
+      }
+    },
+    "MobileCustomControl": {
+      "Tooltip": "",
+      "Id": {
+        "Label": "Идентификатор",
+        "Tooltip": ""
+      },
+      "Kind": {
+        "Label": "Тип",
+        "Tooltip": ""
+      },
+      "JoystickRole": {
+        "Label": "Роль Джойстика",
+        "Tooltip": ""
+      },
+      "Action": {
+        "Label": "Действие",
+        "Tooltip": ""
+      },
+      "TextureName": {
+        "Label": "Название текстуры",
+        "Tooltip": ""
+      },
+      "X": {
+        "Label": "X",
+        "Tooltip": ""
+      },
+      "Y": {
+        "Label": "Y",
+        "Tooltip": ""
+      },
+      "Size": {
+        "Label": "Размер",
+        "Tooltip": ""
+      },
+      "Multitouch": {
+        "Label": "Мультитач",
+        "Tooltip": ""
+      },
+      "RadialActions": {
+        "Label": "Колесо Действий",
+        "Tooltip": ""
+      },
+      "RadialModKeybinds": {
+        "Tooltip": "",
+        "Label": "Модовые Бинды Колеса Действий"
+      },
+      "ModKeybind": {
+        "Tooltip": "",
+        "Label": "Модовые Бинды"
+      },
+      "Launcher": {
+        "Label": "Лаунчер",
+        "Tooltip": ""
+      },
+      "KeyboardKey": {
+        "Label": "Кнопка Клавиатуры",
+        "Tooltip": ""
+      },
+      "RadialKeyboardKeys": {
+        "Label": "Кнопки Клавиатуры У Колеса",
+        "Tooltip": ""
+      }
+    },
+    "MobileCustomControlKind": {
+      "Tooltip": "",
+      "Joystick": {
+        "Label": "Джойстик",
+        "Tooltip": ""
+      },
+      "Button": {
+        "Label": "Кнопка",
+        "Tooltip": ""
+      },
+      "RadialMenu": {
+        "Label": "Меню Колеса Действий",
+        "Tooltip": ""
+      },
+      "DPad": {
+        "Label": "Крестовина",
+        "Tooltip": ""
+      },
+      "Touchpad": {
+        "Label": "Тачпад",
+        "Tooltip": ""
+      },
+      "Mousewheel": {
+        "Label": "Колесо Мыши",
+        "Tooltip": ""
+      },
+      "Text": {
+        "Label": "Текст",
+        "Tooltip": ""
+      }
+    },
+    "MobileJoystickRole": {
+      "Tooltip": "",
+      "Move": {
+        "Label": "Двигаться",
+        "Tooltip": ""
+      },
+      "Aim": {
+        "Label": "Целиться",
+        "Tooltip": ""
+      },
+      "Unbound": {
+        "Tooltip": "",
+        "Label": "Не Задано"
+      },
+      "Grapple": {
+        "Tooltip": "",
+        "Label": "Крюк"
+      }
+    },
+    "MobileControlAction": {
+      "Tooltip": "",
+      "Jump": {
+        "Label": "Прыжок",
+        "Tooltip": ""
+      },
+      "Grapple": {
+        "Label": "Крюк",
+        "Tooltip": ""
+      },
+      "Heal": {
+        "Label": "Хил",
+        "Tooltip": ""
+      },
+      "Mana": {
+        "Label": "Мана",
+        "Tooltip": ""
+      },
+      "Buff": {
+        "Label": "Бафф",
+        "Tooltip": ""
+      },
+      "Mount": {
+        "Label": "Маунт",
+        "Tooltip": ""
+      },
+      "SmartInteract": {
+        "Label": "Умные Интеракции",
+        "Tooltip": ""
+      },
+      "SmartCursor": {
+        "Label": "Умный Курсор",
+        "Tooltip": ""
+      },
+      "AimModeToggle": {
+        "Label": "Переключение Режима Прицела",
+        "Tooltip": "Касание переключает левую и правую кнопки мыши. Двойное касание включает режим прицеливания. Коснитесь ещё раз, чтобы вернуть прежний режим."
+      },
+      "TargetLockToggle": {
+        "Label": "Переключение Фиксации На Цели",
+        "Tooltip": ""
+      },
+      "Interact": {
+        "Label": "Правая Кнопка Мыши",
+        "Tooltip": ""
+      },
+      "UseItem": {
+        "Label": "Использовать Предмет",
+        "Tooltip": ""
+      },
+      "Inventory": {
+        "Label": "Инвентарь",
+        "Tooltip": ""
+      },
+      "Map": {
+        "Label": "Карта",
+        "Tooltip": ""
+      },
+      "MapStyle": {
+        "Label": "Стиль Карты",
+        "Tooltip": ""
+      },
+      "Settings": {
+        "Label": "Настройки",
+        "Tooltip": ""
+      },
+      "Chat": {
+        "Label": "Чат",
+        "Tooltip": ""
+      },
+      "ZoomIn": {
+        "Label": "Приблизить Камеру",
+        "Tooltip": ""
+      },
+      "ZoomOut": {
+        "Label": "Отдалить Камеру",
+        "Tooltip": ""
+      },
+      "Zoom": {
+        "Label": "Зум",
+        "Tooltip": ""
+      },
+      "QuickPotions": {
+        "Label": "Быстрые Зелья",
+        "Tooltip": ""
+      },
+      "RadialMenu": {
+        "Label": "Меню  Колеса Действий",
+        "Tooltip": ""
+      },
+      "Unbound": {
+        "Label": "Не Задано",
+        "Tooltip": ""
+      },
+      "SwapUseInteract": {
+        "Label": "Замещение Блоков",
+        "Tooltip": ""
+      },
+      "CycleUseProfile": {
+        "Label": "Сменить профиль использования",
+        "Tooltip": ""
+      },
+      "QuickMount": {
+        "Label": "Быстрый Маунт",
+        "Tooltip": ""
+      },
+      "AutoSelect": {
+        "Label": "Авто Выбор",
+        "Tooltip": ""
+      },
+      "Loadout1": {
+        "Label": "Снаряжение1",
+        "Tooltip": ""
+      },
+      "Loadout2": {
+        "Label": "Снаряжение2",
+        "Tooltip": ""
+      },
+      "Loadout3": {
+        "Label": "Снаряжение3",
+        "Tooltip": ""
+      },
+      "SwitchLoadout": {
+        "Label": "Поменять Снаряжение",
+        "Tooltip": ""
+      },
+      "ModKeybind": {
+        "Tooltip": "",
+        "Label": "Модовый Бинд"
+      },
+      "LauncherControl": {
+        "Label": "Управление Лаунчера",
+        "Tooltip": ""
+      },
+      "KeyboardKey": {
+        "Label": "Кнопка Клавиатуры",
+        "Tooltip": ""
+      },
+      "MapAlphaCycle": {
+        "Label": "Менять Стили Миникарты",
+        "Tooltip": "Переключает режим мини-карты: скрытая, в рамке или прозрачная поверх игры."
+      },
+      "ToggleGameControls": {
+        "Label": "Переключение Управления",
+        "Tooltip": ""
+      }
+    },
+    "MobileInterfaceLayoutProfile": {
+      "Tooltip": "",
+      "FormatVersion": {
+        "Label": "Версия Формата",
+        "Tooltip": ""
+      },
+      "Regions": {
+        "Label": "Регионы",
+        "Tooltip": ""
+      }
+    },
+    "MobileLauncherControl": {
+      "Tooltip": "",
+      "Data": {
+        "Label": "Данные",
+        "Tooltip": ""
+      },
+      "Assets": {
+        "Label": "Ассеты",
+        "Tooltip": ""
+      }
+    },
+    "MobileHotbarOrientation": {
+      "Tooltip": "",
+      "Vertical": {
+        "Label": "Вертикальная",
+        "Tooltip": ""
+      },
+      "Horizontal": {
+        "Label": "Горизонтальная",
+        "Tooltip": ""
+      }
+    }
+  },
+  "UI": {
+    "FargoMode": "Режим",
+    "FargoAttributes": "Эффекты",
+    "FargoSkillMenu": "Активные Скиллы",
+    "ControlCircle": "Круг",
+    "ControlRectangle": "Прямоугольник",
+    "StickCapSize": "Накладка Стика",
+    "DefaultLayoutName": "Дефолтный Макет Управления",
+    "CalamityLayoutName": "Компактное Управление Для Каламити",
+    "PlayerLayoutName": "Управление Сделанное Игроком",
+    "FieldLabel": "{0}:",
+    "LauncherControl": "Управление Лаунчера",
+    "MapAlphaCycle": "Менять Стили Карты",
+    "CalamityRage": "Ярость · Каламити",
+    "CalamityAdrenaline": "Адреналин · Каламити",
+    "CalamityStealth": "Стелз · Каламити",
+    "CalamityCharge": "Заряд · Каламити",
+    "PackArchiveTooLarge": "ZIP файл макета управления слишком большой",
+    "PackTooManyFiles": "В макете управления слишком много файлов",
+    "PackInvalidPath": "Неправильный путь к макету управления",
+    "PackExtractedSize": "Распакованный макет управления слишком большой",
+    "PackDuplicateFile": "В макете управления несколько файлов с тем же именем",
+    "PackManifestCount": "В макете управления нужно только один manifest.json",
+    "PackMissingFile": "Отсутствует файл макета управления: {0}",
+    "PackInvalidLength": "Невалидная длина файла макета управления",
+    "PackTrailingJson": "Лишние символы в JSON файле",
+    "PackJsonSize": "JSON файл макета управления слишком большой",
+    "PackUnsupportedVersion": "Неподдерживаемая версия макета управления: {0}",
+    "PackControlCount": "В наборе должно быть от 1 до 256 элементов управления.",
+    "PackInvalidControl": "Невалидное управление",
+    "PackInvalidPosition": "Невалидная позиция управления",
+    "PackNoSupportedControls": "В макете нет поддержанных управлений",
+    "PackOversizedFile": "Файл слишком большой: {0}",
+    "AutoTrashButton": "Авто Удалить",
+    "AutoTrash": "Перетащите предмет в одну из последних ячеек, чтобы автоматически отправлять его в корзину. Коснитесь ячейки, чтобы вернуть его.",
+    "AutoTrashRecent": "Недавно Удалённые",
+    "AutoTrashRules": "Неудаляемые типы",
+    "RecipeBrowserPanel": "Главная Панель · Рецепт Браузер",
+    "RecipeBrowserFavorites": "Фавориты · Рецепт Браузер",
+    "GuideQuery": "Вопрос",
+    "RequiredCraftingStation": "Станция крафта: {0}",
+    "PlaceGuideQueryItem": "Положите предмет в слот гида чтобы посмотреть рецепты использующие его.",
+    "SwitchToCrafting": "Вопрос → Крафт",
+    "SwitchToGuideQuery": "Крафт → Вопрос к гиду",
+    "PackNextSources": "Следующая страница исходного кода",
+    "PackUnboundKey": "{0} не имеет действия с используемыми биндами",
+    "LauncherRecordKey": "Запись кнопки клавиатуры",
+    "LauncherPressKey": "Нажмите на кнопку клавиатуры…",
+    "LauncherLayerNormal": "Обычный",
+    "LauncherLayerPressed": "Нажатый",
+    "LauncherLayerToggled": "Переключённый",
+    "LauncherLayerDisabled": "Выключенный",
+    "LauncherLayerBackground": "Фон",
+    "LauncherLayerKnob": "Ручка",
+    "LauncherLayerBackgroundPressed": "Нажатый фон",
+    "LauncherLayerKnobPressed": "Нажатая ручка",
+    "LauncherLayerExpanded": "Расширенный фон",
+    "LauncherLayerSector": "Сектор",
+    "LauncherLayerSectorSelected": "Выбранный сектор",
+    "LauncherLayerIndicator": "Индикатор нажатий",
+    "LauncherControlPacks": "Макеты управления в лаунчере",
+    "PackOpenFolder": "Открыть папку макета управления",
+    "PackRefresh": "Обновить список источников",
+    "PackSource": "Импорт макета управления (.ralpack, .zip или JSON)",
+    "PackNoSources": "Сначала положите .ralpack, .zip или JSON файл в папку",
+    "PackTarget": "Заменяемый пресет",
+    "PackPreview": "Проверить совместимость",
+    "PackReport": "Открыть отчёт о совместимости",
+    "PackImportReplace": "Заменить и включить Пресет",
+    "PackSummary": "Элементов управления: {0}, предупреждений: {1}",
+    "PackImported": "Импортированны в пресет {0}",
+    "PackFailed": "Операция не завершена",
+    "PackPassThroughWarning": "Передача касаний в игровой мир отключена, чтобы одно нажатие не срабатывало дважды.",
+    "Save": "Сохранить",
+    "Accessories": "Аксессуары",
+    "Achievements": "Достижения",
+    "Add": "Добавить",
+    "Advanced": "Продвинутые",
+    "Aim": "Прицел",
+    "AimAndUse": "Прицелиться и использовать",
+    "MouseLeftClick": "Левый клик",
+    "MouseRightClick": "Правый клик",
+    "MouseMiddleClick": "Средняя кнопка мыши",
+    "MouseLeftAndRightClick": "Левая и правая кнопки мыши",
+    "MouseAimOnly": "Только прицеливание",
+    "AimDistance": "Дистанция прицеливания",
+    "AimMode": "Режим прицеливания",
+    "AimOnly": "Только прицеливание",
+    "All": "Всё",
+    "AllInputs": "Все способы ввода",
+    "Ambient": "Эмбиент",
+    "Ammo": "Патроны",
+    "Apply": "Применить",
+    "Armor": "Броня",
+    "Audio": "Аудио",
+    "AudioHeading": "Звук",
+    "Auto": "Авто",
+    "AutoSelect": "Авто выбор",
+    "Autofire": "Автоудары",
+    "AutopauseWithInventory": "Автопауза в инвентаре",
+    "Autosave": "Автосейв",
+    "Back": "Назад",
+    "Background": "фон",
+    "BasicActions": "Базовые действия",
+    "FullKeyboard": "Полная клавиатура",
+    "Bestiary": "Бестиарий",
+    "BlockSwap": "Замещение блоков",
+    "Blocks": "Блоки",
+    "BloodAndGore": "Кровь и расчленения",
+    "BorderHue": "Оттенок рамки",
+    "BorderLightness": "Яркость рамки",
+    "BorderOpacity": "Прозрачность рамки",
+    "BorderSaturation": "Насыщенность рамки",
+    "BossBarStyle": "Стиль шкалы здоровья боссов",
+    "BossHealthText": "Текст шкалы здоровья боссов",
+    "Brightness": "Яркость",
+    "BuildingGrid": "Сетка строительства",
+    "Button": "кнопка",
+    "Buy": "Купить",
+    "Cancel": "Отменить",
+    "CancelSplit": "Отменить разделение",
+    "CharacterJourney": "Приключение",
+    "CharacterVoicesAreUnavailableInThisVersion": "Голоса персонажей недоступны в этой версии",
+    "Chat": "Чат",
+    "Chest": "Сундук",
+    "ChooseAction": "Выберите действие",
+    "ChooseTexture": "Выберите текстуру",
+    "Classic": "Классический",
+    "Close": "Закрыть",
+    "CloseShop": "Закрыть магазин",
+    "Coins": "Монеты",
+    "CoinsAndAmmo": "Монеты и патроны",
+    "ColorHue": "Оттенок",
+    "ColorSaturation": "Насыщенность",
+    "Connect": "Соеденить",
+    "Consumables": "Расходуемые",
+    "Container": "Контейнер",
+    "ControlOpacity": "Прозрачность управления",
+    "ControlSize": "Размер управления",
+    "Controls": "Управления",
+    "CopyToPreset": "Скопировать в пресет",
+    "Corruption": "Порча",
+    "Craft": "Крафт",
+    "Crafting": "Крафт",
+    "CraftingArea": "Область крафта",
+    "CraftingIsProvidedByTheNativeInterface": "Крафт обеспечен нативным интерфейсом",
+    "Create": "Создать",
+    "CreateASaveToStart": "Создайте сейв чтобы начать",
+    "CreatedOn": "Созданно: {0}",
+    "Crimson": "Багрянец",
+    "CrossPlatform": "Кросс-платформа:",
+    "CrosshairSize": "Размер прицела",
+    "CursorAndBorderColors": "Цвета курсора и рамок",
+    "CursorColors": "Цвета курсора",
+    "CursorHue": "Оттенок курсора",
+    "CursorLightness": "Яркость курсора",
+    "CursorOpacity": "Прозрачность курсора",
+    "CursorSaturation": "Насыщенность курсора",
+    "CursorSensitivity": "Чувствительность курсора",
+    "PinchZoom": "Зум Сводом Двух Пальцев",
+    "Custom": "Кастомное",
+    "CustomFirst": "Кастомное 1",
+    "CustomMode": "Кастомный режим",
+    "CustomPresetName": "Кастомная {0}",
+    "MobileDefaultPresetTarget": "Стандартное мобильное управление (сохранить в набор {0})",
+    "CycleUseProfile": "Сменить профиль использования",
+    "Defaults": "Дефолты",
+    "DeleteControl": "Удалить элемент управления",
+    "DepositAll": "Положить всё",
+    "Difficulty": "Сложность",
+    "DisableQuickStackToNearbyChests": "Отключить быструю раскладку по ближайшим сундукам",
+    "Disabled": "Выкл",
+    "Discard": "Сбросить",
+    "DisplayConditionsNotMet": " (условия отображения не выполнены)",
+    "EdgePadding": "Отступ от края",
+    "Edit": "Изменить",
+    "Edit3": "Изменить...",
+    "EditEllipsis": "Изменить…",
+    "Emotes": "Эмоции",
+    "EnableMap": "Включить карту",
+    "EnableQuickStackToNearbyChests": "Включить быструю раскладку по ближайшим сундукам",
+    "Enabled": "Вкл",
+    "EnterAValidIPAddressOrHostName": "Введите корректный IP-адрес или имя сервера.",
+    "EnterYourName": "Введите имя…",
+    "Equip": "Экипировать",
+    "Unequip": "Снять",
+    "EquipmentVisibility": "Видимость экипировки",
+    "Equipment": "Экипировка",
+    "Dyes": "Красители",
+    "EquipmentAndLoadouts": "Экипировка и комплекты",
+    "Evil": "Зло мира",
+    "Expert": "Эксперт",
+    "ExtraSlotsPrefix": "Дополнительные ячейки ",
+    "Eyes": "Глаза",
+    "Favorite": "В избранное",
+    "FrameSkip": "Пропуск кадров",
+    "Free": "Свободно",
+    "Fullscreen": "Полный экран",
+    "Furniture": "Мебель",
+    "GameControls": "Управление в игре",
+    "GameControlsHidden": "Управление скрыто",
+    "GameControlsShown": "Управление показано",
+    "GameZoom": "Масштаб",
+    "General": "Основное",
+    "Grapple": "Крюк",
+    "GrappleAim": "Прицеливание крюком",
+    "Hair": "Причёска",
+    "HairColor": "Цвет волос",
+    "Hardcore": "Хардкор",
+    "HealthAndManaStyle": "Стиль индикаторов здоровья и маны",
+    "HeatDistortion": "Тепловое искажение",
+    "HiddenSuffix": " (скрыто)",
+    "InfoPhoneEmpty": "Нет активных информационных приборов",
+    "InfoPhoneButton": "Мобильный телефон",
+    "Hide": "Скрыть",
+    "HideGameControls": "Скрыть управление",
+    "AutoHideControlsForKeyboardMouse": "Скрывать сенсорные кнопки при вводе с клавиатуры или мыши",
+    "High": "Высокое",
+    "HighlightNewItems": "Выделять новые предметы",
+    "Hold": "Удерживать",
+    "Host": "Создать сервер",
+    "HostLaunchFailedSeeTheLog": "Не удалось запустить сервер. Подробности в журнале.",
+    "Hotbar": "Панель быстрого доступа",
+    "HotbarOrientation": "Ориентация панели быстрого доступа",
+    "MobileMinimap": "Мобильная мини-карта",
+    "Horizontal": "Горизонтально",
+    "Housing": "Жильё",
+    "HoverControl": "Управление зависанием",
+    "IPAddress": "IP-адрес:",
+    "Interact": "Взаимодействовать",
+    "Interface": "Интерфейс",
+    "GameLanguage": "Язык игры",
+    "InterfaceLayoutCouldNotBeSavedCheckFilePermissionsAndRetry": "Не удалось сохранить расположение интерфейса. Проверьте права на запись и повторите попытку.",
+    "OutsideInventory": "Игровой интерфейс",
+    "InsideInventory": "Инвентарь",
+    "GameMainMenu": "Главный экран",
+    "LayoutHousing": "Жильё",
+    "LayoutPvp": "Команда / PvP",
+    "LayoutContainer": "Сундук",
+    "LayoutShop": "Магазин",
+    "LayoutReforge": "Перековка",
+    "LayoutStackSplit": "Разделение стопки",
+    "LayoutLife": "Здоровье",
+    "LayoutMana": "Мана",
+    "LayoutBuffs": "Эффекты",
+    "LayoutChat": "Чат",
+    "LayoutEmotes": "Эмоции",
+    "LayoutMinimap": "Мини-карта",
+    "LayoutInfoDisplays": "Информационные приборы",
+    "LayoutPerformanceHud": "Производительность",
+    "LayoutTitleSinglePlayer": "Одиночная игра",
+    "LayoutTitleMultiplayer": "Сетевая игра",
+    "LayoutTitleAchievements": "Достижения",
+    "LayoutTitleWorkshop": "Мастерская",
+    "LayoutTitleSettings": "Настройки",
+    "LayoutTitleCredits": "Авторы",
+    "LayoutTitleExit": "Выход",
+    "LayoutCharacterSelect": "Выбор персонажа",
+    "LayoutWorldSelect": "Выбор мира",
+    "LayoutMultiplayerBrowser": "Список серверов",
+    "LayoutCharacterCreate": "Создание персонажа",
+    "LayoutWorldCreate": "Создание мира",
+    "LayoutPauseMenu": "Меню паузы",
+    "LayoutSettingsMenu": "Панель настроек",
+    "LayoutNpcDialog": "Диалог с NPC",
+    "MoreControlProperties": "Дополнительные свойства",
+    "InterfaceLayoutEditor": "Редактор интерфейса",
+    "InvasionProgress": "Ход вторжения",
+    "Inventory": "Инвентарь",
+    "InventoryControls": "Управление инвентарём",
+    "InventorySlots": "Инвентарь",
+    "ToggleGameControls": "Скрыть или показать управление",
+    "Invite": "Пригласить",
+    "InviteFriends": "Пригласить друзей",
+    "InviteOnly": "Только по приглашению",
+    "InviteOnlyRequiresSteamNetworking": "Для игры по приглашению требуется подключение через Steam.",
+    "ItemGrid": "Сетка предметов",
+    "ItemNames": "Названия предметов",
+    "Join": "Присоединиться",
+    "Journey": "Путешествие",
+    "Joystick": "Джойстик",
+    "JoystickRole": "Назначение джойстика",
+    "Jump": "Прыжок",
+    "KeyBindings": "Назначение клавиш",
+    "LabelSeparator": ": ",
+    "Large": "Большой",
+    "LeftStickUpToJump": "Прыжок при отклонении левого стика вверх",
+    "LightingMode": "Режим освещения",
+    "Loadout1": "Комплект 1",
+    "Loadout2": "Комплект 2",
+    "Loadout3": "Комплект 3",
+    "Local": "Локально",
+    "Lock": "Закрепить",
+    "LockCalamityMeters": "Закрепить индикаторы Calamity",
+    "LootAll": "Забрать всё",
+    "Low": "Низкое",
+    "Map": "Карта",
+    "MapStyle": "Стиль карты",
+    "Master": "Мастер",
+    "Materials": "Материалы",
+    "MaxPlayers": "Максимум игроков:",
+    "Medium": "Средний",
+    "Mediumcore": "Средняя сложность",
+    "Menu": "Меню",
+    "MinimapScale": "Масштаб мини-карты",
+    "MobileCrossPlatformSessionsAreUnavailableInTModLoader": "Мобильная кроссплатформенная игра недоступна в tModLoader.",
+    "Mod": "Мод",
+    "ModConfiguration": "Настройки мода",
+    "ModConfigurationAllMods": "Настройки всех модов",
+    "ModKeybind": "Клавиша мода",
+    "ModHotkeyWheel": "Колесо горячих клавиш модов",
+    "ModKeybinds": "Горячие клавиши модов",
+    "ModUI": "Интерфейс модов",
+    "HideLayoutToolbar": "Скрыть панель инструментов",
+    "ShowLayoutToolbar": "Показать панель инструментов",
+    "CalamityDifficulty": "Calamity · Сложность",
+    "CalamityFlightBar": "Calamity · Время полёта",
+    "ModdedEquipmentExtensionsAreUnavailable": "Дополнительные ячейки экипировки модов недоступны",
+    "MouseTouchSimulation": "Эмуляция мыши касанием",
+    "SingleTapLeftClick": "Одиночное касание — левый щелчок",
+    "ShowMouseCursor": "Показывать курсор мыши в режиме тачпада",
+    "TogglePointerMode": "Переключить сенсорный ввод и мышь",
+    "DirectTouchMode": "Режим сенсорного экрана",
+    "TrackpadMode": "Режим мыши",
+    "ShowKeyboard": "Показать клавиатуру",
+    "PreviousHotbarSlot": "Предыдущая ячейка быстрого доступа",
+    "NextHotbarSlot": "Следующая ячейка быстрого доступа",
+    "PerformanceDisplay": "Показатели производительности",
+    "PerformanceMean": "Среднее время кадра",
+    "PerformanceWorst": "Самый долгий кадр",
+    "PerformanceResolution": "Разрешение отрисовки",
+    "PerformanceManagedMemory": "Выделенная память управляемой кучи",
+    "Move": "Перемещение",
+    "MoveOnly": "Только перемещение",
+    "Multiplayer": "Сетевая игра",
+    "MultitouchLabel": "Мультитач:",
+    "ShowInInventory": "Показывать при открытом инвентаре",
+    "Music": "Музыка",
+    "Name": "Имя",
+    "NativeMinimapBorder": "Стандартная рамка мини-карты",
+    "New": "Создать",
+    "NewPlayer": "Новый персонаж",
+    "NewWorld": "Новый мир",
+    "NoCompatibleExternalModUIIsAvailable": "Нет совместимого интерфейса внешних модов.",
+    "OpenModPanelForLayoutPreview": "Откройте панель мода, чтобы увидеть здесь её расположение.",
+    "InventoryArtwork": "Текстуры инвентаря",
+    "InventoryEditElements": "Элементы",
+    "InventoryEditGroups": "Группы",
+    "InventoryLeftPanel": "Инвентарь слева",
+    "InventoryRightPanel": "Создание предметов и экипировка справа",
+    "InventoryElementSlot": "Ячейка сумки",
+    "InventoryCraftCategories": "Фильтры рецептов",
+    "InventoryElementPage": "Страница инвентаря",
+    "InventoryClearSearch": "Очистить поиск",
+    "InventoryPreviousPage": "Предыдущая страница",
+    "InventoryNextPage": "Следующая страница",
+    "InventorySplitInput": "Исходная стопка",
+    "InventorySplitOutput": "Разделить стопку",
+    "InventoryElementTexture": "PNG элемента",
+    "ResetInventoryElement": "Сбросить элемент",
+    "ChooseInventoryPng": "Выбрать PNG",
+    "ResetInventoryPng": "Сбросить текстуру",
+    "InventoryPngLimits": "PNG до 256×256 пикселей и 128 КиБ",
+    "InvArtBag": "Сумка",
+    "InvArtBlockSwapOff": "Замена блоков выключена",
+    "InvArtBlockSwapOn": "Замена блоков включена",
+    "InvArtCategory0": "Декоративные предметы",
+    "InvArtCategory1": "Мебель",
+    "InvArtCategory10": "Оружие",
+    "InvArtCategory11": "Броня",
+    "InvArtCategory2": "Экипировка",
+    "InvArtCategory3": "Расходуемые предметы",
+    "InvArtCategory4": "Материалы",
+    "InvArtCategory5": "Инструменты",
+    "InvArtCategory6": "Блоки",
+    "InvArtCategory7": "Разное",
+    "InvArtCategory8": "Аксессуары",
+    "InvArtCategory9": "Всё",
+    "InvArtCraft": "Создать",
+    "InvArtCraftEmpty": "Пустая ячейка создания",
+    "InvArtDefense": "Защита",
+    "InvArtDeposit": "Положить",
+    "InvArtEmptyAccessory": "Пустая ячейка аксессуара",
+    "InvArtEmptyAmmo": "Пустая ячейка боеприпасов",
+    "InvArtEmptyBody": "Пустая ячейка нагрудника",
+    "InvArtEmptyCoin": "Пустая ячейка монет",
+    "InvArtEmptyDye": "Пустая ячейка красителя",
+    "InvArtEmptyGrapple": "Пустая ячейка крюка",
+    "InvArtEmptyHead": "Пустая ячейка шлема",
+    "InvArtEmptyLegs": "Пустая ячейка поножей",
+    "InvArtEmptyLightPet": "Пустая ячейка светового питомца",
+    "InvArtEmptyMinecart": "Пустая ячейка вагонетки",
+    "InvArtEmptyMount": "Пустая ячейка ездового питомца",
+    "InvArtEmptyPet": "Пустая ячейка питомца",
+    "InvArtEmptyVanityAccessory": "Пустая ячейка декоративного аксессуара",
+    "InvArtEmptyVanityBody": "Пустая ячейка декоративного нагрудника",
+    "InvArtEmptyVanityHead": "Пустая ячейка декоративного шлема",
+    "InvArtEmptyVanityLegs": "Пустая ячейка декоративных поножей",
+    "InvArtEquipment": "Экипировка",
+    "InvArtFavorite": "В избранное",
+    "InvArtGrid": "Сетка",
+    "InvArtHouse": "Дом",
+    "InvArtInventorySort": "Сортировка инвентаря",
+    "InvArtLoadout": "Комплект",
+    "InvArtLoot": "Забрать",
+    "InvArtPvp": "PvP",
+    "InvArtQuickStack": "Быстрая раскладка",
+    "InvArtQuickStackCurrent": "Разложить в открытый сундук",
+    "InvArtQuickStackNearby": "Разложить по ближайшим сундукам",
+    "InvArtRestock": "Пополнить запасы",
+    "InvArtRuler": "Линейка",
+    "InvArtSearch": "Поиск",
+    "InvArtSettings": "Настройки",
+    "InvArtSliderKnob": "Бегунок ползунка",
+    "InvArtSliderTrack": "Дорожка ползунка",
+    "InvArtSlot": "Ячейка",
+    "InvArtSlotFavorite": "Избранная ячейка",
+    "InvArtSlotFavoriteSelected": "Выбранная избранная ячейка",
+    "InvArtSlotGreen": "Зелёная ячейка",
+    "InvArtSlotNew": "Новая ячейка",
+    "InvArtSlotOccupied": "Занятая ячейка",
+    "InvArtSlotPink": "Розовая ячейка",
+    "InvArtSlotPurple": "Фиолетовая ячейка",
+    "InvArtSlotSelected": "Выбранная ячейка",
+    "InvArtSlotShop": "Ячейка магазина",
+    "InvArtSlotTeal": "Бирюзовая ячейка",
+    "InvArtSort": "Сортировать",
+    "InvArtSplit": "Разделить",
+    "InvArtTabSelected": "Выбранная вкладка",
+    "InvArtTool": "Инструмент",
+    "InvArtToolOutline": "Контур инструмента",
+    "InvArtToolSelected": "Выбранный инструмент",
+    "InvArtTrash": "Корзина",
+    "InvArtUnfavorite": "Убрать из избранного",
+    "InvArtVisibilityOff": "Видимость выключена",
+    "InvArtVisibilityOn": "Видимость включена",
+    "ModUiConflictLegend": "Красный — перекрытие     Фиолетовый — только просмотр     Синий — редактируемый интерфейс мода",
+    "BossChecklistLogButton": "Кнопка журнала Boss Checklist",
+    "NoEditableModUi": "Нет редактируемых интерфейсов модов",
+    "NoCompatibleModUI": "Нет совместимых интерфейсов модов",
+    "NoMatchingRecipes": "Подходящих рецептов нет",
+    "NoModKeybindsAreLoaded": "Горячие клавиши модов не загружены",
+    "NoSavedSessionsTapAdd": "Сохранённых сеансов нет. Нажмите «Добавить».",
+    "NoValue": "Без значения",
+    "None": "Нет",
+    "Normal": "Классика",
+    "Off": "Выкл.",
+    "On": "Вкл.",
+    "Opacity": "Непрозрачность",
+    "OpaqueTooltips": "Непрозрачные подсказки",
+    "Open": "Открыть",
+    "OpenUse": "Открыть / использовать",
+    "Other": "Прочее",
+    "Pants": "Брюки",
+    "Parallax": "Параллакс",
+    "Password": "Пароль:",
+    "PlacementPreview": "Предпросмотр размещения",
+    "Play": "Играть",
+    "Port": "Порт:",
+    "PortMustBeBetween1And65535": "Введите номер порта от 1 до 65535.",
+    "Price": "Цена",
+    "Quality": "Качество",
+    "QuickBuff": "Быстрые усиления",
+    "QuickHeal": "Быстрое лечение",
+    "QuickMana": "Быстрое восполнение маны",
+    "QuickMount": "Быстрый вызов ездового питомца",
+    "QuickPotions": "Быстрые зелья",
+    "QuickStack": "Быстрая раскладка",
+    "QuickStackInventory": "Быстрая раскладка",
+    "RadialMenu": "Круговое меню",
+    "RadialMenuAction": "Круговое меню",
+    "Random": "Случайно",
+    "Randomize": "Случайный вариант",
+    "Remember": "Запомнить:",
+    "Remote": "Удалённо",
+    "Rename": "Переименовать",
+    "ResetRegion": "Сбросить область",
+    "ResolutionClickToCycle": "Разрешение (нажмите для переключения)",
+    "Restock": "Пополнить запасы",
+    "Resume": "Продолжить",
+    "ReticleSize": "Размер прицела",
+    "ReverseArmorSetKey": "Инвертировать клавишу бонуса комплекта брони",
+    "Ruler": "Линейка",
+    "SaveExit": "Сохранить и выйти",
+    "SavedSessions": "Сохранённые сеансы",
+    "SavedWhenYouReturn": "Сохранится при возвращении",
+    "SaySomething": "Введите сообщение…",
+    "Search": "Поиск",
+    "Seed": "Сид мира",
+    "SelectAHeadThenClickARoom": "Выберите портрет, затем нажмите на комнату",
+    "SelectPlayer": "Выбрать персонажа",
+    "SelectWorld": "Выбрать мир",
+    "Sell": "Продать",
+    "Send": "Отправить",
+    "Settings": "Настройки",
+    "SettingsCouldNotBeSavedCheckFilePermissionsAndRetry": "Не удалось сохранить настройки. Проверьте права на запись и повторите попытку.",
+    "Shirt": "Рубашка",
+    "Shoes": "Обувь",
+    "Show": "Показать",
+    "ShownSuffix": " (показано)",
+    "Simple": "Простой",
+    "Size": "Размер",
+    "ModButtonName": "Имя",
+    "MoveEditorBar": "Переместить панель инструментов",
+    "EditorBarSize": "Размер панели инструментов",
+    "SizeLabel": "Размер:",
+    "Skin": "Кожа",
+    "Small": "Маленький",
+    "SmartAxeAfterPickaxe": "Автоматически брать топор после кирки",
+    "SmartBlockPlacement": "Умная установка блоков",
+    "SmartCursor": "Умный курсор",
+    "SmartCursorDisabled": "Умный курсор выключен",
+    "SmartCursorEnabled": "Умный курсор включён",
+    "SmartDoors": "Умные двери",
+    "SmartInteract": "Умное взаимодействие",
+    "Softcore": "Классическая сложность",
+    "Sort": "Сортировать",
+    "SortContainer": "Сортировать содержимое контейнера",
+    "Sound": "Звук",
+    "SplitStack": "Разделить стопку",
+    "StickDeadzone": "Мёртвая зона стика",
+    "StormEffects": "Эффекты бури",
+    "Style": "Стиль",
+    "SwapUseInteract": "Поменять местами использование и взаимодействие",
+    "SwitchEquipmentLoadout": "Сменить комплект экипировки",
+    "SwitchLoadout": "Сменить комплект",
+    "TapAnyControlToEditItOrHoldAndDragToMoveIt": "Коснитесь элемента, чтобы изменить его, или удерживайте и перетащите, чтобы переместить.",
+    "TapAnywhereToAddANewButton": "Коснитесь любого места, чтобы добавить кнопку",
+    "TapAnywhereToAddANewJoystick": "Коснитесь любого места, чтобы добавить джойстик",
+    "Touchpad": "Тачпад",
+    "TapAnywhereToAddANewTouchpad": "Коснитесь места для размещения тачпада",
+    "TapAnywhereToAddANewRadialMenu": "Коснитесь любого места, чтобы добавить круговое меню",
+    "ImproveGamePreset": "Набор ImproveGame",
+    "TargetLockDisabled": "Захват цели выключен",
+    "TargetLockEnabled": "Захват цели включён",
+    "TargetLockMode": "Приоритет захвата цели",
+    "NearestTarget": "Ближайшая цель",
+    "TargetNearCursor": "Ближайшая к курсору цель",
+    "Team": "Команда",
+    "Texture": "Текстура",
+    "TheHostLauncherIsUnavailableInThisVersion": "В этой версии запуск сервера недоступен.",
+    "Toggle": "Переключить",
+    "TogglePvP": "Переключить PvP",
+    "ToggleSmartCursor": "Переключить умный курсор",
+    "Tools": "Инструменты",
+    "TopShortcuts": "Верхняя панель команд",
+    "Touch": "Касание",
+    "TouchControls": "Сенсорное управление",
+    "TouchInput": "Сенсорный ввод",
+    "TryTheseControlsAndMoveThemWhereTheyFeelComfortableOrEditYourOwnCustomLayout": "Попробуйте эти элементы управления и переместите их, как вам удобно,\nили настройте собственную раскладку.",
+    "UIFontSize": "Размер шрифта интерфейса",
+    "UIScale": "Масштаб интерфейса",
+    "UnableToSaveSettings": "Не удалось сохранить настройки",
+    "Unbind": "Не назначено",
+    "Unbound": "Не назначено",
+    "Vertical": "Вертикально",
+    "Undershirt": "Нижняя рубашка",
+    "Unfavorite": "Убрать из избранного",
+    "Use": "Использовать",
+    "UseAddToJoinALocalTModLoaderSessionByIP": "Нажмите «Добавить», чтобы подключиться к локальной игре tModLoader по IP-адресу.",
+    "UseItem": "Использовать предмет",
+    "UseTwoSticksToMoveAndAimSuitableForAdvancedPlay": "Используйте два стика для движения и прицеливания. Подходит для опытных игроков.",
+    "UseTwoSticksToMoveAndAimWithSeparateShortcutButtons": "Два стика для движения и прицеливания с отдельными кнопками быстрых действий.",
+    "Vacuum": "Притягивание предметов",
+    "Vanity": "Декоративные предметы",
+    "Video": "Видео",
+    "Voice": "Голос",
+    "Waves": "Волны",
+    "Weapons": "Оружие",
+    "WindSway": "Колыхание от ветра",
+    "WorldGeneral": "Основное",
+    "Zoom": "Масштаб",
+    "ZoomIn": "Приблизить",
+    "ZoomOut": "Отдалить"
+  }
+}

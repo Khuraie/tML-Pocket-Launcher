@@ -34,7 +34,12 @@ internal fun ControlProperties(
     val style = c.paint ?: JSONObject()
     val size = c.num("Size", 1f).coerceAtLeast(.01f)
     val kind = c.kind
-    val type = listOf("joystick", "button", "radialmenu")[kind]
+    val type = when (kind) {
+        0 -> "joystick"
+        2 -> "radialmenu"
+        4 -> "touchpad"
+        else -> "button"
+    }
     val data =
         saved
             ?: style.merged(
@@ -165,6 +170,8 @@ internal fun ControlProperties(
                 paint("polygonPoints" to JSONArray(points + params("x" to .5, "y" to .5)))
             }
         }
+    }
+    if (kind == 1 || kind == 4) {
         for ((field, label) in listOf("width" to "宽度", "height" to "高度")) {
             ControlRange(ui.t(label), data.num(field, .16f), .02f..1f) { value ->
                 if (data.optBoolean("isSizeRatioLocked", true)) {
@@ -192,7 +199,7 @@ internal fun ControlProperties(
         ControlToggle(ui.t("游戏中可见"), data.optBoolean("isVisible", true)) {
             launcher("isVisible" to it)
         }
-        ControlToggle(ui.t("点按切换按下状态"), data.optBoolean("isToggle", false)) {
+        if (kind == 1) ControlToggle(ui.t("点按切换按下状态"), data.optBoolean("isToggle", false)) {
             launcher("isToggle" to it)
         }
     }
@@ -303,7 +310,6 @@ internal fun ControlProperties(
     ControlRange(ui.t("单个控件大小"), size, .35f..2f) { change("Size" to it) }
     ControlRange(ui.t("控件横向位置"), c.num("X", .5f), 0f..1f) { change("X" to it) }
     ControlRange(ui.t("控件纵向位置"), c.num("Y", .5f), 0f..1f) { change("Y" to it) }
-    ControlToggle(ui.t("允许多点触控"), c.optBoolean("Multitouch", true)) { change("Multitouch" to it) }
     ControlTexturePicker(ui) { image ->
         if (saved == null) change("CustomTexture" to image)
         else

@@ -32,9 +32,9 @@ internal fun Modifier.tmlRim(shape: Shape): Modifier {
 
 @Composable
 internal fun LauncherPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.()->Unit) {
-    val shape = MaterialTheme.shapes.medium
     val skin = LocalLauncherSkin.current
-    val panel = if (skin == "liquid") Modifier.launcherGlass(GlassRole.Panel,26.dp)
+    val shape = if (skin == "liquid") GlassSquircleShape(DefaultSquircleRadius) else MaterialTheme.shapes.medium
+    val panel = if (skin == "liquid") Modifier.launcherGlass(GlassRole.Panel, DefaultSquircleRadius)
         else Modifier.background(MaterialTheme.colorScheme.surface,shape)
             .border(if (skin == "tml") 2.dp else 1.dp,if (skin == "tml" && MaterialTheme.colorScheme.background.luminance() > .45f) Color(0xff8b9bb6) else MaterialTheme.colorScheme.outline,shape)
     Column(modifier.then(if (skin == "tml") Modifier.tmlRim(shape) else Modifier).clip(shape)
@@ -53,7 +53,7 @@ internal fun LaunchDock(ui: LauncherUi, narrow: Boolean) {
     val sourceName = when (source) { "android" -> "Terraria PE"; "gog" -> "GOG"; else -> "Steam" }
     val openSources = { ui.gameTab = "terraria"; ui.navigate("games") }
     Row(Modifier.fillMaxWidth().then(if (LocalLauncherSkin.current == "liquid") Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp) else Modifier).heightIn(min = if (narrow) 64.dp else 68.dp)
-        .then(if (LocalLauncherSkin.current == "liquid") Modifier.launcherGlass(GlassRole.Dock, 26.dp)
+        .then(if (LocalLauncherSkin.current == "liquid") Modifier.launcherGlass(GlassRole.Dock, 34.dp, capsule = true)
             else Modifier.background(colors.surface,shape).border(2.dp,if (lightTml) Color(0xff8b9bb6) else colors.outline,shape))
         .padding(horizontal = if (narrow) 14.dp else 22.dp,vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -103,8 +103,26 @@ internal fun HomeDashboard(ui: LauncherUi,tab: String,narrow: Boolean) {
     var customize by remember { mutableStateOf(false) }
     val tools = ui.preferences.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods","browse","controls","storage")
     val state = ui.state
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.Top) {
-        if (!state.optBoolean("storageGranted")) Row(Modifier.fillMaxWidth().heightIn(min = 80.dp).background(MaterialTheme.colorScheme.surface.copy(alpha = .65f),RoundedCornerShape(12.dp)).border(1.dp,MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(12.dp)).padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
+    val liquidHome = LocalLauncherSkin.current == "liquid"
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val availableHeight = maxHeight
+    val fillLandscapeDashboard =
+        liquidHome && !narrow && tab == "dashboard" && state.optBoolean("storageGranted") && state.isNull("error")
+    val dashboardHeight = availableHeight.coerceIn(212.dp, 280.dp)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = if (liquidHome) Arrangement.Center else Arrangement.Top,
+    ) {
+        if (!state.optBoolean("storageGranted")) Row(
+            Modifier.fillMaxWidth().heightIn(min = 80.dp)
+                .then(
+                    if (liquidHome) Modifier.launcherGlass(GlassRole.Panel, 22.dp)
+                    else Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = .65f), RoundedCornerShape(12.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                )
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Icon(painterResource(R.drawable.launcher_folder),null,Modifier.size(18.dp))
             Text(ui.t("授予文件访问权限后，将自动创建共享游戏目录和模组文件夹。"),(if (narrow) Modifier.weight(1f) else Modifier.widthIn(max = 332.dp)).padding(horizontal = 10.dp),fontSize = 11.sp,lineHeight = 17.sp,color = MaterialTheme.colorScheme.onSurfaceVariant)
             LauncherButton(onClick = { ui.action("files.permission") },modifier = Modifier.width(if (narrow) 101.dp else 134.dp)) { Text(ui.t("授予文件访问权限"),textAlign = TextAlign.Center,fontSize = 12.sp,lineHeight = 17.sp) }
@@ -122,26 +140,44 @@ internal fun HomeDashboard(ui: LauncherUi,tab: String,narrow: Boolean) {
             }
             val mods = state.optJSONArray("mods").objects()
             val tasks = LocalStoreDownloads.current.tasks.count { it.active }
-            Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(if (liquidHome) 14.dp else 12.dp),horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf("mods" to "启用模组","controls" to "控制管理","downloads" to "下载任务").forEach { (id,label) ->
-                    LauncherButton(onClick = { ui.navigate(id) },modifier = Modifier.weight(1f)) {
-                        Column {
-                            if (id == "controls") Icon(painterResource(routeIcon(id)),null,Modifier.size(22.dp))
+                    LauncherButton(
+                        onClick = { ui.navigate(id) },
+                        modifier = Modifier.weight(1f),
+                        cornerRadius = if (liquidHome) 20.dp else null,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (id == "controls") Icon(painterResource(routeIcon(id)),null,Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
                             else Text(if (id == "mods") "${mods.count { it.optBoolean("enabled") }} / ${mods.size}" else tasks.toString(),style = MaterialTheme.typography.titleLarge)
-                            Text(ui.t(label),style = MaterialTheme.typography.labelMedium)
+                            Text(ui.t(label),style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
         } else if (narrow) {
             GameSetupPanel(ui,Modifier.fillMaxWidth())
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             HomeTools(ui,tools,Modifier.fillMaxWidth()) { customize = true }
-        } else Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GameSetupPanel(ui,Modifier.weight(1.16f))
-            HomeTools(ui,tools,Modifier.weight(1f)) { customize = true }
+        } else Row(
+            if (fillLandscapeDashboard) Modifier.fillMaxWidth().height(dashboardHeight) else Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GameSetupPanel(
+                ui,
+                Modifier.weight(1.16f).then(if (fillLandscapeDashboard) Modifier.fillMaxHeight() else Modifier),
+                fillHeight = fillLandscapeDashboard,
+            )
+            HomeTools(
+                ui,
+                tools,
+                Modifier.weight(1f).then(if (fillLandscapeDashboard) Modifier.fillMaxHeight() else Modifier),
+                fillHeight = fillLandscapeDashboard,
+            ) { customize = true }
         }
         if (!state.isNull("error")) TextButton(onClick = { ui.navigate("downloads") }) { Text(ui.t(state.optString("error"))) }
+    }
     }
     if (customize) ShortcutPicker(ui) { customize = false }
 }
@@ -169,7 +205,8 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
                             LauncherButton(onClick = {
                                 full = false
                                 if (id in draft) draft.remove(id) else if (draft.size < 4) draft.add(id) else full = true
-                            },modifier = Modifier.weight(1f).height(76.dp)) {
+                            },modifier = Modifier.weight(1f).height(76.dp), cornerRadius = 20.dp,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
                                 Icon(painterResource(routeIcon(id)),null,Modifier.size(18.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(ui.t(quickLabel(id)),fontSize = 12.sp,fontWeight = FontWeight.Medium)
@@ -198,23 +235,27 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
 }
 
 @Composable
-private fun GameSetupPanel(ui: LauncherUi,modifier: Modifier) {
+private fun GameSetupPanel(ui: LauncherUi, modifier: Modifier, fillHeight: Boolean = false) {
     val state = ui.state
     var inspecting by remember { mutableStateOf(false) }
     var checkError by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ready = listOf(!state.libraryString("terraria").isBlank(),state.libraryString("tml").isNotBlank() && !state.optBoolean("peContentMismatch"),state.optBoolean("runtime"))
+    val config = LocalConfiguration.current
+    val compact = config.screenWidthDp <= 480
+    val liquid = LocalLauncherSkin.current == "liquid"
     LauncherPanel(modifier) {
-        Box(Modifier.fillMaxWidth().height(if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <= 480) (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .13f).coerceIn(60f,120f).dp else if (LocalLauncherSkin.current == "liquid") 76.dp else 62.dp)) {
+        Box(Modifier.fillMaxWidth().height(if (compact) (config.screenHeightDp * .10f).coerceIn(56f, 84f).dp else if (liquid) 72.dp else 62.dp)) {
             Image(painterResource(R.drawable.launcher_forest),null,Modifier.matchParentSize(),contentScale = ContentScale.Crop)
             Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x2210212e),Color(0xec0a1a23)))))
-            Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp,bottom = 5.dp)) {
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 14.dp,bottom = 5.dp)) {
                 Text(ui.t("游戏准备"),color = Color.White,fontSize = 11.sp,lineHeight = 13.sp)
                 Text("tModLoader",color = Color.White,fontSize = 24.sp,lineHeight = 27.sp,fontWeight = FontWeight.Bold)
             }
+            val badgeShape = if (liquid) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(4.dp)
             Text(ui.t("{ready} / {total} 已就绪").replace("{ready}",ready.count { it }.toString()).replace("{total}","3"),
-                Modifier.align(Alignment.BottomEnd).padding(end = 12.dp,bottom = if (LocalConfiguration.current.screenWidthDp <= 480) 10.dp else 6.dp).background(Color(0xc90e202a),RoundedCornerShape(4.dp)).border(1.dp,Color.White.copy(alpha = .26f),RoundedCornerShape(4.dp)).padding(horizontal = 7.dp,vertical = 3.dp),
+                Modifier.align(Alignment.BottomEnd).padding(end = 14.dp,bottom = if (compact) 8.dp else 6.dp).background(Color(0xc90e202a),badgeShape).border(1.dp,Color.White.copy(alpha = .26f),badgeShape).padding(horizontal = if (liquid) 10.dp else 7.dp,vertical = 3.dp),
                 color = Color.White,style = MaterialTheme.typography.labelMedium)
         }
         val source = when (state.libraryString("terrariaSource")) {
@@ -227,8 +268,13 @@ private fun GameSetupPanel(ui: LauncherUi,modifier: Modifier) {
             if (state.optBoolean("peContentMismatch")) ui.t("{version} 无法提供转换后的 PE 资源所需文件，请选择其他 tModLoader 版本。").replace("{version}",tml)
             else tml.ifBlank { ui.t("下载官方版本，或导入发行 ZIP") },
             ui.t(if (ready[2]) "Android 运行时与兼容层已打包" else "正在检查运行时…"))
+        val iconTileShape = if (liquid) GlassSquircleShape(12.dp) else MaterialTheme.shapes.small
+        val rowHeight = if (compact) (config.screenHeightDp * .064f).coerceIn(46f, 56f).dp else (config.screenHeightDp * .076f).coerceIn(48f, 70f).dp
         listOf("Terraria","tModLoader","运行环境").forEachIndexed { index,label ->
-            Row(Modifier.fillMaxWidth().heightIn(min = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .078f).coerceIn(49f,74f).dp - if (index > 0) 1.dp else 0.dp).clickable {
+            val rowMod =
+                if (fillHeight) Modifier.fillMaxWidth().weight(1f)
+                else Modifier.fillMaxWidth().heightIn(min = rowHeight - if (index > 0) 1.dp else 0.dp)
+            Row(rowMod.clickable {
                 when (index) {
                     0 -> { ui.gameTab = "terraria"; ui.navigate("games") }
                     1 -> ui.navigate("versions")
@@ -244,8 +290,8 @@ private fun GameSetupPanel(ui: LauncherUi,modifier: Modifier) {
                         }
                     }
                 }
-            }.padding(horizontal = 12.dp,vertical = 4.dp),verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer,MaterialTheme.shapes.small),contentAlignment = Alignment.Center) {
+            }.padding(horizontal = if (liquid) 14.dp else 12.dp,vertical = 4.dp),verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (liquid) .65f else 1f),iconTileShape),contentAlignment = Alignment.Center) {
                     if(index < 2) Image(painterResource(if(index == 0) R.drawable.launcher_terraria else R.drawable.launcher_tmodloader),null,Modifier.size(30.dp))
                 else Icon(painterResource(R.drawable.launcher_patch),null,Modifier.size(18.dp),tint = MaterialTheme.colorScheme.primary)
                 }
@@ -255,7 +301,7 @@ private fun GameSetupPanel(ui: LauncherUi,modifier: Modifier) {
                 }
                 Icon(painterResource(if (ready[index]) R.drawable.launcher_check else R.drawable.launcher_chevron),null,Modifier.size(13.dp),tint = if (ready[index]) Color(0xff86bc75) else MaterialTheme.colorScheme.primary)
             }
-            if (index < 2) HorizontalDivider(thickness = 1.dp,color = MaterialTheme.colorScheme.outline)
+            if (index < 2) HorizontalDivider(thickness = 1.dp,color = MaterialTheme.colorScheme.outline.copy(alpha = if (liquid) .28f else 1f))
         }
     }
     if (inspecting || checkError != null) {
@@ -277,7 +323,7 @@ private fun GameSetupPanel(ui: LauncherUi,modifier: Modifier) {
                     val results = listOf(
                         "Terraria" to state.libraryString("terraria").ifBlank { missing },
                         "tModLoader" to state.libraryString("tml").ifBlank { missing },
-                        "Android 运行时" to ui.t(if (state.optBoolean("runtime")) "已随 APK 提供" else "运行时资产缺失"),
+                        "Android 运行时" to ui.t(if (state.optBoolean("runtime")) "已就绪" else if (state.optBoolean("net11DownloadSupported") && ui.preferences.optString("dotnetRuntime") == "11") "请在设置 → 游戏与运行中下载 .NET 11 运行时" else "运行时资产缺失"),
                         "启动" to ui.t(if (state.optBoolean("ready")) "资源已就绪，启动时再次检查依赖" else "请先完成资源准备")
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -296,31 +342,53 @@ private fun GameSetupPanel(ui: LauncherUi,modifier: Modifier) {
 }
 
 @Composable
-private fun HomeTools(ui: LauncherUi,tools: List<String>, modifier: Modifier,customize: ()->Unit) {
+private fun HomeTools(ui: LauncherUi, tools: List<String>, modifier: Modifier, fillHeight: Boolean = false, customize: () -> Unit) {
     val compact = LocalConfiguration.current.screenWidthDp <= 480
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 2.dp),verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(if (compact) 32.dp else 30.dp).padding(horizontal = 4.dp),verticalAlignment = Alignment.CenterVertically) {
             Text(ui.t("常用工具"),Modifier.weight(1f),style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = customize,contentPadding = PaddingValues(horizontal = 6.dp,vertical = 0.dp)) { Text(ui.t("自定义")); Icon(painterResource(R.drawable.launcher_sliders),null,Modifier.size(13.dp)) }
+            TextButton(onClick = customize,contentPadding = PaddingValues(horizontal = 6.dp,vertical = 0.dp)) { Text(ui.t("自定义")); Spacer(Modifier.width(4.dp)); Icon(painterResource(R.drawable.launcher_sliders),null,Modifier.size(13.dp)) }
         }
+        Spacer(Modifier.height(6.dp))
         tools.chunked(2).forEachIndexed { index,pair ->
-            if (index > 0) Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (index > 0) Spacer(Modifier.height(8.dp))
+            val rowModifier =
+                if (fillHeight) Modifier.fillMaxWidth().weight(1f)
+                else Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+            Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { id ->
-                    LauncherButton(onClick = { ui.navigate(quickRoutes[id] ?: id) },modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(if (compact) 9.dp else 15.dp)) {
-                        val icon = @Composable { Icon(painterResource(routeIcon(id)),null,Modifier.size(22.dp),tint = MaterialTheme.colorScheme.primary) }
+                    LauncherButton(
+                        onClick = { ui.navigate(quickRoutes[id] ?: id) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        cornerRadius = 20.dp,
+                        contentPadding = PaddingValues(horizontal = if (compact) 14.dp else 16.dp, vertical = if (compact) 10.dp else 8.dp),
+                    ) {
+                        val icon = @Composable { Icon(painterResource(routeIcon(id)),null,Modifier.size(if (compact) 19.dp else 19.dp),tint = MaterialTheme.colorScheme.primary) }
                         val caption = @Composable {
                             Column {
-                                Text(ui.t(quickLabel(id)),fontSize = 13.sp,lineHeight = 20.sp,fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    ui.t(quickLabel(id)),
+                                    fontSize = if (compact) 12.5.sp else 13.sp,
+                                    lineHeight = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 Spacer(Modifier.height(2.dp))
-                                Text(ui.t(quickDetails[id].orEmpty()),fontSize = 11.sp,lineHeight = 17.sp,color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    ui.t(quickDetails[id].orEmpty()),
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
-                        if (compact) Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(6.dp),verticalAlignment = Alignment.CenterVertically) {
+                        if (compact) Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(10.dp),verticalAlignment = Alignment.CenterVertically) {
                             icon()
                             caption()
-                        } else Column(Modifier.fillMaxWidth(),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        } else Column(Modifier.fillMaxWidth(),verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             icon()
                             caption()
                         }

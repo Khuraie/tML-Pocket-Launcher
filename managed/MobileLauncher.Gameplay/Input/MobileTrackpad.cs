@@ -31,12 +31,19 @@ internal static class MobileTrackpad
     private static extern int TouchMouseEnabled();
 
     private static bool usingSdlMouse;
+    internal static bool EmulatesTouchMouse => usingSdlMouse && MobileTouchInput.UsingTouch;
     internal static bool Enabled => !usingSdlMouse && !MobileTouchInput.UsingKeyboardMouse && MobileJoystickConfig.Instance?.ShowMouseCursor == true;
     internal static TouchCollection ControlContacts { get; private set; } = EmptyContacts;
     internal static IReadOnlyList<MobileTouchContact> PinchContacts => pinchContacts;
     internal static bool Clicked { get; private set; }
     private static Vector2 Bounds => new(Math.Max(1, TouchPanel.DisplayWidth), Math.Max(1, TouchPanel.DisplayHeight));
     internal static Vector2 ScreenPosition => MobileJoystickInput.ScaleTouchPosition(cursor * (Bounds - Vector2.One));
+
+    internal static void SetScreenPosition(Vector2 position)
+    {
+        var screen = MobileJoystickInput.ScaleTouchPosition(Bounds - Vector2.One);
+        cursor = Vector2.Clamp(position / Vector2.Max(screen, Vector2.One), Vector2.Zero, Vector2.One);
+    }
 
     internal static bool ReadPointer(ref Vector2 position)
     {

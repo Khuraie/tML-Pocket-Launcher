@@ -483,21 +483,29 @@ const detailMessages = [
 
 export function translateNativeDetail(message: string, overrides?: Record<string, string>): string {
   if (!/[\u3400-\u9fff]/.test(message)) return message;
+  function format(key: string, fallback: string, fields: Record<string, string>) {
+    return (overrides?.[key] || fallback).replace(/\{(\w+)\}/g, (token, name: string) => fields[name] ?? token);
+  }
   // The sidebar, alerts and history can receive the fully formatted native string directly.
   const source = /^(GitHub|Gitee) 请求失败（HTTP (\d{3})），请重试$/.exec(message);
-  if (source) return `${source[1]} request failed (HTTP ${source[2]}). Try again.`;
+  if (source) return format('{source} 请求失败（HTTP {code}），请重试', '{source} request failed (HTTP {code}). Try again.', { source: source[1], code: source[2] });
   const depot = /^Steam 无权下载资源库 (\d+)：(.+)$/.exec(message);
-  if (depot) return `Steam denied access to depot ${depot[1]} (${depot[2]}).`;
+  if (depot) return format('Steam 无权下载资源库 {depot}：{detail}', 'Steam denied access to depot {depot} ({detail}).', { depot: depot[1], detail: depot[2] });
   const releaseStart = /^正在从 (Gitee|GitHub) 下载 (.+)…$/.exec(message);
-  if (releaseStart) return `Downloading ${releaseStart[2]} from ${releaseStart[1]}…`;
+  if (releaseStart) return format('正在从 {source} 下载 {release}…', 'Downloading {release} from {source}…', { source: releaseStart[1], release: releaseStart[2] });
   const workshop = /^正在下载工坊内容 · (\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)? MB)$/.exec(message);
-  if (workshop) return `Downloading Workshop content · ${workshop[1]}`;
+  if (workshop) return format('正在下载工坊内容 · {size}', 'Downloading Workshop content · {size}', { size: workshop[1] });
   const release = /^正在下载 (.+) · (\d+(?:\.\d+)? MB)$/.exec(message);
-  if (release) return `Downloading ${release[1]} · ${release[2]}`;
+  if (release) return format('正在下载 {release} · {size}', 'Downloading {release} · {size}', { release: release[1], size: release[2] });
   const file = /^正在读取文件 (\d+) \/ (\d+)…$/.exec(message);
-  if (file) return `Reading file ${file[1]} of ${file[2]}…`;
+  if (file) return format('正在读取文件 {current} / {total}…', 'Reading file {current} of {total}…', { current: file[1], total: file[2] });
   const conversion = /^正在转换(贴图、字体和音效|音乐)（(\d+)\/(\d+)）…$/.exec(message);
-  if (conversion) return `Converting ${conversion[1] === '音乐' ? 'music' : 'textures, fonts and sound effects'} (${conversion[2]}/${conversion[3]})…`;
+  if (conversion) {
+    const music = conversion[1] === '音乐';
+    return format(music ? '正在转换音乐（{current}/{total}）…' : '正在转换贴图、字体和音效（{current}/{total}）…',
+      music ? 'Converting music ({current}/{total})…' : 'Converting textures, fonts and sound effects ({current}/{total})…',
+      { current: conversion[2], total: conversion[3] });
+  }
   for (const { source, prefix, suffix, translation } of detailMessages) {
     if (message.startsWith(prefix) && message.endsWith(suffix) && message.length > prefix.length + suffix.length) {
       const detail = message.slice(prefix.length, message.length - suffix.length);

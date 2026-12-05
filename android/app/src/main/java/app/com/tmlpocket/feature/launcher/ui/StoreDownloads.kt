@@ -401,7 +401,7 @@ internal fun StoreDownloadsPage(ui: LauncherUi) {
             queue.tasks.filter { it.status == "queued" } +
             queue.tasks.asReversed().filter { !it.active }
     Surface(
-        Modifier.fillMaxSize().launcherGlass(GlassRole.Panel, 19.dp),
+        Modifier.fillMaxSize().launcherGlass(GlassRole.Panel, 24.dp),
         color =
             if (LocalLauncherSkin.current == "liquid")
                 androidx.compose.ui.graphics.Color.Transparent
@@ -512,8 +512,8 @@ private fun TaskContents(ui: LauncherUi, task: StoreTask, compact: Boolean) {
             else
                 Image(
                     painterResource(
-                        if (task.resumable) R.drawable.tmodloader_icon
-                        else R.drawable.store_terraria
+                        if (task.resumable) R.drawable.launcher_tmodloader
+                        else R.drawable.launcher_terraria
                     ),
                     null,
                     Modifier.size(iconSize),

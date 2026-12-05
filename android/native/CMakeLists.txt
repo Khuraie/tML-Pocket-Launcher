@@ -123,13 +123,13 @@ foreach(graphics_target SDL3-shared SDL2 FNA3D mojoshader FAudio-shared astcenc-
     if(TARGET ${graphics_target})
         target_compile_options(${graphics_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
-            "$<$<NOT:$<CONFIG:Debug>>:-O3;-flto=thin>"
+            "$<$<NOT:$<CONFIG:Debug>>:-O3;-flto=thin;-ffunction-sections;-fdata-sections>"
         )
     endif()
 endforeach()
 foreach(shared_perf_target SDL3-shared SDL2 FNA3D FAudio-shared theorafile)
     if(TARGET ${shared_perf_target})
-        target_link_options(${shared_perf_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin>")
+        target_link_options(${shared_perf_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections>")
     endif()
 endforeach()
 

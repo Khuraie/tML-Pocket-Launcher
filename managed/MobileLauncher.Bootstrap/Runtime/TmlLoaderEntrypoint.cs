@@ -45,7 +45,7 @@ public sealed class TmlLoaderEntrypoint
             ApplyAndroidCompatibilityPatch(assembly);
             using var platformServices = AndroidPlatformServiceProxy.TryConfigure(assembly, androidBridge);
             using var mobilePatches = IsAndroidRuntime() ? LoadBundledPatches(assembly, androidBridge) : null;
-            using var gameplay = IsAndroidRuntime() ? LoadBundledGameplay() : null;
+            using var gameplay = IsAndroidRuntime() && Environment.GetEnvironmentVariable("TML_DEDICATED_SERVER") != "1" ? LoadBundledGameplay() : null;
             using var importedCompatibility = IsAndroidRuntime()
                 ? new ImportedGameCompatibility(assembly, androidBridge, platformServices is null)
                 : null;

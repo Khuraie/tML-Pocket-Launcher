@@ -25,6 +25,9 @@ public partial class MobileInventorySystem : MobileSystem
 	private Vector2 pointer, pointerReleasePosition;
 	private Vector2? pendingTouchPress;
 	private ulong inputVersion, drawnVersion;
+	private Item repeatingOutput;
+	private Rectangle transactionBounds;
+	private ulong nextTransactionTick;
 	private MobileInventoryLayout layout;
 	private readonly Dictionary<string, Texture2D> textures = new();
 	private readonly Item[] trashSlot = { new Item() };
@@ -86,7 +89,7 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	public override void Unload()
 	{
-		EndShopRepeat();
+		repeatingOutput = null;
 		upperSkill = null;
 		upperIcon = null;
 		UnloadFargoLayout();
@@ -148,13 +151,11 @@ public partial class MobileInventorySystem : MobileSystem
 			pointerDown = pointerPressed = pointerReleased = touchInput = dragging = splitSliding = false;
 			touchId = -1;
 			dragSource = null;
-			heldCraftRecipe = -1;
-			EndShopRepeat();
+			repeatingOutput = null;
 			pendingSelectedUse = explicitUseActive = false;
 			pointerNeedsRelease = true;
 			return;
 		}
-		if (!MobileShop) EndShopRepeat();
 		if (Enabled && Main.InReforgeMenu && (!Main.playerInventory || Main.LocalPlayer.talkNPC < 0
 			|| Main.LocalPlayer.chest != -1 || Main.npcShop != 0 || Main.InGuideCraftMenu))
 			CloseReforge();
@@ -225,6 +226,7 @@ public partial class MobileInventorySystem : MobileSystem
 			if (!cursorDown) pointerNeedsRelease = false;
 			pointerDown = cursorDown && !pointerNeedsRelease;
 		}
+		if (!pointerDown || !previous || !transactionBounds.Contains(pointer.ToPoint())) repeatingOutput = null;
 		// Several input updates can precede a draw. Retain an edge until the
 		// inventory consumes it instead of overwriting a quick tap's press.
 		if (pointerDown && !previous && touchInput && !MobileTrackpad.Enabled && !pointerPressed)
@@ -252,7 +254,7 @@ public partial class MobileInventorySystem : MobileSystem
 		if (MobileMenuSystem.EditingInterfaceLayout || Main.ingameOptionsWindow && Enabled && Main.playerInventory) return;
 		if (!Main.ingameOptionsWindow) UpdateGuideSession();
 		if (!Active) {
-			EndShopRepeat();
+			repeatingOutput = null;
 			UpdateDisplayInventory(default);
 			visibleHitAreas.Clear();
 			orig(self);
@@ -469,7 +471,10 @@ public partial class MobileInventorySystem : MobileSystem
 			}
 		}
 		if (hovering) { Main.HoverItem = new Item(); Main.hoverItemName = ""; }
-		DrawPhoneSlot(items[index], context, index, element, locked);
+		bool dropTarget = IsHighlightedDropSlot(slot);
+		bool bag = ReferenceEquals(items, Main.LocalPlayer.inventory) && index < 50;
+		DrawPhoneSlot(items[index], context, index, element, locked, dropTarget && bag);
+		if (dropTarget && !bag) Border(r, Color.Yellow);
 	}
 	private static void SetSlotScale(Rectangle r) => Main.inventoryScale = r.Width / (float)TextureAssets.InventoryBack.Value.Width;
 	private bool Hover(Rectangle r)
@@ -483,6 +488,33 @@ public partial class MobileInventorySystem : MobileSystem
 		if (used || !pointerPressed || !Hover(r)) return false;
 		used = true; ConsumeNativeClick();
 		SoundEngine.PlaySound(SoundID.MenuTick);
+		return true;
+	}
+
+	// Only a fresh press arms a transaction. Draws between input samples cannot advance it.
+	private bool TakeTransactionPress(Item output, Rectangle bounds, bool crafting)
+	{
+		if (output == null || !Hover(bounds)) {
+			repeatingOutput = null;
+			return false;
+		}
+		if (used) return false;
+		if (pointerPressed) {
+			bool canRepeat = pointerDown && !pointerReleased && output.maxStack > 1 && (!crafting || !output.CanHavePrefixes());
+			repeatingOutput = canRepeat ? output : null;
+			transactionBounds = bounds;
+			nextTransactionTick = inputVersion + 20;
+			ConsumeNativeClick();
+		}
+		else {
+			if (!pointerDown || !ReferenceEquals(output, repeatingOutput) || bounds != transactionBounds) {
+				repeatingOutput = null;
+				return false;
+			}
+			if (inputVersion < nextTransactionTick) return false;
+			nextTransactionTick = inputVersion + (ulong)Math.Max(1, Main.stackDelay);
+		}
+		used = true;
 		return true;
 	}
 	private void ConsumeNativeClick() { nativeClickConsumed = true; Main.mouseLeftRelease = false; }

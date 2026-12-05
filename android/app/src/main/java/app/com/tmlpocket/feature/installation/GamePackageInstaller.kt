@@ -335,6 +335,12 @@ class GamePackageInstaller(private val filesDir: File) {
         (layouts[TerrariaSource.STEAM] ?: layouts[TerrariaSource.GOG])?.content
     }
 
+    fun compilerRoot(versionId: String?): File? = synchronized(installLock) {
+        val state = readState()
+        if (versionId == null) installedLayout(PackageKind.TMODLOADER, state)?.root
+        else versionLayout(versionId, TmlVersionCatalog(state).requireRecord(versionId))?.root
+    }
+
     fun installation(versionId: String? = null): InstalledGame? =
         synchronized(installLock) {
             runCatching {

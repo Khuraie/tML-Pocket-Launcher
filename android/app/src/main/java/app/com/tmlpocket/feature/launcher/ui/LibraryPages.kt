@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -38,6 +40,7 @@ internal fun LibraryPage(page: String, ui: LauncherUi) {
             "instances" -> LibraryInstances(ui)
             "mods" -> LibraryMods(ui)
             "packs" -> LibraryPacks(ui)
+            "mod-projects" -> LibraryModProjects(ui)
             "textures" -> LibraryTextures(ui)
             "patches" -> LibraryPatches(ui)
             "backups" -> LibraryBackups(ui)
@@ -117,18 +120,23 @@ internal fun CatalogLoading(label: String) {
 }
 
 @Composable
-internal fun LibraryCard(title: String, detail: String = "", icon: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit = {}) {
+internal fun LibraryCard(title: String, detail: CharSequence = "", icon: (@Composable () -> Unit)? = null, headerAction: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit = {}) {
     val liquid = LocalLauncherSkin.current == "liquid"
-    Surface(modifier = Modifier.fillMaxWidth().launcherGlass(GlassRole.Panel, 10.dp), shape = RoundedCornerShape(10.dp),
+    val cardShape = if (liquid) GlassSquircleShape(24.dp) else RoundedCornerShape(10.dp)
+    Surface(modifier = Modifier.fillMaxWidth().then(if (liquid) Modifier.launcherGlass(GlassRole.Panel, 24.dp) else Modifier), shape = cardShape,
         border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(horizontal = if (liquid) 14.dp else 10.dp, vertical = if (liquid) 11.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 icon?.invoke()
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleSmall)
-                    if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (detail.isNotBlank()) {
+                        val subtitle = detail as? AnnotatedString ?: AnnotatedString(detail.toString())
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
+                headerAction?.invoke()
             }
             content()
         }
@@ -145,24 +153,34 @@ internal fun LibraryActions(content: @Composable () -> Unit) {
 
 @Composable
 internal fun LibraryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.launcherGlass(GlassRole.Control, 12.dp),
-        shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)) {
+    val liquid = LocalLauncherSkin.current == "liquid"
+    val shape = if (liquid) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(12.dp)
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = if (liquid) Modifier.launcherGlass(GlassRole.Control, 22.dp, capsule = true).then(if (enabled) Modifier.launcherGlassPress(22.dp, capsule = true) else Modifier) else Modifier,
+        shape = shape,
+        border = if (liquid) null else ButtonDefaults.outlinedButtonBorder(enabled),
+        contentPadding = PaddingValues(horizontal = if (liquid) 13.dp else 9.dp, vertical = 4.dp),
+    ) {
         Text(text, style = MaterialTheme.typography.labelMedium)
     }
 }
 
 @Composable
 internal fun LibrarySurfaceButton(text: String, selected: Boolean = false, enabled: Boolean = true,
-    onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false, dropdown: Boolean = false) {
-    val shape = MaterialTheme.shapes.small
+    onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false, dropdown: Boolean = false, textColor: Color? = null) {
+    val liquid = LocalLauncherSkin.current == "liquid"
+    val shape = if (liquid) androidx.compose.foundation.shape.CircleShape else MaterialTheme.shapes.small
     val colors = MaterialTheme.colorScheme
     val edge = if (selected) colors.primary else colors.onSurface.copy(alpha = if (enabled) .8f else .38f)
-    val surface = if (LocalLauncherSkin.current == "liquid") Modifier.launcherGlass(if (selected) GlassRole.Selected else GlassRole.Control, 12.dp)
+    val surface = if (liquid) Modifier.launcherGlass(if (selected) GlassRole.Selected else GlassRole.Control, 22.dp, capsule = true).then(if (enabled) Modifier.launcherGlassPress(22.dp, capsule = true) else Modifier)
         else Modifier.shadow(2.dp, shape).clip(shape).background(colors.secondaryContainer).border(1.dp,edge,shape)
-    Box(modifier.then(surface).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        .padding(horizontal = if (compact) 7.dp else 13.dp), contentAlignment = Alignment.Center) {
+    val input = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(modifier.then(surface).clickable(interactionSource = input, indication = if (liquid) null else LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = if (compact) (if (liquid) 11.dp else 7.dp) else 14.dp), contentAlignment = Alignment.Center) {
         val style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelLarge
-        val ink = (if (selected) colors.primary else colors.onSurface).copy(alpha = if (enabled) 1f else .48f)
+        val ink = (textColor ?: if (selected) colors.primary else colors.onSurface).copy(alpha = if (enabled) 1f else .48f)
         if (dropdown) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(text, Modifier.weight(1f), style = style, color = ink, maxLines = 1)
             Icon(painterResource(app.com.tmlpocket.R.drawable.launcher_chevron), null, Modifier.size(12.dp).rotate(90f), tint = colors.onSurfaceVariant)
@@ -182,8 +200,9 @@ internal fun LibraryToggle(label: String, checked: Boolean, enabled: Boolean, on
 
 @Composable
 internal fun LibraryField(label: String, value: String, onValueChange: (String) -> Unit) {
+    val liquid = LocalLauncherSkin.current == "liquid"
     OutlinedTextField(value = value, onValueChange = onValueChange, label = { Text(label) }, singleLine = true,
-        shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth())
+        shape = if (liquid) RoundedCornerShape(22.dp) else RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth())
 }
 
 @Composable

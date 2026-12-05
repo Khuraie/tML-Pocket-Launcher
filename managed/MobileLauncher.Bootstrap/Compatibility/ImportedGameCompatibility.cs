@@ -283,7 +283,7 @@ public sealed class ImportedGameCompatibility : IDisposable
         {
             if (!Directory.Exists(directory))
             {
-                _bridge.ShowToast("请先在启动器「设置 → 游戏与运行」下载 .NET 10 模组开发包", true);
+                _bridge.ShowToast("请先在启动器「设置 → 游戏与运行」下载 模组开发环境", true);
                 return null;
             }
             if (!ready)

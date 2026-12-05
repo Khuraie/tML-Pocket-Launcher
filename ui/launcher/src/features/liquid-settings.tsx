@@ -116,8 +116,8 @@ export function LiquidSettings() {
           <div className="liquid-variant-group" role="group" aria-label={t('玻璃材质')}>
             {(
               [
-                ['regular', '标准玻璃'],
                 ['clear', '晶透玻璃'],
+                ['regular', '标准玻璃'],
               ] as const
             ).map(([variant, label]) => (
               <Button
