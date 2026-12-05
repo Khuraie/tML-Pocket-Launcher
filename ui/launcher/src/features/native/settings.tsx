@@ -180,6 +180,41 @@ export function NativeRenderingSettings() {
     ? selectedRenderer
     : 'native';
   const preferences = nativeState?.preferences;
+  const savedCustomWidth =
+    preferences?.customResolutionWidth &&
+    preferences.customResolutionWidth >= 800 &&
+    preferences.customResolutionWidth <= 3840
+      ? preferences.customResolutionWidth
+      : 1920;
+  const savedCustomHeight =
+    preferences?.customResolutionHeight &&
+    preferences.customResolutionHeight >= 720 &&
+    preferences.customResolutionHeight <= 2160
+      ? preferences.customResolutionHeight
+      : 1080;
+  const [editingCustomResolution, setEditingCustomResolution] = useState(false);
+  const [customWidthInput, setCustomWidthInput] = useState(String(savedCustomWidth));
+  const [customHeightInput, setCustomHeightInput] = useState(String(savedCustomHeight));
+  useEffect(() => {
+    setCustomWidthInput(String(savedCustomWidth));
+    setCustomHeightInput(String(savedCustomHeight));
+  }, [savedCustomWidth, savedCustomHeight]);
+  const showCustomInputs = Boolean(preferences?.customResolutionEnabled) || editingCustomResolution;
+  const parsedCustomWidth = Number.parseInt(customWidthInput.trim(), 10);
+  const parsedCustomHeight = Number.parseInt(customHeightInput.trim(), 10);
+  const customResolutionValid =
+    Number.isInteger(parsedCustomWidth) &&
+    Number.isInteger(parsedCustomHeight) &&
+    parsedCustomWidth >= 800 &&
+    parsedCustomWidth <= 3840 &&
+    parsedCustomHeight >= 720 &&
+    parsedCustomHeight <= 2160 &&
+    parsedCustomWidth >= parsedCustomHeight;
+  const resolutionValue = showCustomInputs
+    ? 'custom'
+    : preferences?.fixed1080p
+      ? 'fixed'
+      : String(preferences?.renderResolutionPercent ?? 100);
   const save = (patch: Partial<NativePreferences>) =>
     void nativeRequest('settings.save', { preferences: patch }).catch((error: Error) => notify(t(error.message)));
   return (
@@ -230,20 +265,74 @@ export function NativeRenderingSettings() {
         >
           <Select
             label={t('内部渲染分辨率')}
-            value={nativeState?.preferences.fixed1080p ? 'fixed' : String(nativeState?.preferences.renderResolutionPercent ?? 100)}
+            value={resolutionValue}
             options={[
               ['100', t('原始分辨率（关闭）')],
               ['fixed', '2400 × 1080'],
               ['75', '75%'],
               ['60', t('60%（受游戏最低分辨率限制）')],
+              ['custom', t('自定义分辨率')],
             ]}
-            onChange={(value) =>
-              void nativeRequest('settings.save', {
-                preferences: value === 'fixed' ? { fixed1080p: true } : { fixed1080p: false, renderResolutionPercent: Number(value) },
-              }).catch((error: Error) => notify(t(error.message)))
-            }
+            onChange={(value) => {
+              if (value === 'custom') {
+                setCustomWidthInput(String(savedCustomWidth));
+                setCustomHeightInput(String(savedCustomHeight));
+                setEditingCustomResolution(true);
+                return;
+              }
+              setEditingCustomResolution(false);
+              save(
+                value === 'fixed'
+                  ? { fixed1080p: true, customResolutionEnabled: false }
+                  : { fixed1080p: false, customResolutionEnabled: false, renderResolutionPercent: Number(value) },
+              );
+            }}
           />
         </SettingRow>
+        {showCustomInputs && (
+          <SettingRow
+            title={t('自定义分辨率')}
+            description={t('宽度 800–3840，高度 720–2160（横屏，宽度 ≥ 高度）。下次启动生效。')}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="number"
+                aria-label={t('宽度')}
+                min={800}
+                max={3840}
+                value={customWidthInput}
+                onChange={(event) => setCustomWidthInput(event.target.value)}
+                style={{ width: '88px' }}
+              />
+              <span>×</span>
+              <input
+                type="number"
+                aria-label={t('高度')}
+                min={720}
+                max={2160}
+                value={customHeightInput}
+                onChange={(event) => setCustomHeightInput(event.target.value)}
+                style={{ width: '88px' }}
+              />
+              <Button
+                variant="primary"
+                disabled={!customResolutionValid}
+                onClick={() => {
+                  if (!customResolutionValid) return;
+                  setEditingCustomResolution(false);
+                  save({
+                    customResolutionEnabled: true,
+                    customResolutionWidth: parsedCustomWidth,
+                    customResolutionHeight: parsedCustomHeight,
+                    fixed1080p: false,
+                  });
+                }}
+              >
+                {t('保存')}
+              </Button>
+            </div>
+          </SettingRow>
+        )}
         <SettingRow title={t('解锁高刷新率')} description={t('下次启动游戏时请求屏幕支持的最高刷新率。配合 120 FPS 补丁使用，实际帧率取决于系统设置和游戏负载。')}>
           <Switch
             label={t('解锁高刷新率')}

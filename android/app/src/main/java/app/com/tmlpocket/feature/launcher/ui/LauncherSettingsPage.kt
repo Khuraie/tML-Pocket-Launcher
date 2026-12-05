@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -12,12 +13,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
 import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
+import app.com.tmlpocket.feature.launcher.LauncherSettings
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -245,25 +248,145 @@ private fun RuntimeSettings(ui: LauncherUi) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RendererSettings(ui: LauncherUi) {
     val p = ui.preferences
     val renderers = ui.state.optJSONArray("renderers").objects().associate { it.getString("identity") to it.getString("displayName") }
         .ifEmpty { mapOf("native" to "系统原生 OpenGL ES 3","vulkan" to "SDL GPU · Vulkan") }
     val renderer = p.optString("rendererPlugin","native").takeIf { it in renderers } ?: "native"
+    val customEnabled = p.optBoolean("customResolutionEnabled")
+    val savedCustomW = p.optInt("customResolutionWidth", 1920)
+        .takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH } ?: 1920
+    val savedCustomH = p.optInt("customResolutionHeight", 1080)
+        .takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT } ?: 1080
+    val resolutionMode = when {
+        customEnabled -> "custom"
+        p.optBoolean("fixed1080p") -> "fixed"
+        else -> p.optString("renderResolutionPercent", "100")
+    }
+    var editCustomResolution by rememberSaveable { mutableStateOf(false) }
+    var draftWidth by rememberSaveable { mutableStateOf(savedCustomW.toString()) }
+    var draftHeight by rememberSaveable { mutableStateOf(savedCustomH.toString()) }
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
         Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
         if (renderer == "native") SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
         if (renderer in setOf("native","vulkan")) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         if (renderer == "vulkan") SettingToggle(ui,"vulkanDiagnostics","Vulkan 性能日志")
-        Choice(ui,"内部渲染分辨率",if (p.optBoolean("fixed1080p")) "fixed" else p.optString("renderResolutionPercent","100"),
-            mapOf("100" to "原始分辨率（关闭）","fixed" to "2400 × 1080","75" to "75%","60" to "60%（受游戏最低分辨率限制）")) {
-            val patch = params("fixed1080p" to (it == "fixed"))
-            if (it != "fixed") patch.put("renderResolutionPercent",it.toInt())
-            ui.action("settings.save",params("preferences" to patch))
+        Choice(ui,"内部渲染分辨率",resolutionMode,
+            linkedMapOf("100" to "原始分辨率（关闭）","fixed" to "2400 × 1080","75" to "75%","60" to "60%（受游戏最低分辨率限制）","custom" to "自定义分辨率")) {
+            if (it == "custom") {
+                draftWidth = savedCustomW.toString()
+                draftHeight = savedCustomH.toString()
+                editCustomResolution = true
+            } else {
+                val patch = params("fixed1080p" to (it == "fixed"), "customResolutionEnabled" to false)
+                if (it != "fixed") patch.put("renderResolutionPercent", it.toInt())
+                ui.action("settings.save", params("preferences" to patch))
+            }
+        }
+        if (customEnabled) {
+            SettingsRow(ui, "自定义分辨率", "${savedCustomW} × ${savedCustomH}") {
+                LauncherButton(onClick = {
+                    draftWidth = savedCustomW.toString()
+                    draftHeight = savedCustomH.toString()
+                    editCustomResolution = true
+                }) { Text(ui.t("编辑分辨率")) }
+            }
         }
         SettingToggle(ui,"highRefreshRate","解锁高刷新率",true)
+    }
+    if (editCustomResolution) {
+        val parsedW = draftWidth.trim().toIntOrNull()
+        val parsedH = draftHeight.trim().toIntOrNull()
+        val valid = parsedW != null && parsedH != null &&
+            parsedW in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH &&
+            parsedH in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT &&
+            parsedW >= parsedH
+        var saving by remember { mutableStateOf(false) }
+        val presets = listOf(1280 to 720, 1600 to 900, 1920 to 1080, 2400 to 1080, 2560 to 1440)
+        LauncherAlertDialog(
+            onDismissRequest = { if (!saving) editCustomResolution = false },
+            title = { Text(ui.t("自定义分辨率")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        ui.t("宽度 800–3840，高度 720–2160（横屏，宽度 ≥ 高度）。下次启动生效。"),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = draftWidth,
+                            onValueChange = { value -> draftWidth = value.filter(Char::isDigit).take(4) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text(ui.t("宽度")) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                        Text("×", fontSize = 16.sp)
+                        OutlinedTextField(
+                            value = draftHeight,
+                            onValueChange = { value -> draftHeight = value.filter(Char::isDigit).take(4) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text(ui.t("高度")) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((pw, ph) in presets) {
+                            LauncherButton(onClick = { draftWidth = pw.toString(); draftHeight = ph.toString() }) {
+                                Text("${pw}×${ph}", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    if (!valid) {
+                        Text(
+                            ui.t("请输入有效的横屏分辨率（800×720 到 3840×2160，且宽度 ≥ 高度）。"),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                SettingAction(ui, "取消") { if (!saving) editCustomResolution = false }
+            },
+            confirmButton = {
+                LauncherButton(
+                    onClick = {
+                        if (!valid) return@LauncherButton
+                        saving = true
+                        ui.run {
+                            try {
+                                ui.request(
+                                    "settings.save",
+                                    params(
+                                        "preferences" to params(
+                                            "customResolutionEnabled" to true,
+                                            "customResolutionWidth" to parsedW,
+                                            "customResolutionHeight" to parsedH,
+                                            "fixed1080p" to false,
+                                        ),
+                                    ),
+                                )
+                                editCustomResolution = false
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                    enabled = valid && !saving,
+                    highlighted = true,
+                ) { Text(ui.t("保存")) }
+            },
+        )
     }
     if (renderer in setOf("native","vulkan")) SettingsPanel {
         SettingsHeading(ui.t("纹理缓存"))

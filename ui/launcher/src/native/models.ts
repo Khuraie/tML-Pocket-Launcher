@@ -53,6 +53,9 @@ export interface NativePreferences extends Partial<Preferences> {
   performanceProfile?: PerformanceProfile;
   renderResolutionPercent?: number;
   fixed1080p?: boolean;
+  customResolutionEnabled?: boolean;
+  customResolutionWidth?: number;
+  customResolutionHeight?: number;
   highRefreshRate?: boolean;
   vulkanDiagnostics?: boolean;
   glesDiscardTargets?: boolean;

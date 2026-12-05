@@ -95,6 +95,7 @@ class LauncherSettings(private val context: Context) {
                 "textureMemorySaving",
                 "textureOriginalsOnDisk",
                 "fixed1080p",
+                "customResolutionEnabled",
                 "adpfEnabled",
                 "swappyEnabled",
                 "discordPresence",
@@ -102,7 +103,9 @@ class LauncherSettings(private val context: Context) {
                 "glass" -> require(value is Number && value.toInt() in 25..50)
                 "touchOpacity" -> require(value is Number && value.toInt() in 20..100)
                 "rendererPlugin" -> require(value is String && RendererSelection.isValidIdentity(value))
-                "renderResolutionPercent" -> require(value is Int && value in listOf(60, 75, 100))
+                "renderResolutionPercent" -> require(value is Number && value.toInt() in MIN_RENDER_RESOLUTION_PERCENT..MAX_RENDER_RESOLUTION_PERCENT)
+                "customResolutionWidth" -> require(value is Number && value.toInt() in MIN_CUSTOM_RESOLUTION_WIDTH..MAX_CUSTOM_RESOLUTION_WIDTH)
+                "customResolutionHeight" -> require(value is Number && value.toInt() in MIN_CUSTOM_RESOLUTION_HEIGHT..MAX_CUSTOM_RESOLUTION_HEIGHT)
                 "managedMemoryMode" -> require(value in listOf("default", "balanced", "aggressive"))
                 "background" -> require(value in listOf("none", "diy", "custom", "video"))
                 "backgroundTint" ->
@@ -134,11 +137,38 @@ class LauncherSettings(private val context: Context) {
                 }
                 else -> error("不支持的设置项：$key")
             }
-            result.put(key, value)
+            val normalized = when (key) {
+                "renderResolutionPercent", "customResolutionWidth", "customResolutionHeight" -> (value as Number).toInt()
+                else -> value
+            }
+            result.put(key, normalized)
             if (key == "performanceProfile") {
-                result.put("cpuScheduling", if (value == "high" || value == "max") "performance" else "system")
+                result.put("cpuScheduling", if (normalized == "high" || normalized == "max") "performance" else "system")
             } else if (key == "cpuScheduling" && !patch.has("performanceProfile")) {
-                result.put("performanceProfile", if (value == "performance") "high" else "balanced")
+                result.put("performanceProfile", if (normalized == "performance") "high" else "balanced")
+            }
+        }
+        val resolutionTouched = patch.has("customResolutionEnabled") ||
+            patch.has("customResolutionWidth") ||
+            patch.has("customResolutionHeight") ||
+            patch.has("fixed1080p") ||
+            patch.has("renderResolutionPercent")
+        if (resolutionTouched) {
+            if (patch.has("customResolutionEnabled") && result.optBoolean("customResolutionEnabled")) {
+                result.put("fixed1080p", false)
+            } else if (patch.has("fixed1080p") && result.optBoolean("fixed1080p")) {
+                result.put("customResolutionEnabled", false)
+            } else if (patch.has("renderResolutionPercent") && !patch.has("customResolutionEnabled")) {
+                result.put("customResolutionEnabled", false)
+            }
+            if (result.optBoolean("customResolutionEnabled")) {
+                val width = result.optInt("customResolutionWidth", 0)
+                val height = result.optInt("customResolutionHeight", 0)
+                require(width in MIN_CUSTOM_RESOLUTION_WIDTH..MAX_CUSTOM_RESOLUTION_WIDTH &&
+                    height in MIN_CUSTOM_RESOLUTION_HEIGHT..MAX_CUSTOM_RESOLUTION_HEIGHT &&
+                    width >= height) {
+                    "自定义分辨率需为横屏且在 ${MIN_CUSTOM_RESOLUTION_WIDTH}×${MIN_CUSTOM_RESOLUTION_HEIGHT} 到 ${MAX_CUSTOM_RESOLUTION_WIDTH}×${MAX_CUSTOM_RESOLUTION_HEIGHT} 之间"
+                }
             }
         }
         if (INSTANCE_FIELDS.any { patch.has(it) }) {
@@ -147,7 +177,14 @@ class LauncherSettings(private val context: Context) {
             if ((patch.has("textureMemorySaving") || patch.has("rendererPlugin")) && !scoped.has("managedMemoryMode")) {
                 scoped.put("managedMemoryMode", result.getString("managedMemoryMode"))
             }
-            for (key in INSTANCE_FIELDS) if (patch.has(key)) scoped.put(key, patch.get(key))
+            for (key in INSTANCE_FIELDS) if (patch.has(key)) scoped.put(key, result.get(key))
+            if (resolutionTouched) {
+                scoped.put("fixed1080p", result.optBoolean("fixed1080p"))
+                scoped.put("customResolutionEnabled", result.optBoolean("customResolutionEnabled"))
+                if (result.has("renderResolutionPercent")) scoped.put("renderResolutionPercent", result.optInt("renderResolutionPercent", 100))
+                if (result.has("customResolutionWidth")) scoped.put("customResolutionWidth", result.optInt("customResolutionWidth"))
+                if (result.has("customResolutionHeight")) scoped.put("customResolutionHeight", result.optInt("customResolutionHeight"))
+            }
             if (patch.has("performanceProfile")) {
                 scoped.put("cpuScheduling", result.getString("cpuScheduling"))
             } else if (patch.has("cpuScheduling")) {
@@ -156,12 +193,25 @@ class LauncherSettings(private val context: Context) {
             instances.savePreferences(scoped)
         }
         val global = runCatching { JSONObject(storage.getString("preferences", "{}") ?: "{}") }.getOrDefault(JSONObject())
-        for (key in patch.keys()) if (key !in INSTANCE_FIELDS) global.put(key, patch.get(key))
+        for (key in patch.keys()) if (key !in INSTANCE_FIELDS) global.put(key, result.get(key))
+        if (resolutionTouched) {
+            global.remove("fixed1080p")
+            global.remove("renderResolutionPercent")
+            global.remove("customResolutionEnabled")
+            global.remove("customResolutionWidth")
+            global.remove("customResolutionHeight")
+        }
         storage.edit().putString("preferences", global.toString()).apply()
         return result
     }
 
     companion object {
+        const val MIN_CUSTOM_RESOLUTION_WIDTH = 800
+        const val MAX_CUSTOM_RESOLUTION_WIDTH = 3840
+        const val MIN_CUSTOM_RESOLUTION_HEIGHT = 720
+        const val MAX_CUSTOM_RESOLUTION_HEIGHT = 2160
+        const val MIN_RENDER_RESOLUTION_PERCENT = 50
+        const val MAX_RENDER_RESOLUTION_PERCENT = 100
         val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max")
 
         private fun legacyPerformanceProfile(preferences: JSONObject) =
@@ -173,7 +223,9 @@ class LauncherSettings(private val context: Context) {
                 "aggressive" else "default"
 
         val INSTANCE_FIELDS = setOf(
-            "rendererPlugin", "renderResolutionPercent", "fixed1080p", "highRefreshRate", "vulkanDiagnostics",
+            "rendererPlugin", "renderResolutionPercent", "fixed1080p",
+            "customResolutionEnabled", "customResolutionWidth", "customResolutionHeight",
+            "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "managedMemoryMode",
             "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled",
             "launchArguments", "autoBackup", "controlTextureSource",

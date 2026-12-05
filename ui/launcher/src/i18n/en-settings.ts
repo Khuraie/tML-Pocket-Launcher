@@ -138,6 +138,14 @@ const settings: Record<string, string> = {
     'Lower resolution reduces rendering load, softens the image and may narrow the view. Applies on next launch.',
   '原始分辨率（关闭）': 'Original resolution (Off)',
   '60%（受游戏最低分辨率限制）': '60% (subject to the game minimum)',
+  自定义分辨率: 'Custom resolution',
+  编辑分辨率: 'Edit Resolution',
+  '宽度 800–3840，高度 720–2160（横屏，宽度 ≥ 高度）。下次启动生效。':
+    'Width 800–3840, height 720–2160 (landscape, width ≥ height). Applies on next launch.',
+  '请输入有效的横屏分辨率（800×720 到 3840×2160，且宽度 ≥ 高度）。':
+    'Enter a valid landscape resolution (800×720 to 3840×2160, width ≥ height).',
+  '自定义分辨率需为横屏且在 800×720 到 3840×2160 之间':
+    'Custom resolution must be landscape and between 800×720 and 3840×2160',
   '只展示当前设备可用的渲染选项。': 'Shows the rendering options available on this device.',
   自动选择: 'Automatic',
   启动参数: 'Launch Arguments',
@@ -370,8 +378,8 @@ const settings: Record<string, string> = {
   'OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件':
     'OpenGL ES 3, SDL GPU Vulkan, or MobileGlues renderer plugins',
   'ASTC 纹理压缩以减少显存和内存占用': 'ASTC texture compression to reduce GPU and RAM usage',
-  '独立调节渲染分辨率（原始、2400×1080、75%、60%）':
-    'Independently adjust render resolution (Original, 2400×1080, 75%, 60%)',
+  '独立调节渲染分辨率（原始、2400×1080、75%、60%、自定义）':
+    'Independently adjust render resolution (Original, 2400×1080, 75%, 60%, Custom)',
   请求屏幕支持的最高刷新率: 'Request the highest display refresh rate supported',
   将纹理备份写入磁盘缓存以节省常驻内存: 'Store texture backups on disk to reduce resident RAM',
   '管理必要适配、120 FPS 渲染、性能优化套件与导入补丁':

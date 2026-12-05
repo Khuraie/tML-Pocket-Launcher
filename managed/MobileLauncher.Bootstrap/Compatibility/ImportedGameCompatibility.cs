@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using MobileLauncher.Bootstrap.Platform;
 using MonoMod.Cil;
@@ -140,50 +141,219 @@ public sealed class ImportedGameCompatibility : IDisposable
 
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_RENDER_RESOLUTION_PERCENT"), out int renderPercent);
             bool fixed1080p = Environment.GetEnvironmentVariable("TML_FIXED_2400_1080") == "1";
+            _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_WIDTH"), out int customWidth);
+            _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_HEIGHT"), out int customHeight);
+            bool hasCustomResolution = customWidth > 0 && customHeight > 0;
+            bool hasExplicitResolution = hasCustomResolution || fixed1080p;
+            string resolutionModeLabel = hasCustomResolution
+                ? $"custom({customWidth}x{customHeight})"
+                : fixed1080p
+                    ? "fixed(2400x1080)"
+                    : renderPercent is >= 50 and < 100
+                        ? $"scale({renderPercent}%)"
+                        : "native(100%)";
+
             var mainType = game.GetType("Terraria.Main", throwOnError: true)!;
-            var minWidth = mainType.GetField("minScreenW", Flags);
-            var minHeight = mainType.GetField("minScreenH", Flags);
+            var fnaAssembly = mainType.BaseType?.Assembly;
+            var gdmType = fnaAssembly?.GetType("Microsoft.Xna.Framework.GraphicsDeviceManager", throwOnError: false);
+            var onClientSizeChanged = gdmType?.GetMethod("INTERNAL_OnClientSizeChanged", Flags);
+            if (onClientSizeChanged is not null)
+            {
+                // On Android, SDL_WINDOWEVENT_RESIZED reports the physical Surface size
+                // (e.g. after immersive-bar transitions, 180-degree flips, or FullscreenPresentPatch
+                // drawable sync). Letting FNA apply ClientBounds directly overwrites the launcher's
+                // scaled/custom backbuffer; Main's UpdateDisplaySettings -> SetDisplayMode path
+                // applies real display size changes through the configured resolution policy.
+                _hooks.Add(new Hook(onClientSizeChanged,
+                    (Action<Action<object, object, EventArgs>, object, object, EventArgs>)((_, _, _, _) => { })));
+            }
+
+            var minWidthField = mainType.GetField("minScreenW", Flags);
+            var minHeightField = mainType.GetField("minScreenH", Flags);
+            var maxWidthField = mainType.GetField("maxScreenW", Flags);
+            var maxHeightField = mainType.GetField("maxScreenH", Flags);
+            var renderTargetMaxField = mainType.GetField("_renderTargetMaxSize", Flags);
+            var screenWidthField = mainType.GetField("screenWidth", Flags);
+            var screenHeightField = mainType.GetField("screenHeight", Flags);
+            var graphicsField = mainType.GetField("graphics", Flags);
+
+            var getScreenW = CreateStaticIntGetter(screenWidthField);
+            var getScreenH = CreateStaticIntGetter(screenHeightField);
+            var getMaxW = CreateStaticIntGetter(maxWidthField);
+            var setMaxW = CreateStaticIntSetter(maxWidthField);
+            var getMaxH = CreateStaticIntGetter(maxHeightField);
+            var setMaxH = CreateStaticIntSetter(maxHeightField);
+            var getRtMax = CreateStaticIntGetter(renderTargetMaxField);
+            var setRtMax = CreateStaticIntSetter(renderTargetMaxField);
+
+            var prefWProp = gdmType?.GetProperty("PreferredBackBufferWidth", Flags);
+            var prefHProp = gdmType?.GetProperty("PreferredBackBufferHeight", Flags);
+            var graphicsDeviceProp = gdmType?.GetProperty("GraphicsDevice", Flags);
+            var gdType = fnaAssembly?.GetType("Microsoft.Xna.Framework.Graphics.GraphicsDevice", throwOnError: false);
+            var presParamsProp = gdType?.GetProperty("PresentationParameters", Flags);
+            var ppType = fnaAssembly?.GetType("Microsoft.Xna.Framework.Graphics.PresentationParameters", throwOnError: false);
+            var bbWProp = ppType?.GetProperty("BackBufferWidth", Flags);
+            var bbHProp = ppType?.GetProperty("BackBufferHeight", Flags);
+            var displayOrientationProp = ppType?.GetProperty("DisplayOrientation", Flags);
+            object? portraitOrientation = null;
+            if (displayOrientationProp?.PropertyType is { IsEnum: true } orientType)
+            {
+                try { portraitOrientation = Enum.Parse(orientType, "Portrait"); }
+                catch { /* ignore if enum shape differs */ }
+            }
+
+            Func<object, int>? getPrefW = CreateInstanceIntGetter(prefWProp);
+            Action<object, int>? setPrefW = CreateInstanceIntSetter(prefWProp);
+            Func<object, int>? getPrefH = CreateInstanceIntGetter(prefHProp);
+            Func<object, object?>? getGraphicsDevice = CreateInstanceObjectGetter(graphicsDeviceProp);
+            Func<object, object?>? getPresParams = CreateInstanceObjectGetter(presParamsProp);
+            Func<object, int>? getBbW = CreateInstanceIntGetter(bbWProp);
+            Func<object, int>? getBbH = CreateInstanceIntGetter(bbHProp);
+
             int cachedMinW = -1;
             int cachedMinH = -1;
             int lastDisplayW = -1;
             int lastDisplayH = -1;
-            int cachedScaledW = 0;
-            int cachedScaledH = 0;
+            int cachedTargetW = 0;
+            int cachedTargetH = 0;
+            int loggedTargetW = -1;
+            int loggedTargetH = -1;
             bool fullscreenApplied = false;
+            bool inSetDisplayMode = false;
+            int mismatchRetries = 0;
+            object? cachedGraphics = null;
+
+            void EnsureMainLimits(int targetW, int targetH)
+            {
+                int currentMaxW = getMaxW?.Invoke() ?? 0;
+                int effectiveMaxW = currentMaxW;
+                if (setMaxW is not null && targetW > currentMaxW)
+                {
+                    effectiveMaxW = targetW;
+                    setMaxW(targetW);
+                }
+
+                int currentMaxH = getMaxH?.Invoke() ?? 0;
+                if (setMaxH is not null && targetH > currentMaxH)
+                {
+                    setMaxH(targetH);
+                }
+
+                if (getRtMax is not null && setRtMax is not null && effectiveMaxW > 0)
+                {
+                    int neededRtMax = AndroidDisplayResolution.ComputeRenderTargetMaxSize(effectiveMaxW);
+                    if (getRtMax() < neededRtMax)
+                    {
+                        setRtMax(neededRtMax);
+                    }
+                }
+            }
+
+            void ForceApplyIfDesynced(int targetW, int targetH)
+            {
+                if (inSetDisplayMode || graphicsField is null || getPrefW is null || setPrefW is null || getPrefH is null)
+                {
+                    return;
+                }
+
+                cachedGraphics ??= graphicsField.GetValue(null);
+                if (cachedGraphics is null) return;
+
+                bool screenMismatch = (getScreenW is not null && getScreenW() != targetW)
+                    || (getScreenH is not null && getScreenH() != targetH);
+
+                bool backBufferMismatch = false;
+                var device = getGraphicsDevice?.Invoke(cachedGraphics);
+                var pp = device is not null ? getPresParams?.Invoke(device) : null;
+                if (pp is not null && getBbW is not null && getBbH is not null)
+                {
+                    int bbW = getBbW(pp);
+                    int bbH = getBbH(pp);
+                    if (bbW > 0 && bbH > 0 && (bbW != targetW || bbH != targetH))
+                    {
+                        bool transientPortraitSwap = bbW == targetH && bbH == targetW
+                            && portraitOrientation is not null
+                            && Equals(displayOrientationProp?.GetValue(pp), portraitOrientation);
+                        backBufferMismatch = !transientPortraitSwap;
+                    }
+                }
+
+                if (!screenMismatch && !backBufferMismatch)
+                {
+                    mismatchRetries = 0;
+                    return;
+                }
+
+                // Main.SetDisplayMode short-circuits when graphics.IsFullScreen is true and
+                // PreferredBackBufferWidth/Height already match (width, height), even if
+                // Main.screenWidth was clamped by ClientInitialize or the backbuffer drifted.
+                if (getPrefW(cachedGraphics) == targetW && getPrefH(cachedGraphics) == targetH && mismatchRetries < 3)
+                {
+                    mismatchRetries++;
+                    setPrefW(cachedGraphics, 0);
+                }
+            }
 
             void ResolveAndroidDisplaySize(ref int width, ref int height, ref bool fullscreen)
             {
-                if (bridge.TryGetDisplaySize(out var rawW, out var rawH))
+                if (cachedMinW < 0)
                 {
-                    if (rawW != lastDisplayW || rawH != lastDisplayH)
+                    // Read lazily after Terraria.Main..cctor() runs during tML startup.
+                    cachedMinW = (int?)minWidthField?.GetValue(null) ?? AndroidDisplayResolution.DefaultMinWidth;
+                    cachedMinH = (int?)minHeightField?.GetValue(null) ?? AndroidDisplayResolution.DefaultMinHeight;
+                }
+
+                bool hasTarget = false;
+                if (hasExplicitResolution)
+                {
+                    if (cachedTargetW <= 0 || cachedTargetH <= 0)
                     {
-                        if (cachedMinW < 0)
-                        {
-                            // Read lazily after Terraria.Main..cctor() runs during tML startup.
-                            cachedMinW = (int?)minWidth?.GetValue(null) ?? 800;
-                            cachedMinH = (int?)minHeight?.GetValue(null) ?? 720;
-                        }
-
-                        (int normW, int normH) = AndroidDisplayResolution.NormalizeLandscape(rawW, rawH);
-                        if (fixed1080p)
-                        {
-                            (normW, normH) = (2400, 1080);
-                        }
-                        else if (renderPercent is 60 or 75)
-                        {
-                            (normW, normH) = AndroidDisplayResolution.Scale(normW, normH, renderPercent, cachedMinW, cachedMinH);
-                        }
-
-                        lastDisplayW = rawW;
-                        lastDisplayH = rawH;
-                        cachedScaledW = normW;
-                        cachedScaledH = normH;
+                        hasTarget = AndroidDisplayResolution.TryResolveTarget(
+                            0, 0, renderPercent, fixed1080p, customWidth, customHeight,
+                            cachedMinW, cachedMinH, out cachedTargetW, out cachedTargetH);
                         fullscreenApplied = false;
+                        mismatchRetries = 0;
+                    }
+                    else
+                    {
+                        hasTarget = true;
+                    }
+                }
+                else if (bridge.TryGetDisplaySize(out var rawW, out var rawH))
+                {
+                    if (rawW != lastDisplayW || rawH != lastDisplayH || cachedTargetW <= 0 || cachedTargetH <= 0)
+                    {
+                        if (AndroidDisplayResolution.TryResolveTarget(
+                            rawW, rawH, renderPercent, fixed1080p: false, customWidth: 0, customHeight: 0,
+                            cachedMinW, cachedMinH, out int resolvedW, out int resolvedH))
+                        {
+                            lastDisplayW = rawW;
+                            lastDisplayH = rawH;
+                            cachedTargetW = resolvedW;
+                            cachedTargetH = resolvedH;
+                            fullscreenApplied = false;
+                            mismatchRetries = 0;
+                        }
                     }
 
-                    width = cachedScaledW;
-                    height = cachedScaledH;
+                    hasTarget = cachedTargetW > 0 && cachedTargetH > 0;
+                }
+
+                if (hasTarget)
+                {
+                    width = cachedTargetW;
+                    height = cachedTargetH;
                     fullscreen = true;
+                    EnsureMainLimits(width, height);
+                    ForceApplyIfDesynced(width, height);
+                    if (width != loggedTargetW || height != loggedTargetH)
+                    {
+                        loggedTargetW = width;
+                        loggedTargetH = height;
+                        Console.WriteLine(
+                            $"[ImportedGame] Resolved display resolution: {width}x{height} " +
+                            $"(mode={resolutionModeLabel}, display={lastDisplayW}x{lastDisplayH}).");
+                    }
                 }
 
                 if (!fullscreenApplied)
@@ -205,7 +375,16 @@ public sealed class ImportedGameCompatibility : IDisposable
                 _hooks.Add(new Hook(setDisplayMode, (Action<Action<int, int, bool>, int, int, bool>)((orig, width, height, fullscreen) =>
                 {
                     ResolveAndroidDisplaySize(ref width, ref height, ref fullscreen);
-                    orig(width, height, fullscreen);
+                    bool outer = !inSetDisplayMode;
+                    inSetDisplayMode = true;
+                    try
+                    {
+                        orig(width, height, fullscreen);
+                    }
+                    finally
+                    {
+                        if (outer) inSetDisplayMode = false;
+                    }
                 })));
             }
             else
@@ -219,7 +398,16 @@ public sealed class ImportedGameCompatibility : IDisposable
                     args[0] = w;
                     args[1] = h;
                     args[2] = fs;
-                    return next();
+                    bool outer = !inSetDisplayMode;
+                    inSetDisplayMode = true;
+                    try
+                    {
+                        return next();
+                    }
+                    finally
+                    {
+                        if (outer) inSetDisplayMode = false;
+                    }
                 }, required: true);
             }
 
@@ -366,6 +554,87 @@ public sealed class ImportedGameCompatibility : IDisposable
 
     private static MethodInfo? Find(Assembly assembly, string type, string name) =>
         assembly.GetType(type)?.GetMethods(Flags).FirstOrDefault(method => method.Name == name && !method.ContainsGenericParameters);
+
+    private static Func<int>? CreateStaticIntGetter(FieldInfo? field)
+    {
+        if (field is null || field.FieldType != typeof(int) || !field.IsStatic) return null;
+        try
+        {
+            var dm = new DynamicMethod($"Get_{field.DeclaringType?.Name}_{field.Name}", typeof(int), Type.EmptyTypes, typeof(ImportedGameCompatibility), skipVisibility: true);
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldsfld, field);
+            il.Emit(OpCodes.Ret);
+            return dm.CreateDelegate<Func<int>>();
+        }
+        catch { return () => (int)field.GetValue(null)!; }
+    }
+
+    private static Action<int>? CreateStaticIntSetter(FieldInfo? field)
+    {
+        if (field is null || field.FieldType != typeof(int) || !field.IsStatic) return null;
+        try
+        {
+            var dm = new DynamicMethod($"Set_{field.DeclaringType?.Name}_{field.Name}", typeof(void), new[] { typeof(int) }, typeof(ImportedGameCompatibility), skipVisibility: true);
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Stsfld, field);
+            il.Emit(OpCodes.Ret);
+            return dm.CreateDelegate<Action<int>>();
+        }
+        catch { return value => field.SetValue(null, value); }
+    }
+
+    private static Func<object, int>? CreateInstanceIntGetter(PropertyInfo? property)
+    {
+        var getter = property?.GetGetMethod(nonPublic: true);
+        if (getter is null || property!.PropertyType != typeof(int) || getter.IsStatic || property.DeclaringType is null) return null;
+        try
+        {
+            var dm = new DynamicMethod($"Get_{property.DeclaringType.Name}_{property.Name}", typeof(int), new[] { typeof(object) }, typeof(ImportedGameCompatibility), skipVisibility: true);
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, property.DeclaringType);
+            il.Emit(OpCodes.Callvirt, getter);
+            il.Emit(OpCodes.Ret);
+            return dm.CreateDelegate<Func<object, int>>();
+        }
+        catch { return target => (int)getter.Invoke(target, null)!; }
+    }
+
+    private static Action<object, int>? CreateInstanceIntSetter(PropertyInfo? property)
+    {
+        var setter = property?.GetSetMethod(nonPublic: true);
+        if (setter is null || property!.PropertyType != typeof(int) || setter.IsStatic || property.DeclaringType is null) return null;
+        try
+        {
+            var dm = new DynamicMethod($"Set_{property.DeclaringType.Name}_{property.Name}", typeof(void), new[] { typeof(object), typeof(int) }, typeof(ImportedGameCompatibility), skipVisibility: true);
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, property.DeclaringType);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Callvirt, setter);
+            il.Emit(OpCodes.Ret);
+            return dm.CreateDelegate<Action<object, int>>();
+        }
+        catch { return (target, value) => setter.Invoke(target, new object[] { value }); }
+    }
+
+    private static Func<object, object?>? CreateInstanceObjectGetter(PropertyInfo? property)
+    {
+        var getter = property?.GetGetMethod(nonPublic: true);
+        if (getter is null || getter.IsStatic || property!.DeclaringType is null || property.PropertyType.IsValueType) return null;
+        try
+        {
+            var dm = new DynamicMethod($"GetObj_{property.DeclaringType.Name}_{property.Name}", typeof(object), new[] { typeof(object) }, typeof(ImportedGameCompatibility), skipVisibility: true);
+            var il = dm.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, property.DeclaringType);
+            il.Emit(OpCodes.Callvirt, getter);
+            il.Emit(OpCodes.Ret);
+            return dm.CreateDelegate<Func<object, object?>>();
+        }
+        catch { return target => getter.Invoke(target, null); }
+    }
 
     public void Dispose()
     {

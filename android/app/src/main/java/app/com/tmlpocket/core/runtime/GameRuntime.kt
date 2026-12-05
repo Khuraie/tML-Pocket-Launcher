@@ -99,8 +99,30 @@ object GameRuntime {
         setEnvironment("DOTNET_TieredPGO", tiering)
         configureXiaomiStartup(context, forStore = false)
         val renderResolution = preferences.optInt("renderResolutionPercent", 100)
+            .coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
+        val customWidth = preferences.optInt("customResolutionWidth", 0)
+        val customHeight = preferences.optInt("customResolutionHeight", 0)
+        val useCustomResolution =
+            preferences.optBoolean("customResolutionEnabled") &&
+                customWidth in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH &&
+                customHeight in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT &&
+                customWidth >= customHeight
+        val fixed1080p = !useCustomResolution && preferences.optBoolean("fixed1080p")
         setEnvironment("TML_RENDER_RESOLUTION_PERCENT", renderResolution.toString())
-        setEnvironment("TML_FIXED_2400_1080", if (preferences.optBoolean("fixed1080p")) "1" else "0")
+        setEnvironment("TML_FIXED_2400_1080", if (fixed1080p) "1" else "0")
+        setEnvironment("TML_CUSTOM_RESOLUTION_WIDTH", if (useCustomResolution) customWidth.toString() else "0")
+        setEnvironment("TML_CUSTOM_RESOLUTION_HEIGHT", if (useCustomResolution) customHeight.toString() else "0")
+        Log.i(
+            TAG,
+            "Render resolution config: ${
+                when {
+                    useCustomResolution -> "custom(${customWidth}x${customHeight})"
+                    fixed1080p -> "fixed(2400x1080)"
+                    renderResolution < 100 -> "scale(${renderResolution}%)"
+                    else -> "native(100%)"
+                }
+            }",
+        )
         setEnvironment("FNA_PLATFORM_BACKEND", "SDL2")
         setEnvironment("FNA3D_OPENGL_FORCE_ES3", "1")
         setEnvironment("FNA3D_FORCE_DRIVER", "OpenGL")

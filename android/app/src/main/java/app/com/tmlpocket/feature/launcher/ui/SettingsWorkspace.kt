@@ -35,7 +35,7 @@ private val hits = listOf(
     SettingHit("性能与运行","启动参数","高级命令行启动参数","launch args arguments"),
     SettingHit("游戏渲染","渲染模式","OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件","renderer vulkan opengl gles mobileglues plugin"),
     SettingHit("游戏渲染","节省纹理内存（实验）","ASTC 纹理压缩以减少显存和内存占用","astc texture compression memory"),
-    SettingHit("游戏渲染","内部渲染分辨率","独立调节渲染分辨率（原始、2400×1080、75%、60%）","resolution 1080p scale"),
+    SettingHit("游戏渲染","内部渲染分辨率","独立调节渲染分辨率（原始、2400×1080、75%、60%、自定义）","resolution 1080p scale custom"),
     SettingHit("游戏渲染","解锁高刷新率","请求屏幕支持的最高刷新率","refresh rate 90hz 120hz 120fps"),
     SettingHit("游戏渲染","纹理备份存到磁盘（实验）","将纹理备份写入磁盘缓存以节省常驻内存","texture originals disk cache"),
     SettingHit("补丁","补丁管理","管理必要适配、120 FPS 渲染、性能优化套件与导入补丁","patch 120fps perfconfig optimization suite"),
