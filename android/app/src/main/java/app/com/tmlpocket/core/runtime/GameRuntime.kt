@@ -162,7 +162,7 @@ object GameRuntime {
         setEnvironment("FNA3D_FORCE_DRIVER", "OpenGL")
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
         val nativeSdl2 = context is app.com.tmlpocket.feature.game.Sdl2GameActivity
-        val supportsAstc = if (!nativeSdl2) applyRendererSelection(context, preferences) else false
+        val supportsAstc = if (!nativeSdl2) applyRendererSelection(context, preferences, performanceProfile) else false
         val textureMemorySaving = !nativeSdl2 && supportsAstc && preferences.optBoolean("textureMemorySaving")
         setEnvironment("TML_TEXTURE_MEMORY_SAVING", if (textureMemorySaving) "1" else "0")
         setEnvironment("TML_ASTC_ORIGINALS_ON_DISK", if (textureMemorySaving && preferences.optBoolean("textureOriginalsOnDisk", true)) "1" else "0")
@@ -245,6 +245,7 @@ object GameRuntime {
         val mib = 1024L * 1024L
         val fourGbClass = 3328L * mib
         val sixGbClass = 5120L * mib
+        val tenGbClass = 9216L * mib
         val autoMiB = autoManagedHeapLimitMiB(totalMem, memInfo.availMem)
         val safeMaxMiB = safeMaxManagedHeapLimitMiB(totalMem)
         val effectiveMiB = if (requestedHeapLimitMiB > 0) {
@@ -272,17 +273,20 @@ object GameRuntime {
         if (gcConserveMemory == "0") {
             val gen0 = when (performanceProfile) {
                 "max" -> when {
-                    totalMem >= sixGbClass -> "1000000" // 16 MiB Gen0 floor
+                    totalMem >= tenGbClass -> "1800000"  // 24 MiB Gen0 floor on 12-16 GB devices
+                    totalMem >= sixGbClass -> "1000000"  // 16 MiB Gen0 floor
                     totalMem >= fourGbClass -> "800000"  // 8 MiB Gen0 floor
                     else -> null
                 }
                 "high" -> when {
-                    totalMem >= sixGbClass -> "c00000"  // 12 MiB Gen0 floor
+                    totalMem >= tenGbClass -> "1400000"  // 20 MiB Gen0 floor on 12-16 GB devices
+                    totalMem >= sixGbClass -> "c00000"   // 12 MiB Gen0 floor
                     totalMem >= fourGbClass -> "600000"  // 6 MiB Gen0 floor
                     else -> null
                 }
                 else -> when {
-                    totalMem >= sixGbClass -> "800000"  // 8 MiB Gen0 floor
+                    totalMem >= tenGbClass -> "c00000"   // 12 MiB Gen0 floor on 12-16 GB devices
+                    totalMem >= sixGbClass -> "800000"   // 8 MiB Gen0 floor
                     totalMem >= fourGbClass -> "400000"  // 4 MiB Gen0 floor
                     else -> null
                 }
@@ -346,19 +350,32 @@ object GameRuntime {
         Log.i(TAG, "Xiaomi CoreCLR startup profile enabled (store=$forStore, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT}, managed thread stack=1 MiB)")
     }
 
-    private fun applyRendererSelection(context: Context, preferences: org.json.JSONObject): Boolean {
+    private fun configureTurnipEnvironment(context: Context) {
+        val shaderCache = File(context.cacheDir, "turnip-shader-cache")
+        if (shaderCache.isDirectory || shaderCache.mkdirs()) {
+            setEnvironment("MESA_SHADER_CACHE_DIR", shaderCache.absolutePath)
+            setEnvironment("MESA_DISK_CACHE_SINGLE_FILE", "1")
+            setEnvironment("MESA_SHADER_CACHE_MAX_SIZE", "256M")
+        }
+    }
+
+    private fun applyRendererSelection(context: Context, preferences: org.json.JSONObject, performanceProfile: String): Boolean {
         val identity = preferences.optString("rendererPlugin", "native")
         if (identity == "native") {
             setEnvironment("TML_GLES_DISCARD_TARGETS", if (preferences.optBoolean("glesDiscardTargets")) "1" else "0")
             return true
         }
+        val selectedDriver = preferences.optString("vulkanDriver", "system")
+        val wantTurbo = performanceProfile == "high" || performanceProfile == "max"
         if (identity == RendererSelection.VULKAN) {
-            if (preferences.optString("vulkanDriver", "system") == "turnip") {
-                if (TurnipDriver.enable(context)) {
+            if (selectedDriver != "system") {
+                configureTurnipEnvironment(context)
+                if (TurnipDriver.enable(context, selectedDriver)) {
                     // Swappy resolves device functions from Android's system Vulkan loader.
                     setEnvironment("TML_PERF_SWAPPY", "0")
-                    Log.i(TAG, "Vulkan driver: Turnip (SDL presentation)")
-                } else Log.w(TAG, "Turnip unavailable; requesting system Vulkan")
+                    if (wantTurbo) TurnipDriver.setGpuTurbo(true)
+                    Log.i(TAG, "Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo, SDL presentation)")
+                } else Log.w(TAG, "Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
             }
             setEnvironment("FNA3D_FORCE_DRIVER", "Vulkan")
             setEnvironment("SDL_GPU_DRIVER", "vulkan")
@@ -383,12 +400,16 @@ object GameRuntime {
                 for (library in staged.backend.requiredLibraries) {
                     System.load(File(staged.libraryDirectory, library).absolutePath)
                 }
-                if (preferences.optString("vulkanDriver", "system") == "turnip") {
+                if (selectedDriver != "system") {
                     // Turnip reads TU_DEBUG during its first Vulkan instance, including the driver probe.
                     // UBWC causes intermittent tiled frames with DXVK on Adreno 740.
+                    configureTurnipEnvironment(context)
                     val options = System.getenv("TU_DEBUG").orEmpty().split(',').filter { it.isNotBlank() }
                     setEnvironment("TU_DEBUG", (options + "noubwc").distinct().joinToString(","))
-                    if (TurnipDriver.enable(context)) setEnvironment("TML_PERF_SWAPPY", "0")
+                    if (TurnipDriver.enable(context, selectedDriver)) {
+                        setEnvironment("TML_PERF_SWAPPY", "0")
+                        if (wantTurbo) TurnipDriver.setGpuTurbo(true)
+                    }
                 }
             }
             RendererLaunchEnvironment.forRenderer(staged).forEach { (name, value) ->

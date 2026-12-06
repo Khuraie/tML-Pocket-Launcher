@@ -158,6 +158,7 @@ internal fun LibraryImportPicker(ui: LauncherUi, kind: String, dismiss: () -> Un
         if (kind != "terraria-steam") ui.notify(ui.t(when (kind) {
             "backup-import" -> "存档备份已导入。"
             "terraria-gog" -> "GOG 资源已导入并校验，无需登录即可启动。"
+            "turnip-driver" -> "Vulkan 驱动已导入并设为当前驱动。"
             else -> "文件已导入并校验。"
         }))
         onComplete()
@@ -232,6 +233,7 @@ internal fun LibraryFilePicker(
             "image" -> "背景 · PNG / JPG / WebP"
             "backup-import" -> "导入存档备份 · ZIP"
             "backup-export" -> "导出存档备份 · ZIP"
+            "turnip-driver" -> "AdrenoTools Vulkan 驱动 · ZIP"
             "export" -> "导出模组包 · JSON"
             else -> importKinds.find { it.first == kind }?.second.orEmpty()
         })

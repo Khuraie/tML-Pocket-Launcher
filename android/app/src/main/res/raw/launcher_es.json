@@ -2916,5 +2916,19 @@
   "向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度": "Informa el tiempo de fotograma y el estado del juego; desactivar usa la planificación del sistema",
   "Swappy 帧步调控制": "Control de ritmo de fotogramas Swappy",
   "使用 Android Game SDK 控制垂直同步与呈现节奏。若帧率异常偏低或卡顿，可关闭此项以直出渲染。下次启动生效。": "Usa Android Game SDK para sincronizar VSync y el ritmo de presentación. Desactívalo si los FPS son inusualmente bajos o irregulares para presentar directamente. Se aplica al próximo inicio.",
-  "控制垂直同步与呈现节奏，关闭可直出渲染": "Controla el ritmo de VSync; desactivar presenta directamente"
+  "控制垂直同步与呈现节奏，关闭可直出渲染": "Controla el ritmo de VSync; desactivar presenta directamente",
+  "Turnip 26.3.1（内置，仅 Adreno）": "Turnip 26.3.1 (Integrado, solo Adreno)",
+  "自定义 Vulkan 驱动": "Controlador Vulkan personalizado",
+  "导入 AdrenoTools 驱动包（含 meta.json 与 ARM64 .so）。若首帧前崩溃，下次启动将自动回退到系统驱动。": "Importa un ZIP de AdrenoTools (meta.json + .so ARM64). Si falla antes del primer fotograma, el próximo inicio volverá automáticamente al controlador del sistema.",
+  "导入驱动 ZIP": "Importar ZIP",
+  "已删除自定义驱动。": "Controlador personalizado eliminado.",
+  "获取 AdrenoTools 驱动": "Obtener controladores AdrenoTools",
+  "从开源社区发布页下载适用于 Adreno GPU 的 Turnip 驱动 ZIP 包。": "Descarga paquetes ZIP de Turnip / AdrenoTools para GPUs Adreno desde los repositorios de la comunidad.",
+  "Vulkan 驱动已导入并设为当前驱动。": "Controlador Vulkan importado y seleccionado.",
+  "AdrenoTools Vulkan 驱动 · ZIP": "Controlador Vulkan AdrenoTools · ZIP",
+  "无效的 AdrenoTools 驱动包：缺少 meta.json": "ZIP de AdrenoTools no válido: falta meta.json",
+  "驱动 meta.json 过大": "El archivo meta.json del controlador es demasiado grande",
+  "驱动库文件超过 64 MiB 上限": "La biblioteca del controlador supera el límite de 64 MiB",
+  "驱动库不是有效的 ARM64 (aarch64) ELF 文件": "La biblioteca no es un archivo ELF ARM64 (aarch64) válido",
+  "无法保存自定义驱动库": "No se pudo guardar la biblioteca del controlador"
 }

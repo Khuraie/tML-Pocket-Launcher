@@ -468,6 +468,25 @@ internal class LauncherController(private val context: Context) {
                 emit()
                 return
             }
+            "turnip.delete" -> {
+                reply(runCatching {
+                    check(!busy) { "已有任务正在执行，请等待或取消" }
+                    val key = params.getString("key")
+                    val deleted = app.com.tmlpocket.feature.renderers.TurnipDriver.deleteCustomDriver(context, key)
+                    if (deleted && currentPreferences().optString("vulkanDriver") == key) {
+                        preferencesVersion.incrementAndGet()
+                        try {
+                            settings.save(JSONObject().put("vulkanDriver", "system")).also { cachedPreferences = it }
+                        } finally {
+                            preferencesVersion.incrementAndGet()
+                        }
+                    }
+                    data.put("customVulkanDrivers", app.com.tmlpocket.feature.renderers.TurnipDriver.listCustomDrivers(context))
+                    deleted
+                })
+                emit()
+                return
+            }
             "retry" -> {
                 val action = retry
                 if (action == null) reply(Result.failure(IllegalStateException("没有可重试的任务")))
@@ -948,6 +967,7 @@ internal class LauncherController(private val context: Context) {
                             "texture",
                             "patch",
                             "pack",
+                            "turnip-driver",
                         )
             ) {
                 "不支持的导入类型"
@@ -961,6 +981,7 @@ internal class LauncherController(private val context: Context) {
                     val limit =
                         when (kind) {
                             "mod", "texture" -> 1024L * 1024 * 1024
+                            "turnip-driver" -> 64L * 1024 * 1024
                             "patch",
                             "pack" -> 1024L * 1024
                             else -> 8L * 1024 * 1024 * 1024
@@ -1032,6 +1053,15 @@ internal class LauncherController(private val context: Context) {
                         "texture" -> app.com.tmlpocket.feature.mods.DownloadedTextures(gameStorage.userData()).importZip(file)
                         "mod" -> mods.importFile(file)
                         "patch" -> patches.importFile(file)
+                        "turnip-driver" -> {
+                            val imported = app.com.tmlpocket.feature.renderers.TurnipDriver.importDriver(context, file)
+                            preferencesVersion.incrementAndGet()
+                            try {
+                                settings.save(JSONObject().put("vulkanDriver", imported.getString("key"))).also { cachedPreferences = it }
+                            } finally {
+                                preferencesVersion.incrementAndGet()
+                            }
+                        }
                         "pack" -> {
                             val displayName =
                                 (if (uri.scheme == "file") File(requireNotNull(uri.path)).name
@@ -1227,6 +1257,7 @@ internal class LauncherController(private val context: Context) {
             .put("packs", mods.packs())
             .put("patches", patches.list())
             .put("engineEffects", EngineEffectsConfig.read(userData, recommendedEngineTier()))
+            .put("customVulkanDrivers", app.com.tmlpocket.feature.renderers.TurnipDriver.listCustomDrivers(context))
             .put("appVersion", app.com.tmlpocket.BuildConfig.VERSION_NAME)
             .put("discordPresenceAvailable", app.com.tmlpocket.BuildConfig.DISCORD_APP_ID != 0L)
         return state to (prefsVersion to preferences)

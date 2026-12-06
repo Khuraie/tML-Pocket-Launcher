@@ -111,7 +111,7 @@ class LauncherSettings(private val context: Context) {
                 "glass" -> require(value is Number && value.toInt() in 25..50)
                 "touchOpacity" -> require(value is Number && value.toInt() in 20..100)
                 "fna3dSdl" -> require(value == "sdl3" || value == "sdl2" && supportsSdl2)
-                "vulkanDriver" -> require(value == "system" || value == "turnip")
+                "vulkanDriver" -> require(value is String && app.com.tmlpocket.feature.renderers.TurnipDriver.isValidSetting(value))
                 "rendererPlugin" -> require(value is String && RendererSelection.isValidIdentity(value))
                 "renderResolutionPercent" -> require(value is Number && value.toInt() in MIN_RENDER_RESOLUTION_PERCENT..MAX_RENDER_RESOLUTION_PERCENT)
                 "customResolutionWidth" -> require(value is Number && value.toInt() in MIN_CUSTOM_RESOLUTION_WIDTH..MAX_CUSTOM_RESOLUTION_WIDTH)

@@ -107,6 +107,8 @@ private val settingDescriptions = mapOf(
     "启动参数" to "每行一个参数，在下一次启动生效。",
     "FNA3D" to "按实例保存，重启游戏后生效。",
     "GLES 离屏渲染优化（实验）" to "允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。",
+    "自定义 Vulkan 驱动" to "导入 AdrenoTools 驱动包（含 meta.json 与 ARM64 .so）。若首帧前崩溃，下次启动将自动回退到系统驱动。",
+    "获取 AdrenoTools 驱动" to "从开源社区发布页下载适用于 Adreno GPU 的 Turnip 驱动 ZIP 包。",
     "节省纹理内存（实验）" to "支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。",
     "Vulkan 性能日志" to "每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。",
     "内部渲染分辨率" to "降低分辨率可减轻绘制负担，画面会变软，视野也可能缩小。下次启动生效。",
@@ -825,12 +827,46 @@ private fun RendererSettings(ui: LauncherUi) {
             val compatible by produceState(false) {
                 value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TurnipDriver.compatible }
             }
+            val customDrivers = ui.state.optJSONArray("customVulkanDrivers").objects()
             val drivers = linkedMapOf("system" to "系统驱动（默认）")
-            if (compatible) drivers["turnip"] = "Turnip（实验性，仅兼容 Adreno）"
+            if (compatible) {
+                drivers["turnip"] = "Turnip 26.3.1（内置，仅 Adreno）"
+                for (drv in customDrivers) {
+                    val key = drv.optString("key")
+                    val name = drv.optString("name").ifBlank { key }
+                    val ver = drv.optString("version")
+                    if (key.isNotBlank()) {
+                        drivers[key] = if (ver.isNotBlank()) "$name ($ver)" else name
+                    }
+                }
+            }
             val currentContext = LocalContext.current
-            Choice(ui, "Vulkan 驱动", p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system", drivers) {
-                TurnipDriver.clearCrashFallback(currentContext)
+            val selectedDriver = p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system"
+            Choice(ui, "Vulkan 驱动", selectedDriver, drivers) {
+                TurnipDriver.clearCrashFallback(currentContext, it)
                 ui.save("vulkanDriver", it)
+            }
+            if (compatible) {
+                SettingsRow(ui, "自定义 Vulkan 驱动") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LibraryImportButton(ui, "turnip-driver", "导入驱动 ZIP")
+                        if (selectedDriver.startsWith(TurnipDriver.CUSTOM_PREFIX)) {
+                            SettingAction(ui, "删除") {
+                                ui.run {
+                                    ui.request("turnip.delete", params("key" to selectedDriver))
+                                    ui.notify("已删除自定义驱动。")
+                                }
+                            }
+                        }
+                    }
+                }
+                SettingsRow(ui, "获取 AdrenoTools 驱动") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SettingAction(ui, "Mr. Purple") { ui.open("https://github.com/MrPurple666/purple-turnip/releases") }
+                        SettingAction(ui, "StevenMXZ") { ui.open("https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases") }
+                        SettingAction(ui, "K11MCH1") { ui.open("https://github.com/K11MCH1/AdrenoToolsDrivers/releases") }
+                    }
+                }
             }
             if (renderer == "vulkan") SettingToggle(ui,"vulkanDiagnostics","Vulkan 性能日志")
         }

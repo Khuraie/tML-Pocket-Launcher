@@ -167,6 +167,7 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
                 "texture",
                 "backup-import",
                 "backup-export",
+                "turnip-driver",
                 "tml" -> setOf("zip")
                 "control-layout-folder" -> emptySet()
                 "control-layout" -> setOf("zip", "ralpack", "json")

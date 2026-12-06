@@ -5,6 +5,8 @@
 #include <SDL3/SDL_hints.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -16,7 +18,7 @@ PFN_vkGetInstanceProcAddr turnipProc = nullptr;
 // for every instance and surface created during the game process lifetime.
 void* turnipLoader = nullptr;
 
-bool checkDevice(PFN_vkGetInstanceProcAddr proc) {
+bool checkDevice(PFN_vkGetInstanceProcAddr proc, bool requireTurnipName) {
     auto create = reinterpret_cast<PFN_vkCreateInstance>(proc(nullptr, "vkCreateInstance"));
     if (!create) return false;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -46,7 +48,7 @@ bool checkDevice(PFN_vkGetInstanceProcAddr proc) {
                 properties(devices[i], &gpu);
                 __android_log_print(ANDROID_LOG_INFO, tag, "Driver reports %s (vendor %#x)", gpu.deviceName, gpu.vendorID);
                 // The SDK can return the system driver when a custom driver fails.
-                if (gpu.vendorID == 0x5143 && strstr(gpu.deviceName, "Turnip")) found = true;
+                if (gpu.vendorID == 0x5143 && (!requireTurnipName || strstr(gpu.deviceName, "Turnip"))) found = true;
             }
         }
     }
@@ -61,7 +63,13 @@ vkGetInstanceProcAddr(VkInstance instance, const char* name) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_app_com_tmlpocket_feature_renderers_TurnipDriver_prepare(JNIEnv* env, jobject, jstring nativeDir, jstring driverDir) {
+Java_app_com_tmlpocket_feature_renderers_TurnipDriver_prepare(
+    JNIEnv* env,
+    jobject,
+    jstring nativeDir,
+    jstring driverDir,
+    jstring libraryName,
+    jboolean requireTurnipName) {
     const char* libs = env->GetStringUTFChars(nativeDir, nullptr);
     if (!libs) return false;
     const std::string libDirectory(libs);
@@ -70,13 +78,20 @@ Java_app_com_tmlpocket_feature_renderers_TurnipDriver_prepare(JNIEnv* env, jobje
     if (!staged) return false;
     const std::string driverDirectory(staged);
     env->ReleaseStringUTFChars(driverDir, staged);
+    const char* sonameRaw = env->GetStringUTFChars(libraryName, nullptr);
+    if (!sonameRaw) return false;
+    const std::string soname(sonameRaw);
+    env->ReleaseStringUTFChars(libraryName, sonameRaw);
+    if (soname.empty() || soname.find('/') != std::string::npos || soname.find("..") != std::string::npos) {
+        return false;
+    }
     if (!turnipLoader) {
         void* handle = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL, ADRENOTOOLS_DRIVER_CUSTOM,
             driverDirectory.c_str(), libDirectory.c_str(), driverDirectory.c_str(),
-            "libvulkan_freedreno.so", nullptr, nullptr);
+            soname.c_str(), nullptr, nullptr);
         if (!handle) return false;
         auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(handle, "vkGetInstanceProcAddr"));
-        if (!proc || !checkDevice(proc)) {
+        if (!proc || !checkDevice(proc, requireTurnipName != JNI_FALSE)) {
             dlclose(handle);
             return false;
         }
@@ -85,4 +100,18 @@ Java_app_com_tmlpocket_feature_renderers_TurnipDriver_prepare(JNIEnv* env, jobje
     }
     return SDL_SetHintWithPriority(SDL_HINT_VULKAN_LIBRARY,
         (libDirectory + "/libtml_turnip.so").c_str(), SDL_HINT_OVERRIDE);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_com_tmlpocket_feature_renderers_TurnipDriver_setTurbo(JNIEnv*, jobject, jboolean enabled) {
+    const bool enable = enabled != JNI_FALSE;
+    const int kgslFd = open("/dev/kgsl-3d0", O_RDWR);
+    if (kgslFd < 0) {
+        __android_log_print(ANDROID_LOG_INFO, tag, "GPU turbo (%s) skipped: /dev/kgsl-3d0 unavailable", enable ? "on" : "off");
+        return JNI_FALSE;
+    }
+    close(kgslFd);
+    adrenotools_set_turbo(enable);
+    __android_log_print(ANDROID_LOG_INFO, tag, "GPU turbo set to %s", enable ? "on" : "off");
+    return JNI_TRUE;
 }

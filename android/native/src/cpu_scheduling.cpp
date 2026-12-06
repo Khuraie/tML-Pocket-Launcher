@@ -39,14 +39,12 @@ void mobile_launcher::configure_game_thread_scheduling() {
         (profile && (std::strcmp(profile, "high") == 0 || std::strcmp(profile, "max") == 0)) ||
         (!profile && legacy_mode && std::strcmp(legacy_mode, "performance") == 0);
     if (!pin_performance) return;
-    const bool boost_priority = profile && std::strcmp(profile, "max") == 0;
-
-    if (boost_priority) {
-        if (setpriority(PRIO_PROCESS, 0, -4) == 0) {
-            __android_log_print(ANDROID_LOG_INFO, "tMLPocketCoreClr", "CPU scheduling: game thread %d priority boosted (nice=-4)", gettid());
-        } else {
-            __android_log_print(ANDROID_LOG_INFO, "tMLPocketCoreClr", "CPU scheduling: game thread priority boost unavailable (%s)", std::strerror(errno));
-        }
+    const bool boost_max = profile && std::strcmp(profile, "max") == 0;
+    const int target_nice = boost_max ? -4 : -2;
+    if (setpriority(PRIO_PROCESS, 0, target_nice) == 0) {
+        __android_log_print(ANDROID_LOG_INFO, "tMLPocketCoreClr", "CPU scheduling: game thread %d priority boosted (nice=%d)", gettid(), target_nice);
+    } else if (boost_max) {
+        __android_log_print(ANDROID_LOG_INFO, "tMLPocketCoreClr", "CPU scheduling: game thread priority boost unavailable (%s)", std::strerror(errno));
     }
 
     cpu_set_t allowed;
