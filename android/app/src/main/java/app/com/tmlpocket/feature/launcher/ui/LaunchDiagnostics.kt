@@ -18,7 +18,7 @@ import app.com.tmlpocket.feature.game.GameCrashReports
 import org.json.JSONObject
 import java.util.Locale
 
-private val heavyMods = setOf("calamitymod", "calamitymodmusic", "thoriummod", "fargowiltassouls",
+internal val heavyMods = setOf("calamitymod", "calamitymodmusic", "thoriummod", "fargowiltassouls",
     "starsabove", "noxusboss", "catalystmod", "spiritmod", "redemption", "sots", "infernummode")
 
 internal data class LowRamWarning(val gb: String, val count: Int, val names: List<String>, val args: JSONObject)

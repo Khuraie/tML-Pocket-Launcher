@@ -1,5 +1,7 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -21,6 +23,8 @@ import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import java.util.Locale
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -88,6 +92,7 @@ private val settingDescriptions = mapOf(
     "内部渲染分辨率" to "降低分辨率可减轻绘制负担，画面会变软，视野也可能缩小。下次启动生效。",
     "解锁高刷新率" to "下次启动游戏时请求屏幕支持的最高刷新率。配合 120 FPS 补丁使用，实际帧率取决于系统设置和游戏负载。",
     ".NET 内存回收" to "提高内存回收频率，减少游戏和模组的内存占用。回收更频繁时可能出现短暂停顿。",
+    ".NET 堆内存上限" to "限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。",
     "ADPF 性能提示" to "向系统电源管理器报告帧耗时与游戏状态。部分新机型若出现帧率随时间衰减，可关闭此项以恢复系统默认调度。下次启动生效。",
     "Swappy 帧步调控制" to "使用 Android Game SDK 控制垂直同步与呈现节奏。若帧率异常偏低或卡顿，可关闭此项以直出渲染。下次启动生效。",
     "纹理备份存到磁盘（实验）" to "将原版及模组纹理的无损备份写入临时缓存，减少常驻内存。读取原像素时会产生额外磁盘访问。",
@@ -207,10 +212,92 @@ private fun ThemeModeRow(ui: LauncherUi) = BoxWithConstraints(Modifier.fillMaxWi
     }
 }
 
+private fun formatMiB(mib: Int): String =
+    if (mib >= 1024) String.format(Locale.ROOT, "%.1f GB", mib / 1024.0) else "$mib MB"
+
+private data class RamRecommendation(
+    val memoryMode: String,
+    val heapLimitMiB: Int,
+)
+
+private fun recommendRamSettings(
+    totalRamMiB: Int,
+    autoHeapMiB: Int,
+    safeMaxHeapMiB: Int,
+    is64Bit: Boolean,
+    enabledMods: Int,
+    heavyModCount: Int,
+): RamRecommendation {
+    val memoryMode = when {
+        !is64Bit || (totalRamMiB in 1..4608) ->
+            if (heavyModCount > 0 || enabledMods >= 8) "aggressive" else "balanced"
+        totalRamMiB in 4609..6656 -> when {
+            heavyModCount >= 2 || enabledMods >= 15 -> "aggressive"
+            heavyModCount >= 1 || enabledMods >= 8 -> "balanced"
+            else -> "default"
+        }
+        else -> if (heavyModCount >= 3 || enabledMods >= 25) "balanced" else "default"
+    }
+    val heapLimitMiB = if (is64Bit && totalRamMiB > 6656 && (heavyModCount >= 3 || enabledMods >= 25)) {
+        val target = (((totalRamMiB * 65L) / 100L) / 256L * 256L).toInt()
+            .coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxHeapMiB)
+        if (target > autoHeapMiB) target else 0
+    } else 0
+    return RamRecommendation(memoryMode, heapLimitMiB)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RuntimeSettings(ui: LauncherUi) {
+    val context = LocalContext.current
     val p = ui.preferences
     val supported = ui.state.optJSONArray("dotnetRuntimes") ?: JSONArray()
+    val deviceInfo = ui.state.optJSONObject("deviceInfo")
+    val model = deviceInfo?.optString("model").orEmpty().ifBlank { "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim() }
+    val soc = deviceInfo?.optString("soc").orEmpty()
+    val cpuCores = deviceInfo?.optInt("cpuCores", Runtime.getRuntime().availableProcessors()) ?: Runtime.getRuntime().availableProcessors()
+    val androidVersion = deviceInfo?.optString("androidVersion").orEmpty().ifBlank { android.os.Build.VERSION.RELEASE.orEmpty() }
+    val is64Bit = deviceInfo?.optBoolean("is64Bit", android.os.Process.is64Bit()) ?: android.os.Process.is64Bit()
+    val totalRamMiB = deviceInfo?.optInt("totalRamMiB", ui.state.optInt("deviceTotalRamMiB", 0)) ?: ui.state.optInt("deviceTotalRamMiB", 0)
+    val availRamMiB = deviceInfo?.optInt("availableRamMiB", 0) ?: 0
+    val autoHeapMiB = deviceInfo?.optInt("autoHeapLimitMiB", 0) ?: 0
+    val safeMaxHeapMiB = (deviceInfo?.optInt("safeMaxHeapLimitMiB", LauncherSettings.MAX_MANAGED_HEAP_LIMIT_MIB)
+        ?: LauncherSettings.MAX_MANAGED_HEAP_LIMIT_MIB).coerceAtLeast(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB)
+    val enabledMods = ui.state.optJSONArray("mods").objects().filter { it.optBoolean("enabled") && !it.optBoolean("builtin") }
+    val detectedHeavyMods = enabledMods.filter { it.optString("id").lowercase(Locale.ROOT) in heavyMods }
+    val heavyNames = detectedHeavyMods.take(3).map { it.optString("title").ifBlank { it.optString("id") } }
+    val ramRec = recommendRamSettings(totalRamMiB, autoHeapMiB, safeMaxHeapMiB, is64Bit, enabledMods.size, detectedHeavyMods.size)
+    val currentMemoryMode = p.optString("managedMemoryMode", "default")
+    val savedHeapMiB = p.optInt("managedHeapLimitMiB", 0)
+        .let { if (it == 0) 0 else it.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxHeapMiB) }
+    val ramMatchesRec = currentMemoryMode == ramRec.memoryMode && (!is64Bit || savedHeapMiB == ramRec.heapLimitMiB)
+    val memoryModeLabels = mapOf("default" to "跟随性能模式", "balanced" to "均衡", "aggressive" to "更省内存")
+    val archLabel = if (is64Bit) "64-bit" else "32-bit"
+    val deviceLine = buildString {
+        append(model)
+        if (androidVersion.isNotEmpty()) append(" · Android $androidVersion ($archLabel)") else append(" ($archLabel)")
+        if (soc.isNotEmpty()) append(" · $soc (${cpuCores}C)") else append(" · ${cpuCores}C")
+    }
+    val ramLine = if (totalRamMiB > 0) {
+        ui.t("内存 {total}（可用 {avail}）")
+            .replace("{total}", formatMiB(totalRamMiB))
+            .replace("{avail}", formatMiB(availRamMiB))
+    } else ""
+    val modsLine = if (detectedHeavyMods.isNotEmpty()) {
+        ui.t("已启用 {count} 个模组（含 {heavy} 个大型模组：{names}）")
+            .replace("{count}", enabledMods.size.toString())
+            .replace("{heavy}", detectedHeavyMods.size.toString())
+            .replace("{names}", heavyNames.joinToString("、"))
+    } else {
+        ui.t("已启用 {count} 个模组").replace("{count}", enabledMods.size.toString())
+    }
+    val deviceSummary = listOf(deviceLine, ramLine, modsLine).filter(String::isNotEmpty).joinToString("\n")
+    val recHeapText = if (ramRec.heapLimitMiB > 0) formatMiB(ramRec.heapLimitMiB) else ui.t("自动（推荐）")
+    val recDetail = ui.t("建议：回收={gc} · 堆上限={heap}")
+        .replace("{gc}", ui.t(memoryModeLabels[ramRec.memoryMode] ?: ramRec.memoryMode))
+        .replace("{heap}", recHeapText)
+    var editHeapLimit by rememberSaveable { mutableStateOf(false) }
+    var draftHeapMiB by rememberSaveable { mutableStateOf(savedHeapMiB) }
     var editArgs by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("unknown") }
     LaunchedEffect(ui.state) { status = runCatching { ui.request("system.childProcessLimit").toString() }.getOrDefault("unknown") }
@@ -218,7 +305,50 @@ private fun RuntimeSettings(ui: LauncherUi) {
     Spacer(Modifier.height(12.dp))
     SettingsPanel {
         SettingsHeading(ui.t("游戏与运行"))
-        Choice(ui,".NET 内存回收",p.optString("managedMemoryMode","default"),mapOf("default" to "跟随性能模式","balanced" to "均衡","aggressive" to "更省内存")) { ui.save("managedMemoryMode",it) }
+        SettingsRow(ui, "设备与内存信息", deviceSummary) {
+            LauncherButton(onClick = {
+                val report = buildString {
+                    appendLine("Device: $deviceLine")
+                    if (totalRamMiB > 0) appendLine("RAM: ${formatMiB(totalRamMiB)} total (${formatMiB(availRamMiB)} free)")
+                    appendLine("Mods: ${enabledMods.size} enabled" + if (heavyNames.isNotEmpty()) " (heavy: ${heavyNames.joinToString(", ")})" else "")
+                    appendLine("GC mode: $currentMemoryMode | Heap limit: ${if (savedHeapMiB > 0) "${savedHeapMiB} MiB" else "auto (${autoHeapMiB} MiB)"}")
+                }.trim()
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText("device-specs", report))
+                ui.notify("已复制设备信息")
+            }) { Text(ui.t("复制配置")) }
+        }
+        SettingsRow(ui, "内存建议配置", recDetail) {
+            if (ramMatchesRec) {
+                SettingsBadge(ui.t("已是建议配置"))
+            } else {
+                LauncherButton(onClick = {
+                    val patch = params("managedMemoryMode" to ramRec.memoryMode)
+                    if (is64Bit) patch.put("managedHeapLimitMiB", ramRec.heapLimitMiB)
+                    ui.run {
+                        ui.request("settings.save", params("preferences" to patch))
+                        ui.notify("已应用建议内存配置")
+                    }
+                }, highlighted = true) { Text(ui.t("一键应用")) }
+            }
+        }
+        Choice(ui,".NET 内存回收",currentMemoryMode,memoryModeLabels) { ui.save("managedMemoryMode",it) }
+        val heapDisplay = when {
+            !is64Bit -> ui.t("仅 64 位支持")
+            savedHeapMiB > 0 -> "${savedHeapMiB} MB (${formatMiB(savedHeapMiB)})"
+            autoHeapMiB > 0 -> "${ui.t("自动（推荐）")} · ${formatMiB(autoHeapMiB)}"
+            else -> ui.t("自动（推荐）")
+        }
+        SettingsRow(ui, ".NET 堆内存上限", "${ui.t(settingDescriptions[".NET 堆内存上限"].orEmpty())}\n${ui.t("当前值：{value}").replace("{value}", heapDisplay)}") {
+            if (!is64Bit) {
+                SettingsBadge(ui.t("仅 64 位支持"))
+            } else {
+                LauncherButton(onClick = {
+                    draftHeapMiB = savedHeapMiB
+                    editHeapLimit = true
+                }) { Text(ui.t("调整上限")) }
+            }
+        }
         SettingToggle(ui,"adpfEnabled","ADPF 性能提示",true)
         SettingToggle(ui,"swappyEnabled","Swappy 帧步调控制",true)
         SettingsRow(ui,"启动前校验") { SettingsBadge(ui.t("始终启用")) }
@@ -243,6 +373,94 @@ private fun RuntimeSettings(ui: LauncherUi) {
             "unrestricted" -> "已停止限制。"; "restricted" -> "系统仍在限制子进程。"; else -> "请在系统设置中确认开关状态。"
         }) { LauncherButton(onClick = { ui.action("system.developerOptions") }) { Text(ui.t("打开开发者选项")) } }
         SettingsRow(ui,"启动参数") { LauncherButton(onClick = { editArgs = true }) { Text(ui.t("编辑参数")) } }
+    }
+    if (editHeapLimit) {
+        var saving by remember { mutableStateOf(false) }
+        val sliderMin = LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB
+        val sliderMax = safeMaxHeapMiB.coerceAtLeast(sliderMin)
+        val effectiveDraft = if (draftHeapMiB > 0) draftHeapMiB.coerceIn(sliderMin, sliderMax) else autoHeapMiB.coerceIn(sliderMin, sliderMax)
+        val highWarning = draftHeapMiB > 0 && totalRamMiB > 0 && draftHeapMiB > (totalRamMiB * 65) / 100
+        val presetOptions = listOf(1024, 2048, 3072, 4096, 6144, 8192, 10240, 12288).filter { it in sliderMin..sliderMax }
+        LauncherAlertDialog(
+            onDismissRequest = { if (!saving) editHeapLimit = false },
+            title = { Text(ui.t(".NET 堆内存上限")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (totalRamMiB > 0) {
+                        Text(
+                            ui.t("设备内存 {total} · 自动推荐 {auto} · 安全上限 {max}")
+                                .replace("{total}", formatMiB(totalRamMiB))
+                                .replace("{auto}", formatMiB(autoHeapMiB.coerceAtLeast(sliderMin)))
+                                .replace("{max}", formatMiB(sliderMax)),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        ui.t("当前值：{value}").replace(
+                            "{value}",
+                            if (draftHeapMiB == 0) "${ui.t("自动（推荐）")} (${formatMiB(autoHeapMiB.coerceAtLeast(sliderMin))})"
+                            else "$effectiveDraft MB (${formatMiB(effectiveDraft)})",
+                        ),
+                        fontSize = 13.sp,
+                    )
+                    if (sliderMax > sliderMin) {
+                        Slider(
+                            value = effectiveDraft.toFloat(),
+                            onValueChange = { raw ->
+                                val snapped = ((raw / 256f).roundToInt() * 256).coerceIn(sliderMin, sliderMax)
+                                draftHeapMiB = snapped
+                            },
+                            valueRange = sliderMin.toFloat()..sliderMax.toFloat(),
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LauncherButton(
+                            onClick = { draftHeapMiB = 0 },
+                            selected = draftHeapMiB == 0,
+                        ) { Text(ui.t("自动（推荐）"), fontSize = 11.sp) }
+                        for (mib in presetOptions) {
+                            LauncherButton(
+                                onClick = { draftHeapMiB = mib },
+                                selected = draftHeapMiB == mib,
+                            ) { Text("${mib / 1024} GB", fontSize = 11.sp) }
+                        }
+                    }
+                    Text(
+                        ui.t("限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。"),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (highWarning) {
+                        Text(
+                            ui.t("高于 65% 设备内存可能导致 Android 在无崩溃日志的情况下直接终止游戏。"),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                SettingAction(ui, "取消") { if (!saving) editHeapLimit = false }
+            },
+            confirmButton = {
+                LauncherButton(
+                    onClick = {
+                        saving = true
+                        ui.run {
+                            try {
+                                ui.request("settings.save", params("preferences" to params("managedHeapLimitMiB" to draftHeapMiB)))
+                                editHeapLimit = false
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                    enabled = !saving,
+                    highlighted = true,
+                ) { Text(ui.t("保存")) }
+            },
+        )
     }
     if (editArgs) {
         val stored = p.optJSONArray("launchArguments")

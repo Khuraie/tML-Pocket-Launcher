@@ -62,6 +62,7 @@ export interface NativePreferences extends Partial<Preferences> {
   textureMemorySaving?: boolean;
   textureOriginalsOnDisk?: boolean;
   managedMemoryMode?: 'default' | 'balanced' | 'aggressive';
+  managedHeapLimitMiB?: number;
   discordPresence?: boolean;
 }
 export interface NativeRenderer {
@@ -128,6 +129,18 @@ export interface NativeSnapshot {
   packs: NativePack[];
   patches: NativePatch[];
   renderers?: NativeRenderer[];
+  deviceInfo?: {
+    model: string;
+    soc: string;
+    cpuCores: number;
+    androidVersion: string;
+    sdkInt: number;
+    is64Bit: boolean;
+    totalRamMiB: number;
+    availableRamMiB: number;
+    autoHeapLimitMiB: number;
+    safeMaxHeapLimitMiB: number;
+  };
   deviceTotalRamMiB?: number;
   preferences: NativePreferences;
   appVersion: string;

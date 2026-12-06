@@ -7,6 +7,53 @@ import type { NativePreferences } from '../../native/models';
 import { useTranslation } from '../../i18n';
 import { PerformanceProfilePicker, resolvePerformanceProfile } from '../performance-profile';
 
+const HEAVY_MOD_IDS = new Set([
+  'calamitymod',
+  'calamitymodmusic',
+  'thoriummod',
+  'fargowiltassouls',
+  'starsabove',
+  'noxusboss',
+  'catalystmod',
+  'spiritmod',
+  'redemption',
+  'sots',
+  'infernummode',
+]);
+
+function formatMiB(mib: number): string {
+  return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GB` : `${mib} MB`;
+}
+
+function recommendRamSettings(
+  totalRamMiB: number,
+  autoHeapMiB: number,
+  safeMaxHeapMiB: number,
+  is64Bit: boolean,
+  enabledMods: number,
+  heavyModCount: number,
+): { memoryMode: 'default' | 'balanced' | 'aggressive'; heapLimitMiB: number } {
+  let memoryMode: 'default' | 'balanced' | 'aggressive';
+  if (!is64Bit || (totalRamMiB > 0 && totalRamMiB <= 4608)) {
+    memoryMode = heavyModCount > 0 || enabledMods >= 8 ? 'aggressive' : 'balanced';
+  } else if (totalRamMiB > 4608 && totalRamMiB <= 6656) {
+    if (heavyModCount >= 2 || enabledMods >= 15) memoryMode = 'aggressive';
+    else if (heavyModCount >= 1 || enabledMods >= 8) memoryMode = 'balanced';
+    else memoryMode = 'default';
+  } else {
+    memoryMode = heavyModCount >= 3 || enabledMods >= 25 ? 'balanced' : 'default';
+  }
+  let heapLimitMiB = 0;
+  if (is64Bit && totalRamMiB > 6656 && (heavyModCount >= 3 || enabledMods >= 25)) {
+    const target = Math.max(
+      512,
+      Math.min(safeMaxHeapMiB, Math.floor(((totalRamMiB * 65) / 100) / 256) * 256),
+    );
+    heapLimitMiB = target > autoHeapMiB ? target : 0;
+  }
+  return { memoryMode, heapLimitMiB };
+}
+
 export function NativeRuntimeSettings() {
   const { t } = useTranslation();
   const { nativeState, showInfo, notify } = useGameActions();
@@ -24,6 +71,63 @@ export function NativeRuntimeSettings() {
     };
   }, []);
   const preferences = nativeState?.preferences;
+  const deviceInfo = nativeState?.deviceInfo;
+  const is64Bit = deviceInfo?.is64Bit ?? true;
+  const totalRamMiB = deviceInfo?.totalRamMiB ?? nativeState?.deviceTotalRamMiB ?? 0;
+  const availRamMiB = deviceInfo?.availableRamMiB ?? 0;
+  const autoHeapMiB = deviceInfo?.autoHeapLimitMiB ?? 0;
+  const safeMaxHeapMiB = Math.max(512, deviceInfo?.safeMaxHeapLimitMiB ?? 12288);
+  const enabledMods = (nativeState?.mods ?? []).filter((mod) => mod.enabled && !mod.builtin);
+  const detectedHeavyMods = enabledMods.filter((mod) => HEAVY_MOD_IDS.has(mod.id.toLowerCase()));
+  const heavyNames = detectedHeavyMods.slice(0, 3).map((mod) => mod.title || mod.id);
+  const currentMemoryMode = preferences?.managedMemoryMode ?? 'default';
+  const savedHeapMiB = preferences?.managedHeapLimitMiB
+    ? Math.max(512, Math.min(safeMaxHeapMiB, preferences.managedHeapLimitMiB))
+    : 0;
+  const ramRec = recommendRamSettings(
+    totalRamMiB,
+    autoHeapMiB,
+    safeMaxHeapMiB,
+    is64Bit,
+    enabledMods.length,
+    detectedHeavyMods.length,
+  );
+  const ramMatchesRec =
+    currentMemoryMode === ramRec.memoryMode && (!is64Bit || savedHeapMiB === ramRec.heapLimitMiB);
+  const memoryModeLabels: Record<'default' | 'balanced' | 'aggressive', string> = {
+    default: t('跟随性能模式'),
+    balanced: t('均衡'),
+    aggressive: t('更省内存'),
+  };
+  const heapPresets = [1024, 2048, 3072, 4096, 6144, 8192, 10240, 12288].filter(
+    (mib) => mib >= 512 && mib <= safeMaxHeapMiB,
+  );
+  const heapSelectOptions: [string, string][] = [
+    ['0', autoHeapMiB > 0 ? `${t('自动（推荐）')} · ${formatMiB(autoHeapMiB)}` : t('自动（推荐）')],
+    ...heapPresets.map((mib): [string, string] => [String(mib), `${mib / 1024} GB (${mib} MB)`]),
+  ];
+  if (savedHeapMiB > 0 && !heapPresets.includes(savedHeapMiB)) {
+    heapSelectOptions.push([String(savedHeapMiB), `${savedHeapMiB} MB (${formatMiB(savedHeapMiB)})`]);
+  }
+  const deviceLine = deviceInfo
+    ? `${deviceInfo.model}${deviceInfo.androidVersion ? ` · Android ${deviceInfo.androidVersion}` : ''} (${is64Bit ? '64-bit' : '32-bit'})${deviceInfo.soc ? ` · ${deviceInfo.soc}` : ''} (${deviceInfo.cpuCores}C)`
+    : '';
+  const ramLine =
+    totalRamMiB > 0
+      ? t('内存 {total}（可用 {avail}）')
+          .replace('{total}', formatMiB(totalRamMiB))
+          .replace('{avail}', formatMiB(availRamMiB))
+      : '';
+  const modsLine =
+    detectedHeavyMods.length > 0
+      ? t('已启用 {count} 个模组（含 {heavy} 个大型模组：{names}）')
+          .replace('{count}', String(enabledMods.length))
+          .replace('{heavy}', String(detectedHeavyMods.length))
+          .replace('{names}', heavyNames.join('、'))
+      : t('已启用 {count} 个模组').replace('{count}', String(enabledMods.length));
+  const recDetail = t('建议：回收={gc} · 堆上限={heap}')
+    .replace('{gc}', memoryModeLabels[ramRec.memoryMode])
+    .replace('{heap}', ramRec.heapLimitMiB > 0 ? formatMiB(ramRec.heapLimitMiB) : t('自动（推荐）'));
   const profile = resolvePerformanceProfile(
     preferences?.performanceProfile,
     preferences?.cpuScheduling,
@@ -44,13 +148,57 @@ export function NativeRuntimeSettings() {
       <section className="settings-section">
         <div className="panel settings-glass-group">
           <h2>{t('游戏与运行')}</h2>
+          {deviceInfo && (
+            <>
+              <SettingRow
+                title={t('设备与内存信息')}
+                description={[deviceLine, ramLine, modsLine].filter(Boolean).join(' · ')}
+              >
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    const report = [
+                      `Device: ${deviceLine}`,
+                      totalRamMiB > 0 ? `RAM: ${formatMiB(totalRamMiB)} total (${formatMiB(availRamMiB)} free)` : '',
+                      `Mods: ${enabledMods.length} enabled${heavyNames.length > 0 ? ` (heavy: ${heavyNames.join(', ')})` : ''}`,
+                      `GC mode: ${currentMemoryMode} | Heap limit: ${savedHeapMiB > 0 ? `${savedHeapMiB} MiB` : `auto (${autoHeapMiB} MiB)`}`,
+                    ]
+                      .filter(Boolean)
+                      .join('\n');
+                    void navigator.clipboard?.writeText(report).then(() => notify(t('已复制设备信息')));
+                  }}
+                >
+                  {t('复制配置')}
+                </Button>
+              </SettingRow>
+              <SettingRow title={t('内存建议配置')} description={recDetail}>
+                {ramMatchesRec ? (
+                  <Badge tone="green">{t('已是建议配置')}</Badge>
+                ) : (
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      save(
+                        is64Bit
+                          ? { managedMemoryMode: ramRec.memoryMode, managedHeapLimitMiB: ramRec.heapLimitMiB }
+                          : { managedMemoryMode: ramRec.memoryMode },
+                      );
+                      notify(t('已应用建议内存配置'));
+                    }}
+                  >
+                    {t('一键应用')}
+                  </Button>
+                )}
+              </SettingRow>
+            </>
+          )}
           <SettingRow
             title={t('.NET 内存回收')}
             description={t('提高内存回收频率，减少游戏和模组的内存占用。回收更频繁时可能出现短暂停顿。')}
           >
             <Select
               label={t('.NET 内存回收')}
-              value={preferences?.managedMemoryMode ?? 'default'}
+              value={currentMemoryMode}
               options={[
                 ['default', t('跟随性能模式')],
                 ['balanced', t('均衡')],
@@ -60,6 +208,25 @@ export function NativeRuntimeSettings() {
                 save({ managedMemoryMode: value as NativePreferences['managedMemoryMode'] })
               }
             />
+          </SettingRow>
+          <SettingRow
+            title={t('.NET 堆内存上限')}
+            description={
+              totalRamMiB > 0
+                ? `${t('限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。')} ${t('设备内存 {total} · 自动推荐 {auto} · 安全上限 {max}').replace('{total}', formatMiB(totalRamMiB)).replace('{auto}', formatMiB(Math.max(512, autoHeapMiB))).replace('{max}', formatMiB(safeMaxHeapMiB))}`
+                : t('限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。')
+            }
+          >
+            {!is64Bit ? (
+              <Badge>{t('仅 64 位支持')}</Badge>
+            ) : (
+              <Select
+                label={t('.NET 堆内存上限')}
+                value={String(savedHeapMiB)}
+                options={heapSelectOptions}
+                onChange={(value) => save({ managedHeapLimitMiB: Number(value) })}
+              />
+            )}
           </SettingRow>
           <SettingRow
             title={t('启动前校验')}

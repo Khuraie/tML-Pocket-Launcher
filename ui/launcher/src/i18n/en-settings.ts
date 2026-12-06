@@ -129,6 +129,33 @@ const settings: Record<string, string> = {
   '提高内存回收频率，减少游戏和模组的内存占用。回收更频繁时可能出现短暂停顿。': 'Reclaims game and mod memory more often. More frequent collections may cause brief pauses.',
   '均衡': 'Balanced',
   '更省内存': 'Save more memory',
+  设备与内存信息: 'Device & Memory Info',
+  复制配置: 'Copy Specs',
+  已复制设备信息: 'Device specs copied',
+  内存建议配置: 'Suggested RAM Setup',
+  一键应用: 'Apply',
+  已是建议配置: 'Already optimal',
+  已应用建议内存配置: 'Applied suggested RAM settings',
+  '.NET 堆内存上限': '.NET Heap Limit',
+  '限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。':
+    'Caps the .NET managed heap (excludes GPU textures and native memory). Applies on next launch.',
+  调整上限: 'Adjust Limit',
+  '仅 64 位支持': '64-bit only',
+  '自动（推荐）': 'Auto (Recommended)',
+  '当前值：{value}': 'Current: {value}',
+  '设备内存 {total} · 自动推荐 {auto} · 安全上限 {max}':
+    'Device RAM {total} · Auto {auto} · Safe max {max}',
+  '高于 65% 设备内存可能导致 Android 在无崩溃日志的情况下直接终止游戏。':
+    'Above 65% of device RAM may cause Android to terminate the game without a crash log.',
+  '查看机型、内存与模组负载，并提供建议内存配置':
+    'View device model, RAM, and mod load with suggested RAM settings',
+  '自定义 CoreCLR 托管堆内存上限（仅 64 位）':
+    'Customize the CoreCLR managed heap limit (64-bit only)',
+  '已启用 {count} 个模组': '{count} enabled mods',
+  '已启用 {count} 个模组（含 {heavy} 个大型模组：{names}）':
+    '{count} enabled mods ({heavy} heavy: {names})',
+  '内存 {total}（可用 {avail}）': 'RAM {total} ({avail} free)',
+  '建议：回收={gc} · 堆上限={heap}': 'Suggested: GC={gc} · Heap={heap}',
   '按实例保存，重启游戏后生效。': 'Saved per instance and applied after restarting the game.',
   '纹理备份存到磁盘（实验）': 'Store texture backups on disk (Experimental)',
   '将原版及模组纹理的无损备份写入临时缓存，减少常驻内存。读取原像素时会产生额外磁盘访问。':

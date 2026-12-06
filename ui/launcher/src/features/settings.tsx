@@ -104,7 +104,9 @@ interface SearchableSetting {
 
 const searchableSettings: SearchableSetting[] = [
   { tab: 'runtime', title: '性能模式', description: '省电、均衡、高性能、极致性能（CPU 调度、ADPF 与温控）', keywords: 'performance profile cpu adpf thermal power saving balanced high max fps battery heat' },
+  { tab: 'runtime', title: '设备与内存信息', description: '查看机型、内存与模组负载，并提供建议内存配置', keywords: 'device model specs ram memory mods recommended', nativeOnly: true },
   { tab: 'runtime', title: '.NET 内存回收', description: '调整 CoreCLR 垃圾回收频率，缓解低内存设备闪退', keywords: 'gc memory ram oom dotnet managed' },
+  { tab: 'runtime', title: '.NET 堆内存上限', description: '自定义 CoreCLR 托管堆内存上限（仅 64 位）', keywords: 'heap limit ram allocator memory xmx dotnet coreclr', nativeOnly: true },
   { tab: 'runtime', title: '.NET 运行时', description: '按实例选择 .NET 10 / .NET 11 运行时', keywords: 'dotnet runtime 10 11', nativeOnly: true },
   { tab: 'runtime', title: '停止限制子进程', description: 'Android 开发者选项子进程限制检查', keywords: 'child process phantom developer options', nativeOnly: true },
   { tab: 'runtime', title: 'Discord 游戏状态', description: '游玩时在 Discord 显示当前生态、Boss 与联机状态', keywords: 'discord rpc rich presence', nativeOnly: true },

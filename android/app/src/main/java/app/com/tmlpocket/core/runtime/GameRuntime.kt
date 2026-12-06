@@ -102,7 +102,8 @@ object GameRuntime {
         setEnvironment("DOTNET_GCDynamicAdaptationMode", "0")
         setEnvironment("DOTNET_gcServer", "0")
         setEnvironment("DOTNET_gcConcurrent", "1")
-        configureManagedGcLimits(context, gcConserveMemory, performanceProfile)
+        val managedHeapLimitMiB = preferences.optInt("managedHeapLimitMiB", 0)
+        configureManagedGcLimits(context, gcConserveMemory, performanceProfile, managedHeapLimitMiB)
         // Recompiling a hooked method on ARMv7 can leave its Thumb entry invalid.
         val tiering = if (android.os.Process.is64Bit()) "1" else "0"
         setEnvironment("DOTNET_TieredCompilation", tiering)
@@ -174,12 +175,37 @@ object GameRuntime {
         }
     }
 
+    internal fun autoManagedHeapLimitMiB(totalMemBytes: Long): Int {
+        if (totalMemBytes <= 0L) return 0
+        val mib = 1024L * 1024L
+        val gib = 1024L * mib
+        // Marketed 4 GB / 6 GB phones report ~3.5-3.85 GiB / ~5.4-5.85 GiB in MemTotal.
+        val fourGbClass = 3328L * mib
+        val bytes = if (totalMemBytes >= fourGbClass) {
+            minOf(totalMemBytes * 60L / 100L, totalMemBytes - 2L * gib, 12L * gib).coerceAtLeast(1536L * mib)
+        } else {
+            (totalMemBytes * 50L / 100L).coerceAtLeast(512L * mib)
+        }
+        return (bytes / mib).toInt()
+    }
+
+    internal fun safeMaxManagedHeapLimitMiB(totalMemBytes: Long): Int {
+        if (totalMemBytes <= 0L) return LauncherSettings.MAX_MANAGED_HEAP_LIMIT_MIB
+        val totalMiB = (totalMemBytes / (1024L * 1024L)).toInt()
+        return minOf(
+            totalMiB - 1024,
+            totalMiB * 80 / 100,
+            LauncherSettings.MAX_MANAGED_HEAP_LIMIT_MIB,
+        ).coerceAtLeast(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB)
+    }
+
     // Android's Linux page-cache/zram accounting makes CoreCLR read ~95% system memory pressure
     // even with gigabytes available, shrinking Gen0 to ~500 KB and forcing panic Gen2 GCs.
     private fun configureManagedGcLimits(
         context: Context,
         gcConserveMemory: String,
         performanceProfile: String,
+        requestedHeapLimitMiB: Int,
     ) {
         val activityManager = context.getSystemService(ActivityManager::class.java) ?: return
         val memInfo = ActivityManager.MemoryInfo()
@@ -188,15 +214,17 @@ object GameRuntime {
         if (totalMem <= 0L) return
 
         val mib = 1024L * 1024L
-        val gib = 1024L * mib
-        // Marketed 4 GB / 6 GB phones report ~3.5-3.85 GiB / ~5.4-5.85 GiB in MemTotal.
         val fourGbClass = 3328L * mib
         val sixGbClass = 5120L * mib
-        val hardLimitBytes = if (totalMem >= fourGbClass) {
-            minOf(totalMem * 60L / 100L, totalMem - 2L * gib, 12L * gib).coerceAtLeast(1536L * mib)
+        val autoMiB = autoManagedHeapLimitMiB(totalMem)
+        val safeMaxMiB = safeMaxManagedHeapLimitMiB(totalMem)
+        val effectiveMiB = if (requestedHeapLimitMiB > 0) {
+            requestedHeapLimitMiB.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxMiB)
         } else {
-            (totalMem * 50L / 100L).coerceAtLeast(512L * mib)
+            autoMiB
         }
+        val hardLimitSource = if (requestedHeapLimitMiB > 0) "custom(${effectiveMiB}MiB)" else "auto(${effectiveMiB}MiB)"
+        val hardLimitBytes = effectiveMiB.toLong() * mib
         // CoreCLR does not support an explicit GC heap hard limit in a 32-bit process.
         val hardLimit = if (android.os.Process.is64Bit()) {
             val hex = hardLimitBytes.toString(16)
@@ -238,7 +266,7 @@ object GameRuntime {
             gen0Hex = "400000" // 4 MiB Gen0 floor prevents page-cache Gen0 collapse under balanced conservation
             setEnvironment("DOTNET_GCgen0size", gen0Hex)
         }
-        Log.i(TAG, "CoreCLR GC limits: profile=$performanceProfile conserve=$gcConserveMemory hardLimit=$hardLimit highMemPct=$highMemHex gen0Size=$gen0Hex")
+        Log.i(TAG, "CoreCLR GC limits: profile=$performanceProfile conserve=$gcConserveMemory hardLimit=$hardLimit ($hardLimitSource) highMemPct=$highMemHex gen0Size=$gen0Hex")
     }
 
     internal fun loadAndroidCryptoProvider(runtimeRoot: String, runtime: DotnetRuntime) {
