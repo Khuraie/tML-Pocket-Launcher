@@ -14,7 +14,7 @@ import java.io.IOException
 import java.util.concurrent.FutureTask
 
 object TurnipDriver {
-    // This bundled build of Mesa has 4 KiB ELF load segment alignment.
+    // The custom loader is currently enabled on 4 KiB page-size devices.
     val compatible: Boolean by lazy {
         Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a" &&
             Os.sysconf(OsConstants._SC_PAGESIZE) == 4096L && run {
@@ -57,7 +57,7 @@ object TurnipDriver {
 
     fun enable(context: Context): Boolean {
         if (!compatible) return false
-        val dir = File(context.codeCacheDir, "turnip-b2e90b5a")
+        val dir = File(context.codeCacheDir, "turnip-51359de9")
         val driver = File(dir, "libvulkan_freedreno.so")
         return try {
             if (!driver.isFile) {
