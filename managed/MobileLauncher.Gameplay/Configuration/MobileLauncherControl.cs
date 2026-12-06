@@ -7,20 +7,22 @@ using Newtonsoft.Json.Linq;
 namespace MobileJoystick;
 
 // Keep the launcher schema intact, including fields added by newer pack authors.
-// Coordinates in the mod remain centers; launcher width and height use screen height.
+// Launcher positions store the unrotated top-left corner. Width and height use screen height.
 public sealed class MobileLauncherControl
 {
 	private static long nextRenderId;
 	internal readonly long RenderId = System.Threading.Interlocked.Increment(ref nextRenderId);
+	internal long SurfaceRevision { get; private set; }
+	internal void InvalidateSurface() => SurfaceRevision++;
+	internal bool GameArtwork => Flag("gameArtwork");
+	internal bool GameSurface => GameArtwork && !Flag("customShape");
 	public JObject Data { get; set; } = new();
-	public MobileLauncherControl Clone() => new() { Data = (JObject)Data.DeepClone() };
+	public MobileLauncherControl Clone() => new() { Data = (JObject)Data?.DeepClone() };
 	internal string Type => String("type", "button");
 	internal float Number(string key, float fallback = 0) => Data.Value<float?>(key) ?? fallback;
 	internal string String(string key, string fallback = "") => Data.Value<string>(key) ?? fallback;
 	internal bool Flag(string key, bool fallback = false) => Data.Value<bool?>(key) ?? fallback;
 	internal Vector2 Dimensions(int height, float size) => new Vector2(Number("width", .2f), Number("height", .2f)) * (height * size);
-	internal Vector2 Center(MobileCustomControl control, int width, int height)
-		=> new Vector2(control.X * width, control.Y * height) + Dimensions(height, control.Size) * .5f;
 	internal Vector2 Local(Vector2 point, Vector2 center)
 		=> Vector2.Transform(point - center, Matrix.CreateRotationZ(-MathHelper.ToRadians(Number("rotation"))));
 	internal bool Contains(Vector2 point, Vector2 center, Vector2 dimensions)
@@ -28,6 +30,8 @@ public sealed class MobileLauncherControl
 		Vector2 local = Local(point, center);
 		Vector2 uv = local / dimensions + new Vector2(.5f);
 		if (uv.X < 0 || uv.Y < 0 || uv.X > 1 || uv.Y > 1) return false;
+		if (GameArtwork && Type == "button" && String("shape") == "CIRCLE")
+			return Vector2.DistanceSquared(uv, new Vector2(.5f)) <= .25f;
 		if (String("shape") == "CIRCLE" || Type is "joystick" or "radialmenu")
 			return local.LengthSquared() <= MathF.Pow(Math.Min(dimensions.X, dimensions.Y) / 2, 2);
 		if (String("shape") == "POLYGON" && Data["polygonPoints"] is JArray points && points.Count >= 3) {

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -235,7 +234,7 @@ internal fun LaunchErrorDialog(ui: LauncherUi) {
     if (logs) {
         LauncherAlertDialog(onDismissRequest = { logs = false },
             title = { Text(ui.t("启动日志")) },
-            text = { SelectionContainer { Text((ui.launchHistory.map(ui::t) + logText).joinToString("\n")) } },
+            text = { LogConsole((ui.launchHistory.map(ui::t) + logText).joinToString("\n")) },
             confirmButton = { TextButton(onClick = { logs = false }) { Text(ui.t("关闭")) } })
         return
     }

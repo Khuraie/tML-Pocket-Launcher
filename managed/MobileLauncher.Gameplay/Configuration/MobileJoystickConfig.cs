@@ -109,6 +109,7 @@ public class MobileJoystickConfig
 	public float? EditorToolbarX { get; set; }
 	public float? EditorToolbarY { get; set; }
 
+	internal const float MinControlScale = .6f, MaxControlScale = 2f;
 	public float ControlScale { get; set; } = 1.8f;
 
 	public float Opacity { get; set; } = 0.78f;
@@ -140,6 +141,18 @@ public class MobileJoystickConfig
 
 	public float AimCrosshairSize { get; set; } = 36f;
 
+	internal MobileJoystickConfig ForDefaultLayout()
+	{
+		var settings = (MobileJoystickConfig)MemberwiseClone();
+		settings.ControlLayout = DefaultControlLayout;
+		return settings;
+	}
+
+	// Offsets are fractions of the viewport relative to the default status text anchor.
+	public float StatusTextOffsetX { get; set; }
+	public float StatusTextOffsetY { get; set; }
+	public float StatusTextScale { get; set; } = 1f;
+
 	internal void Apply()
 	{
 		AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", ShowMouseCursor || MobileTouchInput.UsingKeyboardMouse);
@@ -149,16 +162,13 @@ public class MobileJoystickConfig
 		CursorOpacity = Math.Clamp(CursorOpacity, .4f, 1f);
 		AimReticleSize = Math.Clamp(AimReticleSize, 12f, 80f);
 		AimCrosshairSize = Math.Clamp(AimCrosshairSize, 12f, 80f);
+		StatusTextOffsetX = float.IsFinite(StatusTextOffsetX) ? Math.Clamp(StatusTextOffsetX, -.5f, .5f) : 0f;
+		StatusTextOffsetY = float.IsFinite(StatusTextOffsetY) ? Math.Clamp(StatusTextOffsetY, -.705f, .295f) : 0f;
+		StatusTextScale = float.IsFinite(StatusTextScale) ? Math.Clamp(StatusTextScale, .5f, 2f) : 1f;
 		EnableMobileControls = true;
 		UseMobileInventory = true;
 		UseMobileMinimap = true;
-		if (ControlScale > 1.8f) {
-			ControlScale = 1.8f;
-		}
-
-		if (ControlScale < 0.6f) {
-			ControlScale = 0.6f;
-		}
+		ControlScale = Math.Clamp(ControlScale, MinControlScale, MaxControlScale);
 
 		UIFontScale = Math.Clamp(UIFontScale, 0.9f, 1.4f);
 

@@ -55,7 +55,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 		if (index == 10) return LauncherControlPackSettings.Create(() => SelectCategory(10));
 		if (index == 8)
 			return MobileSettingsCatalog.ModConfigs(config => config.Open(onClose: () => { Main.menuMode = 0; active = true; SelectCategory(8); ResetInput(true); }));
-		List<MobileSetting> result = MobileSettingsCatalog.Create(index, () => { returningFromKeybinds = true; Close(); Main.menuMode = 26; }, () => SelectCategory(8), () => SelectCategory(9), action => pendingDisplayChange = action, includeInterfaceLayoutEditor: false);
+		List<MobileSetting> result = MobileSettingsCatalog.Create(index, OpenKeybindings, () => SelectCategory(8), () => SelectCategory(9), action => pendingDisplayChange = action, includeInterfaceLayoutEditor: false);
 		// The touch editor is an in-world overlay and cannot run from the title screen.
 		if (index == 5) result.RemoveAt(0);
 		if (index == 1) result.Insert(0, new MobileSetting {
@@ -63,6 +63,15 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 			Activate = () => { SaveChanges(); Close(); MobileTitleEditor.Open(); }
 		});
 		return result;
+	}
+
+	private static void OpenKeybindings()
+	{
+		SaveChanges();
+		returningFromKeybinds = true;
+		Close();
+		Main.menuMode = 888;
+		Main.MenuUI.SetState(Main.ManageControlsMenu);
 	}
 
 	private static Action pendingDisplayChange;
@@ -100,14 +109,15 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 
 	public override void PostUpdateInput()
 	{
-		if (returningFromKeybinds && Main.gameMenu && Main.menuMode == 11) {
+		// UIManageControls returns to the native controls settings menu (1127).
+		if (returningFromKeybinds && Main.gameMenu && Main.menuMode is 1127 or 11) {
 			returningFromKeybinds = false;
 			Main.menuMode = 0;
 			active = true;
 			SelectCategory(category);
 			ResetInput(true);
 		}
-		else if (returningFromKeybinds && (!Main.gameMenu || (Main.menuMode != 26 && Main.menuMode != 11))) returningFromKeybinds = false;
+		else if (returningFromKeybinds && (!Main.gameMenu || Main.menuMode != 888 || Main.MenuUI.CurrentState != Main.ManageControlsMenu)) returningFromKeybinds = false;
 		if (!Active) {
 			if (active && (!Main.gameMenu || Main.menuMode != 0)) Close();
 			return;
@@ -129,7 +139,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 
 	internal static void DrawOverlay()
 	{
-		layout = new MobileMenuLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, true);
+		if (slider == null) layout = new MobileMenuLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, true);
 		consumed = false;
 		Main.LocalPlayer.mouseInterface = true;
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
@@ -179,7 +189,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 			if (scrolling && down) scroll -= (pointer.Y - previousPointer.Y) / layout.Scale;
 		}
 		scroll = MathHelper.Clamp(scroll, 0, maximum);
-		if (slider != null && down) Change(slider, MathHelper.Lerp(slider.Min, slider.Max, MathHelper.Clamp((pointer.X - sliderBounds.X) / (float)Math.Max(1, sliderBounds.Width), 0, 1)));
+		if (slider != null && (down || released)) Change(slider, MathHelper.Lerp(slider.Min, slider.Max, MathHelper.Clamp((pointer.X - sliderBounds.X) / (float)Math.Max(1, sliderBounds.Width), 0, 1)));
 		Main.spriteBatch.End();
 		var device = Main.instance.GraphicsDevice;
 		Rectangle old = device.ScissorRectangle;
@@ -251,12 +261,11 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 	{
 		MobileSetting item = dropdown;
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, layout.Panel, Color.Black * .6f);
-		int height = item.Choices.Length * 44 + 64;
-		Rectangle panel = layout.At(113, (480 - height) / 2, 310, height);
+		Rectangle panel = layout.DropdownPanel(item.Choices.Length, out float rowStep);
 		Nine("CreationPopup", panel, Color.White, 12);
 		Label(item.Label, new Rectangle(panel.X + 8, panel.Y + 4, panel.Width - 16, (int)(46 * layout.Scale)), .8f);
 		for (int i = 0; i < item.Choices.Length; i++) {
-			Rectangle r = new(panel.X + (int)(10 * layout.Scale), panel.Y + (int)((50 + i * 44) * layout.Scale), panel.Width - (int)(20 * layout.Scale), (int)(38 * layout.Scale));
+			Rectangle r = new(panel.X + (int)(10 * layout.Scale), panel.Y + (int)((50 + i * rowStep) * layout.Scale), panel.Width - (int)(20 * layout.Scale), (int)((rowStep - 6) * layout.Scale));
 			Nine((int)item.Read() == i ? "CreationOptionSelected" : "CreationOption", r, Color.White, 8);
 			Label(item.Choices[i], r, .8f);
 			if (Hit(r)) { Change(item, i); dropdown = null; break; }

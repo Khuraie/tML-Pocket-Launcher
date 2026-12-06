@@ -141,7 +141,7 @@ android {
                     "-DCMAKE_CXX_STANDARD=20"
                 )
                 arguments += "-DTML_MOBILE_TERRARIA_CONVERTER=ON"
-                for (dependency in listOf("MOBILE_VGMSTREAM", "MOBILE_OGG", "MOBILE_VORBIS", "MOBILE_LZ4", "SDL2_COMPAT", "ARM_ASTCENC", "THEORAFILE")) {
+                for (dependency in listOf("MOBILE_VGMSTREAM", "MOBILE_OGG", "MOBILE_VORBIS", "MOBILE_LZ4", "SDL2_COMPAT", "ARM_ASTCENC", "THEORAFILE", "ADRENOTOOLS")) {
                     val key = "FETCHCONTENT_SOURCE_DIR_$dependency"
                     providers.gradleProperty(key).orNull?.let { arguments += "-D$key=${file(it).absolutePath}" }
                 }
@@ -231,6 +231,8 @@ android {
             ignoreAssetsPatterns.add("runtime-arm64-net11")
         }
     }
+
+    if (!arm32) sourceSets["main"].assets.srcDir("src/arm64/assets")
 
     packaging {
         dex {

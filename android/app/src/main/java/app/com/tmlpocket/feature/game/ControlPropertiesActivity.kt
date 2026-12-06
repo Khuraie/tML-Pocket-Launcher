@@ -51,26 +51,42 @@ class ControlPropertiesActivity : ComponentActivity() {
         window.setLayout(minOf((440 * metrics.density).toInt(), metrics.widthPixels * 9 / 10), metrics.heightPixels * 4 / 5)
         setContent {
             var control by remember { mutableStateOf(snapshot.getJSONObject("control")) }
+            val initialHotbar = snapshot.optJSONObject("hotbar")
+            var hotbar by remember { mutableStateOf(initialHotbar) }
             val aspect = snapshot.getDouble("aspect").toFloat()
-            val size = control.num("Size", 1f)
-            val data = control.launcherData
-            val width = (data?.num("width", .16f) ?: snapshot.getDouble("baseWidth").toFloat()) * size / aspect
-            val height = (data?.num("height", .16f) ?: snapshot.getDouble("baseHeight").toFloat()) * size
-            val bounds = ControlBounds(control.num("X", .5f) + if (data == null) 0f else width / 2,
-                control.num("Y", .5f) + if (data == null) 0f else height / 2, width, height)
+            val controlScale = snapshot.num("controlScale", 1.8f)
+            val uiScale = snapshot.num("uiScale", 1f)
+            val bounds = controlBounds(control, aspect, controlScale, uiScale, custom = true)
             LauncherTheme(preferences) {
                 Surface {
                     Column(Modifier.fillMaxSize().padding(14.dp)) {
                         Text(ui.t("更多属性"), style = MaterialTheme.typography.titleMedium)
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ControlProperties(ui, control, bounds, aspect) { control = it }
+                            ControlProperties(ui, control, bounds, aspect, customSizeRatio(control, controlScale, uiScale), grouped = hotbar != null, modKeys = snapshot.optJSONArray("modKeys").storeStrings()) { control = it }
+                            hotbar?.let { placement ->
+                                HorizontalDivider()
+                                Text(ui.t("快捷栏"))
+                                val maximum = snapshot.num("maximumScale", 2f)
+                                if (maximum > .5f) ControlRange(ui.t("缩放"), placement.num("Scale", 1f), .5f..maximum) {
+                                    hotbar = placement.merged("Scale" to it)
+                                }
+                                ControlRange(ui.t("横向位置"), placement.num("CenterX", .5f), 0f..1f) {
+                                    hotbar = placement.merged("CenterX" to it)
+                                }
+                                ControlRange(ui.t("纵向位置"), placement.num("CenterY", .5f), 0f..1f) {
+                                    hotbar = placement.merged("CenterY" to it)
+                                }
+                            }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = { finish() }) { Text(ui.t("取消")) }
                             TextButton(onClick = {
                                 ui.run {
-                                    if (control !== snapshot.getJSONObject("control")) {
-                                        withContext(Dispatchers.IO) { file.writeText(control.toString()) }
+                                    if (control !== snapshot.getJSONObject("control") || hotbar !== initialHotbar) {
+                                        val result = if (hotbar !== initialHotbar)
+                                            JSONObject().put("control", control).put("hotbar", hotbar)
+                                        else control
+                                        withContext(Dispatchers.IO) { file.writeText(result.toString()) }
                                         setResult(RESULT_OK, Intent().putExtra("session", token))
                                     }
                                     finish()

@@ -48,9 +48,10 @@ public sealed partial class MobileExternalUiSystem
 	private static void RegisterPanel(string id, string label, FieldInfo field, PropertyInfo position)
 	{
 		if (Panel(field) == null || position?.CanWrite != true) return;
-		ExternalUiLayoutRegistry.Register(id, label,
+		if (ExternalUiLayoutRegistry.Register(id, label,
 			() => Panel(field)?.Parent == RecipeBrowserRoot && (!MobileMenuSystem.EditingInterfaceLayout || DrewRoot(RecipeBrowserRoot)), () => PanelBounds(Panel(field)),
-			center => MovePanel(Panel(field), center), null, null, () => SavePanel(field, position), LockBrowserInput);
+			center => MovePanel(Panel(field), center), null, null, () => SavePanel(field, position), LockBrowserInput))
+			ExternalUiLayoutRegistry.Find(id).BindScalableNativeElement(() => Panel(field));
 	}
 
 	private static void MovePanel(UIElement panel, Vector2 center)

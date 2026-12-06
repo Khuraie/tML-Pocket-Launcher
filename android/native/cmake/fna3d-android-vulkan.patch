@@ -36,7 +36,7 @@
  #endif
  
 +	selectedDriver = -1;
-+	allowGlesFallback = gpuhint && SDL_strcmp(gpuhint, "vulkan") == 0 &&
++	allowGlesFallback = ((gpuhint && SDL_strcmp(gpuhint, "vulkan") == 0) || (hint && SDL_strcmp(hint, "D3D11") == 0)) &&
 +		SDL_GetHintBoolean("TML_VULKAN_GLES_FALLBACK", false);
  	FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: hint=%s, iterating drivers...", hint ? hint : "(null)");
  	for (i = 0; drivers[i] != NULL; i += 1)

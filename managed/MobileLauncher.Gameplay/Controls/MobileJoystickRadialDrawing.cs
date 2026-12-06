@@ -14,7 +14,9 @@ public partial class MobileJoystickSystem
 		Vector2 center = radial.Button.Center;
 		float radius = radial.OuterRadius;
 		var appearance = radial.Button.Appearance;
-		if (appearance != null) LauncherControlArtwork.DrawSurface(spriteBatch, appearance, center, radius, Color.White, false);
+		if (appearance?.GameSurface == true)
+			MobileControlArtwork.DrawRadialFrame(spriteBatch, center, radial.Button.Radius, LauncherControlArtwork.ArtworkTint(appearance, Color.White * .9f));
+		else if (appearance != null) LauncherControlArtwork.DrawSurface(spriteBatch, appearance, center, radius, Color.White, false);
 		else MobileControlArtwork.DrawRadialFrame(spriteBatch, center, radial.Button.Radius, Color.White * .9f);
 		for (int i = 0; i < 4; i++) {
 			MobileControlAction? action = custom
@@ -27,12 +29,13 @@ public partial class MobileJoystickSystem
 					_ => potions ? null : MobileControlAction.ZoomOut
 				};
 			Vector2 iconPosition = center + new Vector2((float)Math.Sin(i * MathHelper.PiOver2), -(float)Math.Cos(i * MathHelper.PiOver2)) * radius * 0.75f;
-			if (action.HasValue && appearance != null)
+			if (action.HasValue && appearance is { GameSurface: false })
 				LauncherControlArtwork.DrawSurface(spriteBatch, appearance, iconPosition, radial.Button.Radius, radial.SelectedSlot == i ? Color.White : color, radial.SelectedSlot == i);
 			else if (action.HasValue && radial.SelectedSlot == i)
 				DefaultControlTextures.TryDrawDefault(spriteBatch, "PhoneYellowCircle", iconPosition, radial.Button.Radius * 2f, Color.White);
 			if (custom) {
 				MobileControlAction bound = action ?? MobileControlAction.Unbound;
+				if (bound == MobileControlAction.ModKeybind && radial.Button.CustomControl?.HideModKeybindLabel == true) continue;
 				if (bound == MobileControlAction.KeyboardKey && radial.Button.RadialKeyboardKeys?.Count > i)
 					MobileKeyboardBindings.DrawLabel(spriteBatch, radial.Button.RadialKeyboardKeys[i], iconPosition, radial.Button.Radius * 1.5f, radial.Button.Radius / 48f, color);
 				else if (bound == MobileControlAction.ModKeybind && radial.Button.RadialModKeybinds?.Count > i && !string.IsNullOrEmpty(radial.Button.RadialModKeybinds[i]))

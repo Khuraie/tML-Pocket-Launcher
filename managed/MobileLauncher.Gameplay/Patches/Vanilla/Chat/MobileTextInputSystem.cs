@@ -111,7 +111,7 @@ public sealed class MobileTextInputSystem : MobileSystem
         if (AutoInput && PlayerInput.WritingText) ObserveField();
         // Vanilla chat also calls HandleIME while no chat is open. A mod may
         // draw its active field later in the same frame; keep its composition alive.
-        if (AutoInput && !PlayerInput.WritingText && (RecentField || fnaField)) return;
+        if (!PlayerInput.WritingText && (manualKeyboard || AutoInput && (RecentField || fnaField))) return;
         orig(game);
     }
 
@@ -143,8 +143,9 @@ public sealed class MobileTextInputSystem : MobileSystem
     {
         if (!managingFna && fnaField) {
             fnaField = false;
-            if (owner == null && !RecentField && !HasNativeTextField) { Stop(); return; }
+            if (!manualKeyboard && owner == null && !RecentField && !HasNativeTextField) { Stop(); return; }
         }
+        if (!managingFna && manualKeyboard && Platform.Get<IImeService>().IsEnabled) return;
         original();
     }
 
@@ -188,14 +189,8 @@ public sealed class MobileTextInputSystem : MobileSystem
 
     internal static void ShowKeyboard()
     {
-        // Open chat when playing without a focused text field so the IME has a recipient.
-        if (owner == null && !HasNativeTextField && !RecentField && !fnaField && !PlayerInput.WritingText && !MobileExternalUiSystem.HasAnyForeignPanels
-            && !Main.gameMenu && !Main.ingameOptionsWindow && !Main.inFancyUI && !Main.mapFullscreen
-            && !Main.playerInventory && !Main.LocalPlayer.dead)
-            Main.OpenPlayerChat();
-
+        // Manual input belongs to the current game screen, even when no field has focus.
         manualKeyboard = true;
-        PlayerInput.WritingText = true;
         OpenSession(default, manualRequest: true);
     }
 

@@ -21,6 +21,8 @@ internal static partial class MobileWorldInteraction
 	private static bool aimOnlyTouchHeld;
 	private static bool DirectRight => rightOnlyContact && OwnsWorldPress || MobileInventorySystem.WorldRightUseHeld;
 	private static bool GuardLeft => DirectRight || suppressTouchMouseTail || suppressStickLeft || machinePressHandled;
+	private static bool BlocksItemUseFromPanel => MobileExternalUiSystem.BlocksWorldClickThrough
+		&& !(MobileJoystickInput.ShowNpcControls && LeftControlHeld);
 
 	private static void SuppressLeftTrigger()
 	{
@@ -32,7 +34,7 @@ internal static partial class MobileWorldInteraction
 	{
 		if (player.whoAmI != Main.myPlayer || MobileJoystickInput.IsActionDown(MobileControlAction.MouseLeftAndRight)) return;
 		if (GuardLeft) SuppressLeftTrigger();
-		else if (!MobileExternalUiSystem.BlocksWorldClickThrough) return;
+		else if (!BlocksItemUseFromPanel) return;
 		// Vanilla resolves right-click before ItemCheck and may already have armed an alternate use.
 		if (player.altFunctionUse == 0) player.controlUseItem = false;
 	}
@@ -104,8 +106,13 @@ internal static partial class MobileWorldInteraction
 		}
 
 		bool aimOnly = MobileJoystickInput.AimOnlyWorld;
-		machinePressHandled = !aimOnly && UpdateBatteryMachinePress();
-		if (aimOnly) {
+		bool npcPanel = Main.LocalPlayer.talkNPC >= 0;
+		machinePressHandled = !aimOnly && !npcPanel && UpdateBatteryMachinePress();
+		if (npcPanel) {
+			contactId = machineFinger = NoContact;
+			trackpadDown = rightOnlyContact = suppressTouchMouseTail = false;
+		}
+		if (aimOnly && !npcPanel) {
 			machineFinger = contactId = NoContact;
 			tilePending = directToolPress = rightOnlyContact = worldAltUse = false;
 			bool heldAimFinger = false;
@@ -135,7 +142,10 @@ internal static partial class MobileWorldInteraction
 				SetPointer(cursor);
 			}
 		}
-		else { aimOnlyFinger = NoContact; aimOnlyTouchHeld = false; }
+		else {
+			aimOnlyFinger = NoContact;
+			aimOnlyTouchHeld = aimOnly && MobileJoystickInput.AimOnlyStickHeld;
+		}
 		if (machinePressHandled) {
 			contactId = NoContact;
 			tilePending = directToolPress = rightDown = syntheticWasDown = false;
@@ -159,7 +169,7 @@ internal static partial class MobileWorldInteraction
 		if (!found) { contactId = NoContact; tilePending = rightOnlyContact = worldAltUse = directToolPress = false; }
 
 		bool startedContact = false;
-		if (!aimOnly && !mobileBag && !MobileTrackpad.Enabled && contactId == NoContact) foreach (MobileTouchContact contact in MobileJoystickInput.ActiveContacts) {
+		if (!aimOnly && !mobileBag && !npcPanel && !MobileTrackpad.Enabled && contactId == NoContact) foreach (MobileTouchContact contact in MobileJoystickInput.ActiveContacts) {
 			if (contact.State != TouchLocationState.Pressed || MobileJoystickInput.ContactBelongsToControl(contact)
 				|| contact.Position.X < 0 || contact.Position.Y < 0 || contact.Position.X >= PlayerInput.RealScreenWidth || contact.Position.Y >= PlayerInput.RealScreenHeight
 				|| MobileInventorySystem.OwnsContact(contact.Id) || MobileInventorySystem.BlocksControl(contact.Position) || OverUi(contact.Position)) continue;
@@ -208,7 +218,7 @@ internal static partial class MobileWorldInteraction
 		if (DirectUseHeld) SetPointer(target);
 		bool bagRight = mobileBag && MobileInventorySystem.WorldRightUseHeld;
 		rightDown = bagRight || OwnsWorldPress && !directToolPress || (!DirectUseHeld && !MobileInventorySystem.WorldUseHeld
-			&& explicitRight && (mobileBag || !MobileInventorySystem.BlocksWorldUse));
+			&& explicitRight && (npcPanel || mobileBag || !MobileInventorySystem.BlocksWorldUse));
 		rightPressed = rightDown && (!wasDown || startedContact || aimRight && MobileJoystickInput.AttackJustPressed
 			|| bagRight && MobileInventorySystem.WorldRightUseStarted);
         bool repeat = RepeatRightPress(rightDown && !ControlMouseChord && !mobileBag && (aimRight || rightOnlyContact && OwnsWorldPress), rightPressed);
@@ -270,7 +280,7 @@ internal static partial class MobileWorldInteraction
 		}
 		if (GuardLeft) SuppressLeftTrigger();
 		// Mod UI reads Main.mouseLeft after player input. Block item use without consuming its click.
-		if (GuardLeft || MobileExternalUiSystem.BlocksWorldClickThrough) player.controlUseItem = false;
+		if (GuardLeft || BlocksItemUseFromPanel) player.controlUseItem = false;
 		if (!rightDown) return;
 		// Native mouse snapshots can be restored between input polling and SetControls.
 		if (MobileInventorySystem.WorldRightUseHeld) SetPointer(MobileInventorySystem.WorldUsePosition);
@@ -281,7 +291,7 @@ internal static partial class MobileWorldInteraction
 		}
 		// The two touch owners remain independent when the weapon button joins the aim stick.
 		player.controlUseItem = ControlMouseChord;
-		player.controlUseTile = !OwnsWorldPress || tilePending || worldAltUse;
+		player.controlUseTile = !MobileInventorySystem.WorldNpcHeld && (!OwnsWorldPress || tilePending || worldAltUse);
 		if (DirectRight) SuppressLeftTrigger();
 		if (rightPressed) {
 			player.releaseUseTile = true;
@@ -401,16 +411,28 @@ internal static partial class MobileWorldInteraction
 
 	internal static void HoverOverNpcs(On_Main.orig_HoverOverNPCs orig, Main main, Rectangle mouseRectangle)
 	{
-		if (!MobileInteractionTarget.HasAim) { orig(main, mouseRectangle); return; }
+		bool bagNpc = MobileInventorySystem.WorldNpcHeld;
+		if (!bagNpc && !MobileInteractionTarget.HasAim) { orig(main, mouseRectangle); return; }
 		// NPC hover runs later, during drawing. Native smart interaction can still
 		// refer to another NPC; keep preview and right-click dispatch on the crosshair.
-		Vector2 point = OwnsWorldPress && rightDown ? target : MobileJoystickInput.TouchAimPosition;
+		Vector2 point = bagNpc ? MobileInventorySystem.WorldUsePosition
+			: OwnsWorldPress && rightDown ? target : MobileJoystickInput.TouchAimPosition;
 		SetPointer(point);
 		Point world = ToWorld(point).ToPoint();
 		bool smart = Main.SmartInteractShowingGenuine;
 		Main.SmartInteractShowingGenuine = false;
-		try { orig(main, new Rectangle(world.X, world.Y, 1, 1)); }
-		finally { Main.SmartInteractShowingGenuine = smart; }
+		bool right = Main.mouseRight;
+		try {
+			if (bagNpc) {
+				Main.mouseRight = MobileInventorySystem.TakeWorldNpcPress();
+				if (Main.mouseRight) Main.npcChatRelease = true;
+			}
+			orig(main, new Rectangle(world.X, world.Y, 1, 1));
+		}
+		finally {
+			if (bagNpc) Main.mouseRight = right;
+			Main.SmartInteractShowingGenuine = smart;
+		}
 	}
 
 	internal static Vector2 ToWorld(Vector2 screen)
@@ -435,7 +457,7 @@ internal static partial class MobileWorldInteraction
 		PlayerInput.CacheMousePositionForZoom();
 		PlayerInput.SetZoom_World();
 	}
-	private static bool HasChatTarget(Vector2 world)
+	internal static bool HasChatTarget(Vector2 world)
 	{
 		foreach (NPC npc in Main.ActiveNPCs) {
 			bool canChat = NPCLoader.CanChat(npc) ?? (npc.townNPC || npc.type is 105 or 106 or 123 or 354 or 376 or 579 or 453 or 589 or 685);

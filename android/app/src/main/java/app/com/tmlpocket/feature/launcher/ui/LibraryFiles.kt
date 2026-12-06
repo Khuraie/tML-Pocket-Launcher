@@ -140,9 +140,21 @@ internal fun LibraryImportButton(ui: LauncherUi, kind: String, label: String = "
 
 @Composable
 internal fun LibraryImportPicker(ui: LauncherUi, kind: String, dismiss: () -> Unit, onComplete: () -> Unit) {
+    val queue = LocalStoreDownloads.current
     LibraryFilePicker(ui, kind, dismiss) { files, _ ->
         if (kind == "backup-import") ui.request("backups.import", files.getJSONObject(0))
-        else ui.request("import", params("kind" to kind, "files" to files))
+        else {
+            val result = ui.request("import", params("kind" to kind, "files" to files))
+            if (kind == "pack") {
+                val installed = ui.state.optJSONArray("mods").objects()
+                    .filter { it.isNull("error") || it.optString("error").isBlank() }
+                    .map { it.getString("id").lowercase() }.toSet()
+                for (id in (result as JSONArray).storeStrings().distinctBy { it.lowercase() }) {
+                    if (id.lowercase() !in installed)
+                        queue.enqueue("workshop.download", params("appId" to 1281930, "expectedMod" to id, "title" to id), id, ui.t("tModLoader 创意工坊"))
+                }
+            }
+        }
         if (kind != "terraria-steam") ui.notify(ui.t(when (kind) {
             "backup-import" -> "存档备份已导入。"
             "terraria-gog" -> "GOG 资源已导入并校验，无需登录即可启动。"

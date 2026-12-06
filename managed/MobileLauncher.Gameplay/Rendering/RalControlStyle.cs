@@ -27,52 +27,72 @@ internal static class RalControlStyle
 		float Linear(byte component) { float c = component / 255f; return c <= .04045f ? c / 12.92f : MathF.Pow((c + .055f) / 1.055f, 2.4f); }
 		return .2126f * Linear(color.R) + .7152f * Linear(color.G) + .0722f * Linear(color.B) < .5f;
 	}
-	internal static float Distance(JObject data, Vector2 uv, Vector2 dimensions)
+	// Decode the paint once per rasterization. Dragging a slider can redraw a
+	// 512px mask every frame, including testing every edge of a custom polygon.
+	internal sealed class SurfacePaint
 	{
-		Vector2 p = (uv - new Vector2(.5f)) * dimensions;
-		float radius = Math.Min(dimensions.X, dimensions.Y) / 2;
-		string type = data.Value<string>("type"), shape = data.Value<string>("shape");
-		if (type is "joystick" or "radialmenu" || shape == "CIRCLE") return p.Length() - radius;
-		if (shape == "POLYGON" && data["polygonPoints"] is JArray points && points.Count >= 3) {
-			float distance = float.MaxValue; bool inside = false;
-			for (int i = 0, j = points.Count - 1; i < points.Count; j = i++) {
-				Vector2 a = new(points[i].Value<float>("x"), points[i].Value<float>("y"));
-				Vector2 b = new(points[j].Value<float>("x"), points[j].Value<float>("y"));
-				if ((a.Y > uv.Y) != (b.Y > uv.Y) && uv.X < (b.X - a.X) * (uv.Y - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
-				a = (a - new Vector2(.5f)) * dimensions; b = (b - new Vector2(.5f)) * dimensions;
-				Vector2 edge = b - a;
-				float t = edge.LengthSquared() == 0 ? 0 : MathHelper.Clamp(Vector2.Dot(p - a, edge) / edge.LengthSquared(), 0, 1);
-				distance = Math.Min(distance, Vector2.Distance(p, a + edge * t));
+		private readonly Vector2 dimensions;
+		private readonly bool circle;
+		private readonly Vector2[] polygon;
+		private readonly float radius, corner, width;
+		private readonly Color fill, border;
+
+		internal SurfacePaint(JObject data, Vector2 dimensions, bool pressed)
+		{
+			this.dimensions = dimensions;
+			string type = data.Value<string>("type"), shape = data.Value<string>("shape");
+			bool joystick = type == "joystick";
+			circle = joystick || type == "radialmenu" || shape == "CIRCLE";
+			radius = Math.Min(dimensions.X, dimensions.Y) / 2;
+			corner = Math.Min(data.Value<float?>("cornerRadius") ?? 8, radius);
+			if (!circle && shape == "POLYGON" && data["polygonPoints"] is JArray { Count: >= 3 } points) {
+				polygon = new Vector2[points.Count];
+				for (int i = 0; i < points.Count; i++)
+					polygon[i] = new Vector2(points[i].Value<float>("x"), points[i].Value<float>("y")) * dimensions;
 			}
-			return inside ? -distance : distance;
+			Color background = LauncherControlArtwork.ColorValue(data, "bgColor", 0x4D000000);
+			Color stroke = LauncherControlArtwork.ColorValue(data, "strokeColor", 0x66FFFFFF);
+			float opacity = data.Value<float?>("opacity") ?? .5f;
+			float borderOpacity = data.Value<float?>("borderOpacity") ?? 1;
+			width = data.Value<float?>("strokeWidth") ?? 1;
+			if (stroke.A == 0) {
+				stroke = Dark(background) ? Color.White : Color.Black;
+				width = joystick ? 1.5f : 1;
+				borderOpacity = joystick ? opacity * .3f : borderOpacity * .6f;
+			}
+			float multiplier = pressed && !joystick ? 1.2f : 1;
+			fill = Paint(background, opacity * (joystick ? .8f : multiplier));
+			border = Paint(stroke, borderOpacity * multiplier);
 		}
-		return Box(p, dimensions / 2, Math.Min(data.Value<float?>("cornerRadius") ?? 8, radius));
-	}
-	private static float Box(Vector2 p, Vector2 half, float radius)
-	{
-		Vector2 q = new Vector2(Math.Abs(p.X), Math.Abs(p.Y)) - half + new Vector2(radius);
-		return Vector2.Max(q, Vector2.Zero).Length() + Math.Min(Math.Max(q.X, q.Y), 0) - radius;
-	}
-	internal static Color Sample(JObject data, Vector2 uv, Vector2 dimensions, float footprint, bool pressed = false)
-	{
-		float distance = Distance(data, uv, dimensions);
-		float coverage = Coverage(distance, footprint);
-		if (coverage == 0) return Color.Transparent;
-		Color background = LauncherControlArtwork.ColorValue(data, "bgColor", 0x4D000000);
-		Color stroke = LauncherControlArtwork.ColorValue(data, "strokeColor", 0x66FFFFFF);
-		bool userStroke = stroke.A > 0, joystick = data.Value<string>("type") == "joystick";
-		float opacity = data.Value<float?>("opacity") ?? .5f;
-		float borderOpacity = data.Value<float?>("borderOpacity") ?? 1;
-		float multiplier = pressed ? 1.2f : 1;
-		float width = data.Value<float?>("strokeWidth") ?? 1;
-		if (!userStroke) {
-			stroke = Dark(background) ? Color.White : Color.Black;
-			width = joystick ? 1.5f : 1;
-			borderOpacity = joystick ? opacity * .3f : borderOpacity * .6f;
+
+		internal float Distance(Vector2 uv)
+		{
+			Vector2 position = uv * dimensions;
+			Vector2 p = position - dimensions / 2;
+			if (circle) return p.Length() - radius;
+			if (polygon == null) {
+				Vector2 q = new Vector2(Math.Abs(p.X), Math.Abs(p.Y)) - dimensions / 2 + new Vector2(corner);
+				return Vector2.Max(q, Vector2.Zero).Length() + Math.Min(Math.Max(q.X, q.Y), 0) - corner;
+			}
+			float distance = float.MaxValue;
+			bool inside = false;
+			for (int i = 0, j = polygon.Length - 1; i < polygon.Length; j = i++) {
+				Vector2 a = polygon[i], b = polygon[j], edge = b - a;
+				if ((a.Y > position.Y) != (b.Y > position.Y) && position.X < (position.Y - a.Y) * edge.X / edge.Y + a.X) inside = !inside;
+				float length = edge.LengthSquared();
+				float t = length == 0 ? 0 : MathHelper.Clamp(Vector2.Dot(position - a, edge) / length, 0, 1);
+				distance = Math.Min(distance, Vector2.DistanceSquared(position, a + edge * t));
+			}
+			return (inside ? -1 : 1) * MathF.Sqrt(distance);
 		}
-		if (joystick) { opacity *= .8f; multiplier = 1; }
-		Color fill = Paint(background, opacity * multiplier) * coverage;
-		float border = width <= 0 ? 0 : Math.Min(coverage, Coverage(-distance - width, footprint));
-		return Over(Paint(stroke, borderOpacity * multiplier) * border, fill);
+
+		internal Color Sample(Vector2 uv, float footprint)
+		{
+			float distance = Distance(uv);
+			float coverage = Coverage(distance, footprint);
+			if (coverage == 0) return Color.Transparent;
+			float edge = width <= 0 ? 0 : Math.Min(coverage, Coverage(-distance - width, footprint));
+			return Over(border * edge, fill * coverage);
+		}
 	}
 }

@@ -41,6 +41,7 @@ public sealed class MobileInterfaceLayoutProfile
 	public Dictionary<string, string> InventoryTextures { get; set; }
 	public Dictionary<string, MobileInterfaceRegionLayout> InventoryElements { get; set; }
 	public Dictionary<string, string> InventoryElementTextures { get; set; }
+	public Dictionary<string, MobileInterfaceRegionLayout> ExternalElements { get; set; }
 	public Dictionary<string, JToken> Regions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
 	// Per-frame lookups would otherwise run Enum.ToString + JToken.ToObject on every call.
@@ -136,6 +137,7 @@ public sealed class MobileInterfaceLayoutProfile
 	public MobileInterfaceLayoutProfile Clone()
 	{
 		var clone = new MobileInterfaceLayoutProfile { FormatVersion = CurrentFormatVersion, Style = Style };
+		clone.ExternalElements = CopyExternalElements();
 		if (InventoryTextures != null) clone.InventoryTextures = new(InventoryTextures, StringComparer.Ordinal);
 		if (InventoryElementTextures != null) clone.InventoryElementTextures = new(InventoryElementTextures, StringComparer.Ordinal);
 		if (InventoryElements != null) {
@@ -153,8 +155,20 @@ public sealed class MobileInterfaceLayoutProfile
 		return clone;
 	}
 
+	private Dictionary<string, MobileInterfaceRegionLayout> CopyExternalElements()
+	{
+		if (ExternalElements == null) return null;
+		var copy = new Dictionary<string, MobileInterfaceRegionLayout>(StringComparer.Ordinal);
+		foreach (var (id, entry) in ExternalElements) {
+			if (id.Length > 0 && entry != null && IsFinite(entry.CenterX) && IsFinite(entry.CenterY) && IsFinite(entry.Scale))
+				copy[id] = Normalize(entry);
+		}
+		return copy;
+	}
+
 	public void Validate()
 	{
+		ExternalElements = CopyExternalElements();
 		if (Style is not ("calamity" or "player" or "svg")) Style = null;
 		InvalidateCache();
 		if ((FormatVersion != 0 && FormatVersion != CurrentFormatVersion) || Regions == null) {
@@ -184,10 +198,10 @@ public sealed class MobileInterfaceLayoutProfile
 	public static Rectangle Transform(MobileInterfaceRegionLayout entry, Rectangle rectangle, Rectangle defaultGroupBounds, Rectangle viewport)
 		=> Transform(entry, rectangle, defaultGroupBounds, viewport, viewport);
 
-	public static Rectangle Transform(MobileInterfaceRegionLayout entry, Rectangle rectangle, Rectangle defaultGroupBounds, Rectangle viewport, Rectangle usableBounds)
+	public static Rectangle Transform(MobileInterfaceRegionLayout entry, Rectangle rectangle, Rectangle defaultGroupBounds, Rectangle viewport, Rectangle usableBounds, bool fitHeight = true)
 	{
 		if (entry == null || !IsFinite(entry.CenterX) || !IsFinite(entry.CenterY) || !IsFinite(entry.Scale)) return rectangle;
-		var (center, scale) = Placement(entry, defaultGroupBounds, viewport, usableBounds);
+		var (center, scale) = Placement(entry, defaultGroupBounds, viewport, usableBounds, fitHeight);
 		float x = center.X + (rectangle.X - defaultGroupBounds.Center.X) * scale;
 		float y = center.Y + (rectangle.Y - defaultGroupBounds.Center.Y) * scale;
 		int width = Math.Max(1, (int)MathF.Round(rectangle.Width * scale));
@@ -195,9 +209,9 @@ public sealed class MobileInterfaceLayoutProfile
 		return new Rectangle((int)MathF.Round(x), (int)MathF.Round(y), width, height);
 	}
 
-	internal static (Vector2 Center, float Scale) Placement(MobileInterfaceRegionLayout entry, Rectangle group, Rectangle viewport, Rectangle safe)
+	internal static (Vector2 Center, float Scale) Placement(MobileInterfaceRegionLayout entry, Rectangle group, Rectangle viewport, Rectangle safe, bool fitHeight = true)
 	{
-		float scale = Math.Clamp(entry.Scale, MinimumScale, MaximumScaleFor(group, safe));
+		float scale = Math.Clamp(entry.Scale, MinimumScale, MaximumScaleFor(group, safe, fitHeight));
 		float halfWidth = Math.Min(group.Width * scale * .5f, safe.Width * .5f);
 		float halfHeight = Math.Min(group.Height * scale * .5f, safe.Height * .5f);
 		float x = Math.Clamp(entry.CenterX, 0f, 1f) * viewport.Width + viewport.X;
@@ -206,12 +220,12 @@ public sealed class MobileInterfaceLayoutProfile
 			Math.Clamp(y, safe.Top + halfHeight, safe.Bottom - halfHeight)), scale);
 	}
 
-	public static float MaximumScaleFor(Rectangle groupBounds, Rectangle usableBounds)
+	public static float MaximumScaleFor(Rectangle groupBounds, Rectangle usableBounds, bool fitHeight = true)
 	{
 		if (groupBounds.Width <= 0 || groupBounds.Height <= 0) return MaximumScale;
 		float fitWidth = usableBounds.Width / (float)groupBounds.Width;
-		float fitHeight = usableBounds.Height / (float)groupBounds.Height;
-		return Math.Clamp(Math.Min(fitWidth, fitHeight), MinimumScale, MaximumScale);
+		float fit = fitHeight ? Math.Min(fitWidth, usableBounds.Height / (float)groupBounds.Height) : fitWidth;
+		return Math.Clamp(fit, MinimumScale, MaximumScale);
 	}
 
 	public static MobileInterfaceRegionLayout Normalize(MobileInterfaceRegionLayout layout)

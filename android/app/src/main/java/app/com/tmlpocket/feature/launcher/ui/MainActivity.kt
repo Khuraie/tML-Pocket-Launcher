@@ -30,6 +30,9 @@ import android.view.WindowInsetsController
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.game.GameActivity
+import app.com.tmlpocket.feature.game.GameHostActivity
+import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.game.Sdl2GameActivity
 import app.com.tmlpocket.feature.game.GameLayoutEditor
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.installation.GameStorage
@@ -71,6 +74,8 @@ internal fun applyLauncherImmersiveMode(window: android.view.Window) {
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
     }
 }
+
+private const val WORKSHOP_ACTION = "app.com.tmlpocket.WORKSHOP"
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: LauncherController
@@ -120,8 +125,36 @@ class MainActivity : ComponentActivity() {
         noticeAccepted = controller.settings.hasAcceptedNotice()
         ui = LauncherUi(this, controller.snapshot(), ::request)
         savedInstanceState?.getStringArrayList("pages")?.filter { it in destinations }?.forEach(ui::navigate)
+        if (intent.action == WORKSHOP_ACTION) enterWorkshop(intent, savedInstanceState == null)
         setContent { LauncherApp(ui, noticeAccepted, pendingCrash) }
         enterImmersiveMode()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == WORKSHOP_ACTION) enterWorkshop(intent, true)
+    }
+
+    private fun enterWorkshop(request: Intent, openMods: Boolean) {
+        setIntent(request)
+        if (openMods) ui.navigate("mods")
+        ui.returnToGame = {
+            val rejoin = Intent(GameHostActivity.EDITOR_REJOIN).setPackage(packageName)
+                .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY or Intent.FLAG_RECEIVER_FOREGROUND)
+                .putExtra("instance", ui.state.optString("activeInstance"))
+            sendOrderedBroadcast(rejoin, null, object : BroadcastReceiver() {
+                @Suppress("DEPRECATION")
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (isDestroyed || isFinishing) return
+                    val game = getResultExtras(false)?.getParcelable<Intent>("game")
+                    if (resultCode == RESULT_OK && game != null) startActivity(game)
+                    else ui.notify("游戏已退出，请重试")
+                    ui.returnToGame = null
+                    setIntent(Intent(this@MainActivity, MainActivity::class.java))
+                }
+            }, null, RESULT_CANCELED, null, null)
+
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -201,7 +234,7 @@ class MainActivity : ComponentActivity() {
 
     private fun launchProgressReceiver() = object : ResultReceiver(Handler(Looper.getMainLooper())) {
         override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-            if (returningFromGame && resultCode == GameActivity.RESULT_FIRST_FRAME) {
+            if (returningFromGame && resultCode == GameHostActivity.RESULT_FIRST_FRAME) {
                 ui.launchProgressPercent = 100
                 ui.finishLaunch()
             }
@@ -405,7 +438,7 @@ class MainActivity : ComponentActivity() {
                                 controller.settings.read().optString("rendererPlugin", "native"),
                             )
                             startActivity(
-                                Intent(this, GameActivity::class.java)
+                                Intent(this, if (LauncherSettings.usesSdl2(controller.settings.read())) Sdl2GameActivity::class.java else GameActivity::class.java)
                                     .putExtra("launcherArguments", args)
                                     .putExtra("launchProgress", launchProgressReceiver())
                                     .putExtra("crashSession", crashSession)
@@ -426,7 +459,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (editor == null) launchChecked()
                 else {
-                    val request = Intent(GameActivity.EDITOR_REJOIN).setPackage(packageName)
+                    val request = Intent(GameHostActivity.EDITOR_REJOIN).setPackage(packageName)
                         .addFlags(Intent.FLAG_RECEIVER_FOREGROUND or Intent.FLAG_RECEIVER_REGISTERED_ONLY)
                         .putExtra("instance", params.getString("instance"))
                         .putExtra("layoutEditor", editor.code)

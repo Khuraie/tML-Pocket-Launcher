@@ -346,6 +346,8 @@ public sealed class ImportedGameCompatibility : IDisposable
                             rawW, rawH, renderPercent, fixed1080p: false, customWidth: 0, customHeight: 0,
                             cachedMinW, cachedMinH, out int resolvedW, out int resolvedH))
                         {
+                            if (lastDisplayW > 0 && (lastDisplayW != rawW || lastDisplayH != rawH))
+                                AppContext.SetData("MobileLauncher.RenderResolution", null);
                             lastDisplayW = rawW;
                             lastDisplayH = rawH;
                             cachedTargetW = resolvedW;
@@ -358,10 +360,10 @@ public sealed class ImportedGameCompatibility : IDisposable
                     hasTarget = cachedTargetW > 0 && cachedTargetH > 0;
                 }
 
-                if (hasTarget)
+                var selected = AppContext.GetData("MobileLauncher.RenderResolution") as (int Width, int Height)?;
+                if (hasTarget || selected.HasValue)
                 {
-                    width = cachedTargetW;
-                    height = cachedTargetH;
+                    (width, height) = selected ?? (cachedTargetW, cachedTargetH);
                     fullscreen = true;
                     EnsureMainLimits(width, height);
                     ForceApplyIfDesynced(width, height);

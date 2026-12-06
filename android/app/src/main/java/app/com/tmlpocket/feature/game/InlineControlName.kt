@@ -18,7 +18,7 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /** A real IME target positioned over the value half of the in-game property row. */
-internal class InlineControlName(private val activity: GameActivity) {
+internal class InlineControlName(private val activity: GameHostActivity) {
     private var editor: EditText? = null
     private var previousSoftInputMode = 0
     private var token = 0

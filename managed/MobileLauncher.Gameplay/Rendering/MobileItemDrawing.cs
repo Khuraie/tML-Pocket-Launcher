@@ -31,7 +31,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 	private readonly Texture tex0, tex1, tex2, tex3;
 	private readonly RenderTargetBinding savedTarget;
 	private readonly int savedTargetCount;
-	private readonly float inventoryScale, savedUiScale;
+	private readonly float inventoryScale, savedUiScale, savedUiScaleWanted;
 	private readonly int savedScreenWidth, savedScreenHeight;
 	private readonly Viewport viewport;
 
@@ -78,6 +78,8 @@ internal readonly struct MobileItemDrawing : IDisposable
 				}
 			}
 		}
+		LegacyUiTransform.KeepSlidingClip(batch, ref rasterizer);
+		MobileSpriteLayerLayout.BatchBeginning(batch, sort, rasterizer, effect);
 		next(batch, sort, blend, sampler, depth, rasterizer, effect, transform);
 	}
 
@@ -100,6 +102,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 		viewport = device.Viewport;
 		inventoryScale = Main.inventoryScale;
 		savedUiScale = Main.UIScale;
+		savedUiScaleWanted = Main.UIScaleWanted;
 		savedScreenWidth = Main.screenWidth;
 		savedScreenHeight = Main.screenHeight;
 		savedUiMatrix = Main.UIScaleMatrix;
@@ -120,7 +123,9 @@ internal readonly struct MobileItemDrawing : IDisposable
 		passIntercepted = previousIntercepted || intercepted;
 		Main.screenWidth = savedScreenWidth;
 		Main.screenHeight = savedScreenHeight;
-		Main.UIScale = savedUiScale;
+		// The public setter also changes the slider preference and clamps the rendering scale.
+		UiScaleWanted(null) = savedUiScaleWanted;
+		UiScaleUsed(null) = savedUiScale;
 		UiMatrix(null) = savedUiMatrix;
 		Main.inventoryScale = inventoryScale;
 		GraphicsDevice device = batch.GraphicsDevice;
@@ -151,6 +156,19 @@ internal readonly struct MobileItemDrawing : IDisposable
 		batch.Begin(sort, blend, sampler, depth, rasterizer, effect, transform);
 	}
 
+	internal static void RestartWithTransform(SpriteBatch batch, Matrix matrix, RasterizerState rasterOverride = null, Rectangle? clip = null)
+	{
+		var sort = Sort(batch);
+		var blend = Blend(batch);
+		var sampler = Sampler(batch);
+		var depth = Depth(batch);
+		var rasterizer = Rasterizer(batch);
+		var effect = BatchEffect(batch);
+		batch.End();
+		if (clip is { } bounds) batch.GraphicsDevice.ScissorRectangle = bounds;
+		batch.Begin(sort, blend, sampler, depth, rasterOverride ?? rasterizer, effect, matrix);
+	}
+
 	internal static void DrawSlot(SpriteBatch batch, ref Item item, int context, Vector2 position, Color color = default)
 	{
 		using var state = new MobileItemDrawing(batch);
@@ -163,8 +181,12 @@ internal readonly struct MobileItemDrawing : IDisposable
 		ItemSlot.DrawItemIcon(item, context, batch, center, scale, limit, color);
 	}
 
+	[UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_uiScaleWanted")]
+	private static extern ref float UiScaleWanted(Main unused);
+	[UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_uiScaleUsed")]
+	internal static extern ref float UiScaleUsed(Main unused);
 	[UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_uiScaleMatrix")]
-	private static extern ref Matrix UiMatrix(Main unused);
+	internal static extern ref Matrix UiMatrix(Main unused);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "beginCalled")]
 	private static extern ref bool Begun(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "sortMode")]
@@ -176,9 +198,9 @@ internal readonly struct MobileItemDrawing : IDisposable
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "depthStencilState")]
 	private static extern ref DepthStencilState Depth(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "rasterizerState")]
-	private static extern ref RasterizerState Rasterizer(SpriteBatch batch);
+	internal static extern ref RasterizerState Rasterizer(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "customEffect")]
 	private static extern ref Effect BatchEffect(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "transformMatrix")]
-	private static extern ref Matrix Transform(SpriteBatch batch);
+	internal static extern ref Matrix Transform(SpriteBatch batch);
 }

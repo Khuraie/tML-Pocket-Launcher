@@ -230,7 +230,7 @@ class ModRepository(val userData: File) {
 
     fun packs(): JSONArray = if (packsFile.isFile) JSONArray(packsFile.readText()) else JSONArray()
 
-    fun importPack(file: File, defaultName: String) {
+    fun importPack(file: File, defaultName: String): JSONObject {
         val bytes = file.readBytes()
         val charset = when {
             bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xfe.toByte() -> Charsets.UTF_16LE
@@ -251,7 +251,7 @@ class ModRepository(val userData: File) {
         val ids = (0 until list.length()).map { index ->
             list.get(index) as? String ?: error("模组清单第 ${index + 1} 项应为模组内部名称")
         }
-        savePack(name, ids)
+        return savePack(name, ids)
     }
 
     fun savePack(name: String, ids: List<String> = enabled().sorted()): JSONObject {

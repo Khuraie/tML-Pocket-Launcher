@@ -27,7 +27,7 @@ public partial class MobileInventorySystem : MobileSystem
 	private ulong inputVersion, drawnVersion;
 	private Item repeatingOutput;
 	private Rectangle transactionBounds;
-	private ulong nextTransactionTick;
+	private ulong transactionStartTick, nextTransactionTick;
 	private MobileInventoryLayout layout;
 	private readonly Dictionary<string, Texture2D> textures = new();
 	private readonly Item[] trashSlot = { new Item() };
@@ -41,6 +41,23 @@ public partial class MobileInventorySystem : MobileSystem
 	internal static bool CanEditMobileInventory => Enabled && !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse && !Instance.nativeView && !SpecialEditor;
 	internal static bool Active => Main.playerInventory && !Main.gameMenu && !Main.ingameOptionsWindow && !Main.inFancyUI
 		&& CanEditMobileInventory && !MobileMenuSystem.EditingInterfaceLayout;
+	private InventoryGestureSlot? selectedContainerSlot;
+	private Item selectedContainerItem;
+	private int selectedContainerId;
+
+	private bool ContainerSelectionValid => selectedContainerSlot is { } slot && rightPage == 2
+		&& Main.LocalPlayer.chest == selectedContainerId
+		&& (selectedContainerId < 0 || ReferenceEquals(Main.chest[selectedContainerId]?.item, slot.Items))
+		&& ReferenceEquals(slot.Item, selectedContainerItem) && !slot.Item.IsAir;
+
+	internal static Item HighlightedQueryItem {
+		get {
+			if (!Active || Instance.dragging || Instance.magicDragging) return null;
+			if (Instance.GetSelectedMagicItem() is { IsAir: false } magicItem) return magicItem;
+			if (Instance.ContainerSelectionValid) return Instance.selectedContainerItem;
+			return Instance.leftPage == 0 && (uint)Instance.selectedSlot < 50 ? Main.LocalPlayer.inventory[Instance.selectedSlot] : null;
+		}
+	}
 	internal static bool BlocksControl(Vector2 point) => Active && Instance.HitArea(point);
 	internal static bool AllowsWorldItem => !Active || !Instance.HousingCursorActive && !Instance.inventoryToolsOpen && !Instance.infoPanelOpen
 		&& !Instance.craftingCategoryOpen && !Instance.splitSource.HasValue && !Instance.dragSource.HasValue;
@@ -115,6 +132,9 @@ public partial class MobileInventorySystem : MobileSystem
 		suppressOpeningPointer = false;
 		nativeView = wasOpen = false;
 		selectedSlot = -1;
+		selectedContainerSlot = null;
+		selectedContainerItem = null;
+		ClearSelectedMagicItem();
 		selectedEquipment = null;
 		selectedEquipmentItem = null;
 		touchId = -1;
@@ -138,12 +158,20 @@ public partial class MobileInventorySystem : MobileSystem
 			if (layer.Name is "Vanilla: Settings Button" or "Vanilla: Info Accessories Bar" || (!MinimapVisible && (layer.Name == "Vanilla: Resource Bars" || layer.Name == "Vanilla: Map / Minimap"))) layer.Active = false;
 	}
 
-	internal void DrawInventoryForeground() => DrawInventoryDragPreview();
+	internal void DrawInventoryForeground()
+	{
+		DrawSelectedMagicSlot();
+		DrawInventoryDragPreview();
+	}
 
 	// Called after the controls' single touch sample in PostUpdateInput.
 	internal void ReadPointer()
 	{
 		inputVersion++;
+		if (selectedContainerSlot.HasValue && (!Active || !ContainerSelectionValid)) {
+			selectedContainerSlot = null;
+			selectedContainerItem = null;
+		}
 		if (Main.ingameOptionsWindow || MobileMenuSystem.EditingInterfaceLayout) {
 			pendingTouchPress = null;
 			ClearWorldUse();
@@ -194,14 +222,11 @@ public partial class MobileInventorySystem : MobileSystem
 		}
 		bool previous = pointerDown;
 		bool previousTouch = touchInput;
-		MouseState mouse = Mouse.GetState();
+		MouseState mouse = PlayerInput.MouseInfo;
 		if (touchId < 0) pointer = new(mouse.X, mouse.Y);
 		bool trackpadEnabled = MobileTrackpad.Enabled;
 		if (!trackpadEnabled && mouse.LeftButton == ButtonState.Released) pointerNeedsRelease = false;
-		bool hasTouch = false;
-		foreach (var contact in MobileJoystickInput.ActiveContacts) {
-			if (contact.Id >= 0) { hasTouch = true; break; }
-		}
+		bool hasTouch = !trackpadEnabled && MobileJoystickConfig.Instance.EnableTouchInput && MobileTouchInput.HasRawContacts;
 		// SDL's mouse follows one finger, which may still be holding a joystick.
 		// Real contacts own their press/release edges; do not mix in that mouse.
 		if (!trackpadEnabled && hasTouch) pointerNeedsRelease = true;
@@ -245,7 +270,9 @@ public partial class MobileInventorySystem : MobileSystem
 			if (!cursorDown) pointerNeedsRelease = false;
 			pointerDown = cursorDown && !pointerNeedsRelease;
 		}
-		if (!pointerDown || !previous || !transactionBounds.Contains(pointer.ToPoint())) repeatingOutput = null;
+		if (!pointerDown || !previous || !transactionBounds.Contains(pointer.ToPoint())) {
+			repeatingOutput = null;
+		}
 		// Several input updates can precede a draw. Retain an edge until the
 		// inventory consumes it instead of overwriting a quick tap's press.
 		if (pointerDown && !previous && touchInput && !MobileTrackpad.Enabled && !pointerPressed)
@@ -486,8 +513,17 @@ public partial class MobileInventorySystem : MobileSystem
 					ItemSlot.MouseHover(items, Math.Abs(context), index);
 					if (pointerPressed && !splitSource.HasValue) {
 						if (ReferenceEquals(items, Main.LocalPlayer.inventory) && index < 50) {
+							selectedContainerSlot = null;
+							selectedContainerItem = null;
+							ClearSelectedMagicItem();
 							selectedSlot = index;
 							Main.LocalPlayer.selectedItem = index;
+						}
+						else if (context is ItemSlot.Context.ChestItem or ItemSlot.Context.BankItem or ItemSlot.Context.VoidItem) {
+							ClearSelectedMagicItem();
+							selectedContainerSlot = slot.Item.IsAir ? null : slot;
+							selectedContainerItem = slot.Item;
+							selectedContainerId = Main.LocalPlayer.chest;
 						}
 						if (context is 8 or 9 or 10 or 11 or 12 or 16 or 17 or 18 or 19 or 20 or 33) SelectEquipment(slot);
 						BeginInventoryDrag(slot);
@@ -500,8 +536,12 @@ public partial class MobileInventorySystem : MobileSystem
 		if (hovering) { Main.HoverItem = new Item(); Main.hoverItemName = ""; }
 		bool dropTarget = IsHighlightedDropSlot(slot);
 		bool bag = ReferenceEquals(items, Main.LocalPlayer.inventory) && index < 50;
-		DrawPhoneSlot(items[index], context, index, element, locked, dropTarget && bag);
-		if (dropTarget && !bag) Border(r, Color.Yellow);
+		Item displayed = dragging && dragSource is { } source && source.SameSlot(slot) && ReferenceEquals(slot.Item, dragItem)
+			? dragRemainder : slot.Item;
+		DrawPhoneSlot(displayed, context, index, element, locked, dropTarget && bag);
+		bool selectedStorage = !dragging && !magicDragging && selectedContainerSlot is { } selected && selected.Index == index
+			&& ReferenceEquals(selected.Items, items) && ContainerSelectionValid;
+		if ((dropTarget && !bag) || selectedStorage) Border(r, Color.Yellow);
 	}
 	private static void SetSlotScale(Rectangle r) => Main.inventoryScale = r.Width / (float)TextureAssets.InventoryBack.Value.Width;
 	private bool Hover(Rectangle r)
@@ -530,6 +570,7 @@ public partial class MobileInventorySystem : MobileSystem
 			bool canRepeat = pointerDown && !pointerReleased && output.maxStack > 1 && (!crafting || !output.CanHavePrefixes());
 			repeatingOutput = canRepeat ? output : null;
 			transactionBounds = bounds;
+			transactionStartTick = inputVersion;
 			nextTransactionTick = inputVersion + 20;
 			ConsumeNativeClick();
 		}
@@ -539,7 +580,8 @@ public partial class MobileInventorySystem : MobileSystem
 				return false;
 			}
 			if (inputVersion < nextTransactionTick) return false;
-			nextTransactionTick = inputVersion + (ulong)Math.Max(1, Main.stackDelay);
+			int delay = crafting ? Math.Max(1, Main.stackDelay) : ShopRepeatDelay(inputVersion - transactionStartTick);
+			nextTransactionTick = inputVersion + (ulong)delay;
 		}
 		used = true;
 		return true;

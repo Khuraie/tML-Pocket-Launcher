@@ -106,7 +106,7 @@ public partial class MobileInventorySystem
 	private void DrawPhoneSlot(Item item, int context, int index, InventoryElement element, bool locked = false, bool dragHighlight = false)
 	{
 		Rectangle bounds = element;
-		bool selected = dragHighlight || context == ItemSlot.Context.InventoryItem && index == selectedSlot && !dragging && !magicDragging
+		bool selected = dragHighlight || context == ItemSlot.Context.InventoryItem && index == selectedSlot && !dragging && !magicDragging && !ContainerSelectionValid && !HasSelectedMagicSlot
 			|| context == ItemSlot.Context.ShopItem && index == selectedShopSlot;
 		string material = SlotMaterial(item, context, selected);
 		bool equipment = context is 8 or 9 or 10 or 11 or 12 or 16 or 17 or 18 or 19 or 20 or 33;

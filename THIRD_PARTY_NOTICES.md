@@ -9,6 +9,8 @@ Preserve upstream copyright, license and notice files when distributing this pro
 | Theorafile | [FNA-XNA/Theorafile](https://github.com/FNA-XNA/Theorafile), Android arm64 [binary from RotatingartLauncher](https://github.com/FireworkSky/RotatingartLauncher/blob/c51587113615f5ff7032c954aad87aef9b7aadfa/app/src/main/jniLibs/arm64-v8a/libtheorafile.so) | FNA video decoding |
 | Theorafile for the ARMv7 native build | [FNA-XNA/Theorafile at 70fef0f](https://github.com/FNA-XNA/Theorafile/tree/70fef0f8f38727da61039a23c7003f481f583e1c/licenses) | Theorafile (zlib) and its bundled Ogg, Vorbis and Theora codecs (BSD) |
 | FAudio | `external/FAudio`, RotatingArtDev/FAudio | Android audio backend |
+| Mesa Turnip | Mesa authors, ARM64 binary from MovTery/ZalithLauncher2 (Git blob ddae51a2400dd7ae4c0062b4b0e4673eae652c02) | Experimental Adreno Vulkan driver, MIT license in assets/turnip/mesa-license.txt |
+| Adreno Tools and liblinkernsbypass | bylaws/libadrenotools 8fae8ce and its pinned dependency | Android GPU driver selection, BSD-2-Clause in assets/turnip/adrenotools-license.txt |
 | dotnethost | `android/native/dotnethost` | hostfxr adapter |
 | .NET runtime | `android/app/src/main/assets/runtime/dotnet.tar.xz`, version 10.0.4 | Android arm64 CoreCLR |
 | .NET 11 runtime | Microsoft.NETCore.App.Runtime.android-arm64 and android-arm 11.0.0 (NuGet) | Android CoreCLR, includes package license and notices |
@@ -35,6 +37,8 @@ Preserve upstream copyright, license and notice files when distributing this pro
 | vgmstream, libogg, libvorbis | [vgmstream](https://github.com/vgmstream/vgmstream), [Xiph.Org](https://www.xiph.org/) | FSB5 Vorbis decoding in the optional Android converter |
 | tModLoader | [tModLoader/tModLoader](https://github.com/tModLoader/tModLoader), Copyright 2019 tModLoader Team | Runtime-patched user-imported game loader (MIT license ships in `assets/licenses/tmodloader-license.txt`) |
 
+The optional ARM64 SDL2 backend uses the SDL2 Android bindings (adapted for the Pocket game activity), SDL2, FAudio and FNA3D from [RotatingartLauncher v2.2.1](https://github.com/RotatingArtDev/RotatingartLauncher/tree/c51587113615f5ff7032c954aad87aef9b7aadfa/app/src/main). The SHA-256 digests of the bundled upstream binaries are `9423ae526fc79cd624a5c014db300dd4e71bd9bba5721ce65c67ba52a62ece38` (SDL2), `38af1cad3907c91f440a9c66819b30c8ed1d3c86ee62e297f0223cf51c247851` (FAudio), and `8ab3bf539ad686d28c56e560b4f870ba8f09bbcb84c8fcd10a9d03de6bec9674` (FNA3D).
+
 The Animate UI launcher workspace consumes the official `@animate-ui/react` package.
 Its copyright and full MIT + Commons Clause notice accompany the built Web assets
 as `animate-ui-license.txt`. The components are integrated into the launcher UI;
@@ -45,7 +49,7 @@ Android MonoMod binaries were already present in this checkout's previous launch
 
 The APK includes the unmodified [tModLoader 2026.09.3.1 release ZIP](https://github.com/tModLoader/tModLoader/releases/tag/v2026.09.3.1), including its managed FNA dependencies. Vanilla Terraria resources are supplied separately.
 
-tML-specific patches from the user-supplied `D:\RotatingartLauncher\patches` are adapted in the external [tML-Pocket-Patches](https://github.com/FireworkSky/tML-Pocket-Patches) project: touch input, fullscreen presentation, render scale, frame pacing, FPS measurement, console compatibility and integrated hosting. The upstream GPL-3.0 text is retained in that repository and distributed in the APK as `launcher/RotatingartLauncher-LICENSE.txt`. See its README for versions, changes and exclusions. The source project remains unchanged.
+tML-specific patches from the user-supplied `D:\RotatingartLauncher\patches` are adapted in the external [tML-Pocket-Patches](https://github.com/FireworkSky/tML-Pocket-Patches) project: touch input, fullscreen presentation, render scale, frame pacing, FPS measurement, console compatibility and integrated hosting. The upstream GPL-3.0 text is retained in that repository and distributed in the APK as `launcher/RotatingartLauncher-LICENSE.txt`. See its README for versions, changes and exclusions. The launcher build applies its frame cap changes from [external/game-frame-rate.patch](external/game-frame-rate.patch).
 
 MobileJoystick, by **yu**, was supplied from the user's `Terraria/tModLoader/ModSources/MobileJoystick` directory. The adapted source, localization and texture metadata live in `managed/MobileLauncher.Gameplay`. The Android converter generates UI textures from the installed Terraria APK. The supplied source retains its original asset notices and has no separate license file. The launcher editors follow the editing workflow and control schema in RotatingartLauncher and use the launcher's existing React components.
 

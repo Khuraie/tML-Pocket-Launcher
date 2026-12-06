@@ -1,3 +1,4 @@
+#include <SDL3/SDL_stdinc.h>
 #include "dotnet/dotnet_launcher.hpp"
 
 #include <cstdlib>
@@ -190,7 +191,8 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeSetEnv(
         if (value_chars != nullptr) env->ReleaseStringUTFChars(value, value_chars);
         return -1;
     }
-    const int result = setenv(name_chars, value_chars, 1);
+    // SDL3 snapshots the environment before the launcher selects a renderer.
+    const int result = SDL_setenv_unsafe(name_chars, value_chars, 1);
     env->ReleaseStringUTFChars(name, name_chars);
     env->ReleaseStringUTFChars(value, value_chars);
     return result;

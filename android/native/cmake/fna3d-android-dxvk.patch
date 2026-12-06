@@ -1,0 +1,37 @@
+--- a/src/FNA3D_Driver_D3D11.c
++++ b/src/FNA3D_Driver_D3D11.c
+@@ -65,6 +65,9 @@
+ #endif
+ 
+ #include <dxgi.h>
++#ifdef __ANDROID__
++#include <dlfcn.h>
++#endif
+ 
+ #ifndef DXGI_PRESENT_ALLOW_TEARING
+ #define DXGI_PRESENT_ALLOW_TEARING 0x00000200UL
+@@ -5235,7 +5238,23 @@
+ 		return 0;
+ 	}
+ #ifdef USE_SDL3
+-	SDL_setenv_unsafe("DXVK_WSI_DRIVER", "SDL3", 1);
++	/* The Android plugin uses SDL2 WSI through the preloaded sdl2-compat.
++     * Give DXVK the same Vulkan entry point used by SDL to create surfaces. */
++#ifdef __ANDROID__
++    const char *loaderName = SDL_GetHint(SDL_HINT_VULKAN_LIBRARY);
++    static void *loader;
++    if (!loader) loader = dlopen(loaderName ? loaderName : "libvulkan.so", RTLD_NOW | RTLD_LOCAL);
++    void *proc = loader ? dlsym(loader, "vkGetInstanceProcAddr") : NULL;
++    if (!proc) return 0;
++    char address[2 + sizeof(void *) * 2 + 1];
++    SDL_snprintf(address, sizeof(address), "%p", loader);
++    SDL_setenv_unsafe("VULKAN_PTR", address, 1);
++    SDL_snprintf(address, sizeof(address), "%p", proc);
++    SDL_setenv_unsafe("VK_GET_INSTANCE_PROC_ADDR", address, 1);
++    SDL_setenv_unsafe("DXVK_WSI_DRIVER", "SDL2", 1);
++#else
++    SDL_setenv_unsafe("DXVK_WSI_DRIVER", "SDL3", 1);
++#endif
+ #else
+ 	SDL_setenv("DXVK_WSI_DRIVER", "SDL2", 1);
+ #endif

@@ -34,7 +34,7 @@ internal static class NativeControlTheme
 	}
 
 	internal static void Stick(SpriteBatch batch, MobileJoystickRole role, Vector2 center,
-		float radius, Vector2 offset, Color color, bool pressed = false, bool selected = false, string textureName = null, Item itemOverride = null)
+		float radius, Vector2 offset, Color color, bool pressed = false, bool selected = false, string textureName = null, Item itemOverride = null, float knobRatio = .5f, float knobOpacity = 1f)
 	{
 		bool defaultKnob = UsesDefaultKnob(role, textureName);
 		bool showRightClickItem = defaultKnob && role == MobileJoystickRole.Aim && itemOverride == null
@@ -46,8 +46,10 @@ internal static class NativeControlTheme
 			Outline(batch, center, radius, 2f, color * .7f);
 		}
 		Vector2 knob = center + offset * radius * .46f;
+		radius *= knobRatio * 2;
+		color *= knobOpacity;
 		if (role == MobileJoystickRole.Grapple && defaultKnob) {
-			MobileControlArtwork.DrawActionIcon(batch, MobileControlAction.Grapple, knob, radius, pressed || selected ? Color.White : color);
+			MobileControlArtwork.DrawActionIcon(batch, MobileControlAction.Grapple, knob, radius, pressed || selected ? Color.White * knobOpacity : color);
 			return;
 		}
 		string knobTexture = !defaultKnob ? textureName : role switch {
@@ -56,9 +58,9 @@ internal static class NativeControlTheme
 			_ => "ItemButtonFrame"
 		};
 		bool customKnob = DefaultControlTextures.TryDraw(batch, knobTexture, knob, radius,
-			pressed || selected ? Color.White : color);
+			pressed || selected ? Color.White * knobOpacity : color);
 		if (!customKnob && defaultKnob) customKnob = DefaultControlTextures.TryDrawDefault(batch, knobTexture, knob, radius,
-			pressed || selected ? Color.White : color);
+			pressed || selected ? Color.White * knobOpacity : color);
 		if (!customKnob && role == MobileJoystickRole.Move) DrawMask(batch, "Disc", knob, radius, color * .78f);
 		if (role == MobileJoystickRole.Aim) {
 			if (hasRightClickItem) MobileJoystickSystem.DrawItemIcon(batch, rightClickItem, knob, radius * .65f, color);

@@ -9,11 +9,11 @@ using Terraria.UI;
 
 namespace MobileJoystick;
 
-internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null, bool HideOnButtonOverlap = false);
+internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null, string ModName = null, bool HideOnButtonOverlap = false);
 
 public sealed partial class MobileExternalUiSystem
 {
-	internal static void CollectBounds(List<ExternalUiBounds> result)
+	internal static void CollectBounds(List<ExternalUiBounds> result, bool forControls = false)
 	{
 		result.Clear();
 		if (Main.gameMenu || Main.mapFullscreen || Main.hideUI || MobileJoystickConfig.Instance?.EnableMobileControls != true) return;
@@ -21,12 +21,14 @@ public sealed partial class MobileExternalUiSystem
 		if (screen.Width <= 0 || screen.Height <= 0) return;
 
 		foreach (var adapter in ExternalUiLayoutRegistry.Registered)
-			if (adapter.Visible) AddBounds(result, adapter.Name, adapter.Bounds, screen, adapter.Id);
-		foreach (var panel in drawingLegacyBounds) AddBounds(result, panel.Name, panel.Bounds, screen);
+			if (!(forControls && (MobileSpriteLayerLayout.IsLayerAdapter(adapter.Id) || observedPanels.ContainsKey(adapter.Id) || legacyPlacements.ContainsKey(adapter.Id)))
+				&& adapter.Visible)
+				AddBounds(result, adapter.Name, adapter.Bounds, screen, adapter.Id, adapter.ModName);
+		foreach (var panel in drawingLegacyBounds) AddBounds(result, panel.Name, panel.Bounds, screen, modName: panel.ModName);
 
 		foreach (var panel in drawingInterfaces)
 			if (ReferenceEquals(panel.Interface.CurrentState, panel.State))
-				CollectTerrariaChildren(result, panel.State, panel.LayerName, panel.Scale, screen);
+				CollectTerrariaChildren(result, panel.State, panel.LayerName, panel.Scale, screen, PanelOwner(panel.State, panel.LayerName));
 		CollectImproveBounds(result, screen);
 		CollectSilkyBounds(result, screen);
 		if (MobileChatSystem.TryGetClosedHistoryBounds(screen, out var history))
@@ -34,35 +36,41 @@ public sealed partial class MobileExternalUiSystem
 	}
 
 	private static void CollectTerrariaChildren(List<ExternalUiBounds> result, UIElement root, string name,
-		float scale, Rectangle screen)
+		float scale, Rectangle screen, string modName, UIElement parent = null)
 	{
-		foreach (UIElement child in root.Children) {
+		foreach (UIElement child in (parent ?? root).Children) {
 			if (child.IgnoresMouseInteraction) continue;
 			CalculatedStyle style = child.GetDimensions();
 			Rectangle bounds = ScreenBounds(style.X, style.Y, style.Width, style.Height, scale);
-			if (CoversViewport(bounds, screen)) {
-				CollectTerrariaChildren(result, child, name, scale, screen);
+			if (CoversViewport(bounds, screen) || IsViewportContainer(child, root, scale)) {
+				CollectTerrariaChildren(result, root, name, scale, screen, modName, child);
 				continue;
 			}
-			AddBounds(result, name, bounds, screen);
+			AddBounds(result, name, MobileSpriteLayerLayout.ScreenBounds(root, bounds), screen, modName: modName);
 		}
 	}
 
-	private static bool CoversViewport(Rectangle bounds, Rectangle screen) =>
-		bounds.Left <= screen.Left + 2 && bounds.Top <= screen.Top + 2
-		&& bounds.Right >= screen.Right - 2 && bounds.Bottom >= screen.Bottom - 2;
+	private static bool CoversViewport(Rectangle bounds, Rectangle screen)
+	{
+		// A mod canvas may leave a small inset on all four edges. Only its
+		// children occupy HUD space; include that inset and UI-to-pixel rounding.
+		int inset = Math.Clamp(Math.Min(screen.Width, screen.Height) / 100, 2, 16);
+		return bounds.Left <= screen.Left + inset && bounds.Top <= screen.Top + inset
+			&& bounds.Right >= screen.Right - inset && bounds.Bottom >= screen.Bottom - inset;
+	}
 
 	private static Rectangle ScreenBounds(float x, float y, float width, float height, float scale)
 		=> new((int)MathF.Floor(x * scale), (int)MathF.Floor(y * scale),
 			(int)MathF.Ceiling((x + width) * scale) - (int)MathF.Floor(x * scale),
 			(int)MathF.Ceiling((y + height) * scale) - (int)MathF.Floor(y * scale));
 
-	private static void AddBounds(List<ExternalUiBounds> result, string name, Rectangle bounds, Rectangle screen, string adapterId = null)
+	private static void AddBounds(List<ExternalUiBounds> result, string name, Rectangle bounds, Rectangle screen, string adapterId = null, string modName = null)
 	{
 		bounds = Rectangle.Intersect(bounds, screen);
 		if (bounds.Width <= 1 || bounds.Height <= 1) return;
 		foreach (var existing in result)
-			if (existing.Bounds.Contains(bounds) && (existing.AdapterId != null || existing.Name == name)) return;
-		result.Add(new ExternalUiBounds(name, bounds, adapterId));
+			if (existing.ModName == modName && existing.Bounds.Contains(bounds) && (adapterId == null
+				? existing.AdapterId != null || existing.Name == name : existing.AdapterId == adapterId)) return;
+		result.Add(new ExternalUiBounds(name, bounds, adapterId, modName));
 	}
 }

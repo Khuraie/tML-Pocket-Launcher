@@ -9,6 +9,7 @@ import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.RendererSelection
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 class LauncherSettings(private val context: Context) {
@@ -46,6 +47,11 @@ class LauncherSettings(private val context: Context) {
                 if (preferences != null) {
                     for (key in INSTANCE_FIELDS) if (preferences.has(key)) result.put(key, preferences.get(key))
                 }
+                if (result.opt("gameFrameRateCap") !in FRAME_RATE_CAPS) {
+                    result.put("gameFrameRateCap", PatchRepository(File(context.filesDir, "patches")).legacyFrameRateCap())
+                }
+                result.put("supportsSdl2", supportsSdl2)
+                if (!supportsSdl2 || result.optString("fna3dSdl") != "sdl2") result.put("fna3dSdl", "sdl3")
                 result.put("dotnetRuntime", DotnetRuntime.select(result.optString("dotnetRuntime")).major)
                 if (!result.has("performanceProfile")) {
                     result.put("performanceProfile", legacyPerformanceProfile(result))
@@ -76,6 +82,7 @@ class LauncherSettings(private val context: Context) {
                 "dotnetRuntime" -> require(DotnetRuntime.supported.any { it.major == value })
                 "cpuScheduling" -> require(value in listOf("system", "performance"))
                 "performanceProfile" -> require(value in PERFORMANCE_PROFILES)
+                "gameFrameRateCap" -> require(value in FRAME_RATE_CAPS)
                 "language" -> require(value in listOf("system", "zh-CN", "en", "ru", "es", "pt"))
                 "theme" -> require(value in listOf("dark", "light", "system", "tml"))
                 "themeStyle" -> require(value in listOf("default", "tml", "liquid"))
@@ -102,6 +109,8 @@ class LauncherSettings(private val context: Context) {
                 "autoBackup" -> require(value is Boolean)
                 "glass" -> require(value is Number && value.toInt() in 25..50)
                 "touchOpacity" -> require(value is Number && value.toInt() in 20..100)
+                "fna3dSdl" -> require(value == "sdl3" || value == "sdl2" && supportsSdl2)
+                "vulkanDriver" -> require(value == "system" || value == "turnip")
                 "rendererPlugin" -> require(value is String && RendererSelection.isValidIdentity(value))
                 "renderResolutionPercent" -> require(value is Number && value.toInt() in MIN_RENDER_RESOLUTION_PERCENT..MAX_RENDER_RESOLUTION_PERCENT)
                 "customResolutionWidth" -> require(value is Number && value.toInt() in MIN_CUSTOM_RESOLUTION_WIDTH..MAX_CUSTOM_RESOLUTION_WIDTH)
@@ -218,6 +227,7 @@ class LauncherSettings(private val context: Context) {
         const val MIN_MANAGED_HEAP_LIMIT_MIB = 512
         const val MAX_MANAGED_HEAP_LIMIT_MIB = 12288
         val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max")
+        private val FRAME_RATE_CAPS = setOf(60, 120, 0)
 
         private fun legacyPerformanceProfile(preferences: JSONObject) =
             if (preferences.optString("cpuScheduling") == "performance") "high" else "balanced"
@@ -227,10 +237,18 @@ class LauncherSettings(private val context: Context) {
                 preferences.optString("rendererPlugin", "native") in setOf("native", "vulkan"))
                 "aggressive" else "default"
 
+        // The SDL2 FAudio and FNA3D binaries have 4 KiB ELF load segment alignment.
+        val supportsSdl2: Boolean by lazy {
+            android.os.Process.is64Bit() && android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a" &&
+                android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) == 4096L
+        }
+
+        fun usesSdl2(prefs: JSONObject) = supportsSdl2 && prefs.optString("fna3dSdl") == "sdl2"
+
         val INSTANCE_FIELDS = setOf(
-            "rendererPlugin", "renderResolutionPercent", "fixed1080p",
+            "fna3dSdl", "rendererPlugin", "vulkanDriver", "renderResolutionPercent", "fixed1080p",
             "customResolutionEnabled", "customResolutionWidth", "customResolutionHeight",
-            "highRefreshRate", "vulkanDiagnostics",
+            "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "managedMemoryMode", "managedHeapLimitMiB",
             "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled",
             "launchArguments", "autoBackup", "controlTextureSource",

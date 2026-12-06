@@ -15,9 +15,11 @@ import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.AndroidRendererPluginPackageSource
+import app.com.tmlpocket.feature.renderers.RendererBackend
 import app.com.tmlpocket.feature.renderers.RendererLaunchEnvironment
 import app.com.tmlpocket.feature.renderers.RendererPluginAssetStager
 import app.com.tmlpocket.feature.renderers.RendererPluginRepository
+import app.com.tmlpocket.feature.renderers.TurnipDriver
 import app.com.tmlpocket.feature.renderers.RendererSelection
 import java.io.File
 
@@ -74,6 +76,7 @@ object GameRuntime {
             EngineEffectsConfig.ensureDefaultOnLaunch(File(prepared.userDataDirectory), recommendedTier)
         }
         setEnvironment("TML_MOBILE_PATCHES", enabledBuiltinPatches.joinToString(","))
+        setEnvironment("TML_GAME_FRAME_RATE_CAP", preferences.getInt("gameFrameRateCap").toString())
         setEnvironment("TML_ANDROID_GAME_ROOT", prepared.workingDirectory)
         setEnvironment("TML_MOD_DEVELOPMENT_REFS", ModDevelopmentPack(context.filesDir).references.absolutePath)
         setEnvironment("TML_TMODLOADER_ASSEMBLY", prepared.tmlAssembly)
@@ -152,9 +155,10 @@ object GameRuntime {
         setEnvironment("FNA3D_OPENGL_FORCE_ES3", "1")
         setEnvironment("FNA3D_FORCE_DRIVER", "OpenGL")
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
-        applyRendererSelection(context, preferences)
+        val nativeSdl2 = context is app.com.tmlpocket.feature.game.Sdl2GameActivity
+        if (!nativeSdl2) applyRendererSelection(context, preferences)
         val rendererPlugin = preferences.optString("rendererPlugin", "native")
-        val textureMemorySaving = preferences.optBoolean("textureMemorySaving") &&
+        val textureMemorySaving = !nativeSdl2 && preferences.optBoolean("textureMemorySaving") &&
             (rendererPlugin == "native" || rendererPlugin == "vulkan")
         setEnvironment("TML_TEXTURE_MEMORY_SAVING", if (textureMemorySaving) "1" else "0")
         setEnvironment("TML_ASTC_ORIGINALS_ON_DISK", if (textureMemorySaving && preferences.optBoolean("textureOriginalsOnDisk", true)) "1" else "0")
@@ -345,6 +349,13 @@ object GameRuntime {
             return
         }
         if (identity == RendererSelection.VULKAN) {
+            if (preferences.optString("vulkanDriver", "system") == "turnip") {
+                if (TurnipDriver.enable(context)) {
+                    // Swappy resolves device functions from Android's system Vulkan loader.
+                    setEnvironment("TML_PERF_SWAPPY", "0")
+                    Log.i(TAG, "Vulkan driver: Turnip (SDL presentation)")
+                } else Log.w(TAG, "Turnip unavailable; requesting system Vulkan")
+            }
             setEnvironment("FNA3D_FORCE_DRIVER", "Vulkan")
             setEnvironment("SDL_GPU_DRIVER", "vulkan")
             setEnvironment("TML_VULKAN_GLES_FALLBACK", "1")
@@ -360,6 +371,15 @@ object GameRuntime {
                 RendererPluginRepository.processAbis(),
             )
             val staged = repository.stage(identity)
+            if (staged.backend == RendererBackend.DXVK) {
+                // Load in SONAME dependency order from the verified staging directory.
+                for (library in staged.backend.requiredLibraries) {
+                    System.load(File(staged.libraryDirectory, library).absolutePath)
+                }
+                if (preferences.optString("vulkanDriver", "system") == "turnip" && TurnipDriver.enable(context)) {
+                    setEnvironment("TML_PERF_SWAPPY", "0")
+                }
+            }
             RendererLaunchEnvironment.forRenderer(staged).forEach { (name, value) ->
                 setEnvironment(name, value)
             }

@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.com.tmlpocket.feature.renderers.TurnipDriver
 import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
@@ -104,12 +105,13 @@ private val settingDescriptions = mapOf(
     "模组开发环境" to "约 6.9 MiB，所有实例共用。在游戏内的「创意工坊 → 开发模组」创建或编译项目。用手机编辑器修改当前实例 ModSources 下的源码。",
     "CPU 调度" to "按实例保存，下次启动游戏时生效。无法识别性能核时沿用系统调度。",
     "启动参数" to "每行一个参数，在下一次启动生效。",
-    "渲染模式" to "选择 SDL2/FNA3D 图形后端。",
+    "FNA3D" to "按实例保存，重启游戏后生效。",
     "GLES 离屏渲染优化（实验）" to "允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。",
     "节省纹理内存（实验）" to "支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。",
     "Vulkan 性能日志" to "每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。",
     "内部渲染分辨率" to "降低分辨率可减轻绘制负担，画面会变软，视野也可能缩小。下次启动生效。",
-    "解锁高刷新率" to "下次启动游戏时请求屏幕支持的最高刷新率。配合 120 FPS 补丁使用，实际帧率取决于系统设置和游戏负载。",
+    "游戏帧率上限" to "按实例保存，重启游戏后生效。",
+    "解锁高刷新率" to "请求屏幕支持的最高刷新率",
     ".NET 内存回收" to "提高内存回收频率，减少游戏和模组的内存占用。回收更频繁时可能出现短暂停顿。",
     ".NET 堆内存上限" to "限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。",
     "ADPF 性能提示" to "向系统电源管理器报告帧耗时与游戏状态。部分新机型若出现帧率随时间衰减，可关闭此项以恢复系统默认调度。下次启动生效。",
@@ -693,10 +695,12 @@ private fun RuntimeSettings(ui: LauncherUi) {
                     p.optBoolean("fixed1080p") -> "2400x1080"
                     else -> "${p.optInt("renderResolutionPercent", 100)}%"
                 }
+                val fpsCap = p.optInt("gameFrameRateCap", 60)
+                val fpsCapText = if (fpsCap == 0) "unlimited" else "${fpsCap} FPS"
                 val report = buildString {
                     appendLine("Device: $deviceLine")
                     if (totalRamMiB > 0) appendLine("RAM: ${formatMiB(totalRamMiB)} total (${formatMiB(availRamMiB)} free)")
-                    appendLine("Profile: ${p.optString("performanceProfile", "balanced")} | ADPF: ${if (p.optBoolean("adpfEnabled", true)) "on" else "off"} | Swappy: ${if (p.optBoolean("swappyEnabled", true)) "on" else "off"}")
+                    appendLine("Profile: ${p.optString("performanceProfile", "balanced")} | FPS Cap: $fpsCapText | ADPF: ${if (p.optBoolean("adpfEnabled", true)) "on" else "off"} | Swappy: ${if (p.optBoolean("swappyEnabled", true)) "on" else "off"}")
                     appendLine("Renderer: ${p.optString("rendererPlugin", "native")} | Res: $resText | ASTC: ${if (p.optBoolean("textureMemorySaving", false)) "on" else "off"} | HighHz: ${if (p.optBoolean("highRefreshRate", false)) "on" else "off"}")
                     appendLine("Game Effects: ${if (mobilePerfOn) "on ($effectsTier)" else "off"} (recommended: $recTier)")
                     appendLine("GC mode: $currentMemoryMode | Heap limit: ${if (savedHeapMiB > 0) "${savedHeapMiB} MiB" else "auto (${autoHeapMiB} MiB)"}")
@@ -783,7 +787,8 @@ private fun RuntimeSettings(ui: LauncherUi) {
 @Composable
 private fun RendererSettings(ui: LauncherUi) {
     val p = ui.preferences
-    val renderers = ui.state.optJSONArray("renderers").objects().associate { it.getString("identity") to it.getString("displayName") }
+    val rendererOptions = ui.state.optJSONArray("renderers").objects()
+    val renderers = rendererOptions.associate { it.getString("identity") to it.getString("displayName") }
         .ifEmpty { mapOf("native" to "系统原生 OpenGL ES 3","vulkan" to "SDL GPU · Vulkan") }
     val renderer = p.optString("rendererPlugin","native").takeIf { it in renderers } ?: "native"
     val customEnabled = p.optBoolean("customResolutionEnabled")
@@ -801,10 +806,26 @@ private fun RendererSettings(ui: LauncherUi) {
     var draftHeight by rememberSaveable { mutableStateOf(savedCustomH.toString()) }
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
-        Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
-        if (renderer == "native") SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
-        if (renderer in setOf("native","vulkan")) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
-        if (renderer == "vulkan") SettingToggle(ui,"vulkanDiagnostics","Vulkan 性能日志")
+        if (LauncherSettings.supportsSdl2) {
+            Choice(ui,"FNA3D",p.optString("fna3dSdl","sdl3"),linkedMapOf("sdl3" to "SDL3","sdl2" to "SDL2 · OpenGL ES 3")) {
+                ui.save("fna3dSdl",it)
+            }
+        }
+        if (!LauncherSettings.usesSdl2(p)) Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
+        if (!LauncherSettings.usesSdl2(p) && renderer == "native") SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
+        if (!LauncherSettings.usesSdl2(p) && renderer in setOf("native","vulkan")) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
+        val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
+        if (!LauncherSettings.usesSdl2(p) && (renderer == "vulkan" || dxvk)) {
+            val compatible by produceState(false) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TurnipDriver.compatible }
+            }
+            val drivers = linkedMapOf("system" to "系统驱动（默认）")
+            if (compatible) drivers["turnip"] = "Turnip（实验性，仅兼容 Adreno）"
+            Choice(ui, "Vulkan 驱动", p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system", drivers) {
+                ui.save("vulkanDriver", it)
+            }
+            if (renderer == "vulkan") SettingToggle(ui,"vulkanDiagnostics","Vulkan 性能日志")
+        }
         Choice(ui,"内部渲染分辨率",resolutionMode,
             linkedMapOf("100" to "原始分辨率（关闭）","fixed" to "2400 × 1080","75" to "75%","60" to "60%（受游戏最低分辨率限制）","custom" to "自定义分辨率")) {
             if (it == "custom") {
@@ -825,6 +846,10 @@ private fun RendererSettings(ui: LauncherUi) {
                     editCustomResolution = true
                 }) { Text(ui.t("编辑分辨率")) }
             }
+        }
+        Choice(ui, "游戏帧率上限", p.optString("gameFrameRateCap", "60"),
+            linkedMapOf("60" to "60 FPS", "120" to "120 FPS", "0" to "无限制")) {
+            ui.save("gameFrameRateCap", it.toInt())
         }
         SettingToggle(ui,"highRefreshRate","解锁高刷新率",true)
     }
@@ -919,7 +944,7 @@ private fun RendererSettings(ui: LauncherUi) {
             },
         )
     }
-    if (renderer in setOf("native","vulkan")) SettingsPanel {
+    if (!LauncherSettings.usesSdl2(p) && renderer in setOf("native","vulkan")) SettingsPanel {
         SettingsHeading(ui.t("纹理缓存"))
         SettingToggle(ui,"textureOriginalsOnDisk","纹理备份存到磁盘（实验）",true)
         Text(ui.t("按实例保存，重启游戏后生效。"),Modifier.padding(12.dp),style = MaterialTheme.typography.labelMedium)
@@ -985,11 +1010,13 @@ private fun DiagnosticLogs(ui: LauncherUi) {
     var logs by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(refresh) { ui.run { logs = (ui.request("logs") as JSONObject).optString("text") } }
-    TextButton(onClick = { refresh++ }) { Text(ui.t("刷新")) }
-    for ((id,title) in listOf("gameDiagnostics.share" to "导出游戏日志","crashReport.shareLatest" to "分享最近一次崩溃诊断包","crashReport.shareLauncher" to "导出启动器日志")) {
-        TextButton(onClick = { ui.action(id) }) { Text(ui.t(title)) }
+    LogConsole(logs.ifEmpty { ui.t("正在读取…") })
+    LibraryActions {
+        TextButton(onClick = { refresh++ }) { Text(ui.t("刷新")) }
+        for ((id,title) in listOf("gameDiagnostics.share" to "导出游戏日志","crashReport.shareLatest" to "分享最近一次崩溃诊断包","crashReport.shareLauncher" to "导出启动器日志")) {
+            TextButton(onClick = { ui.action(id) }) { Text(ui.t(title)) }
+        }
     }
-    androidx.compose.foundation.text.selection.SelectionContainer { Text(logs) }
 }
 
 @Composable

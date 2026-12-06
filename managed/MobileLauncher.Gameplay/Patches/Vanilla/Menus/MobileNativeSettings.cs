@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 using Terraria.ModLoader;
 using Terraria.ModLoader.Config;
@@ -35,31 +36,50 @@ internal static class MobileNativeSettings
 		((Action)arguments[0])();
 	}
 
+	private static Point displaySize, initialRenderSize;
+
+	internal static Point CurrentRenderSize()
+	{
+		var buffer = Main.graphics.GraphicsDevice.PresentationParameters;
+		return new Point(buffer.BackBufferWidth, buffer.BackBufferHeight);
+	}
+
 	internal static void CycleResolution()
 	{
+		var display = GraphicsAdapter.DefaultAdapter.CurrentDisplayMode;
+		Point native = new(Math.Max(display.Width, display.Height), Math.Min(display.Width, display.Height));
+		Point current = CurrentRenderSize();
+		if (displaySize != native || initialRenderSize == Point.Zero) {
+			displaySize = native;
+			initialRenderSize = current;
+		}
+
 		var modes = new List<Point>();
-		for (int i = 0; i < Main.numDisplayModes; i++) {
-			Point mode = new(Main.displayWidth[i], Main.displayHeight[i]);
-			if (!modes.Contains(mode)) modes.Add(mode);
+		void Add(int width, int height) {
+			Point mode = new(width, height);
+			if (width >= Main.minScreenW && height >= Main.minScreenH && width <= Main.maxScreenW && height <= Main.maxScreenH && !modes.Contains(mode))
+				modes.Add(mode);
 		}
-		// Android commonly reports only its physical mode. Offer render sizes
-		// with the same aspect ratio, staying above Terraria's minimum dimensions.
-		if (modes.Count <= 1) {
-			Point native = modes.Count == 1 ? modes[0] : new(Main.screenWidth, Main.screenHeight);
-			foreach (Point mode in RenderResolutions(native.X, native.Y)) if (!modes.Contains(mode)) modes.Add(mode);
-		}
+		// SDL's fullscreen list can omit the desktop size. Keep the exact starting
+		// backbuffer too, including odd dimensions or a launcher-scaled size.
+		Add(initialRenderSize.X, initialRenderSize.Y);
+		Add(native.X, native.Y);
+		for (int i = 0; i < Main.numDisplayModes; i++) Add(Main.displayWidth[i], Main.displayHeight[i]);
+		foreach (float scale in new[] { .85f, .75f, 2f / 3f, .5f })
+			Add((int)(native.X * scale) / 2 * 2, (int)(native.Y * scale) / 2 * 2);
 		if (modes.Count == 0) return;
-		int selected = modes.IndexOf(new Point(Main.PendingResolutionWidth, Main.PendingResolutionHeight));
-		Point next = modes[(selected + 1) % modes.Count];
-		Main.SetResolution(next.X, next.Y);
-		Main.PendingResolutionWidth = Main.screenWidth;
-		Main.PendingResolutionHeight = Main.screenHeight;
-	}
-	internal static IEnumerable<Point> RenderResolutions(int width, int height)
-	{
-		foreach (float scale in new[] { 1f, .85f, .75f, 2f / 3f, .5f }) {
-			int w = (int)(width * scale) / 2 * 2, h = (int)(height * scale) / 2 * 2;
-			if (w >= Main.minScreenW && h >= Main.minScreenH) yield return new Point(w, h);
+		modes.Sort((a, b) => a.X == b.X ? b.Y.CompareTo(a.Y) : b.X.CompareTo(a.X));
+		Point next = modes[(modes.IndexOf(current) + 1) % modes.Count];
+		if (next == current) return;
+
+		const string key = "MobileLauncher.RenderResolution";
+		var previous = AppContext.GetData(key);
+		AppContext.SetData(key, (next.X, next.Y));
+		try {
+			Main.SetResolution(next.X, next.Y);
+		} catch {
+			AppContext.SetData(key, previous);
+			throw;
 		}
 	}
 

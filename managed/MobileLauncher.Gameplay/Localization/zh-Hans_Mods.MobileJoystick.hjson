@@ -704,6 +704,9 @@ UI: {
 	Connect: 连接
 	Consumables: 消耗品
 	Container: 容器
+	StatusTextOffsetX: 状态提示水平偏移
+	StatusTextOffsetY: 状态提示垂直偏移
+	StatusTextScale: 状态提示文字大小
 	ControlOpacity: 按钮不透明度
 	ControlSize: 按钮大小
 	Controls: 游戏控制
@@ -832,6 +835,34 @@ UI: {
 	LayoutPauseMenu: 暂停菜单
 	LayoutSettingsMenu: 设置面板
 	LayoutNpcDialog: NPC 对话
+	MergeDoubleSize: 合并为双倍大小
+	PropertyX: "控件横向位置"
+	PropertyY: "控件纵向位置"
+	PropertyWidth: "宽度"
+	PropertyHeight: "高度"
+	PropertyLockRatio: "锁定宽高比"
+	PropertyRotation: "旋转"
+	PropertytextureTint: "贴图颜色"
+	PropertyGameArtwork: "游戏原图"
+	PropertyShape: "形状"
+	PropertyCIRCLE: "圆形"
+	PropertyRECTANGLE: "矩形"
+	PropertyPOLYGON: "多边形"
+	PropertyKnob: "摇杆帽大小"
+	PropertySectors: "轮盘扇区"
+	PropertyTextOpacity: "文字不透明度"
+	PropertyStroke: "边框宽度"
+	PropertyCorner: "圆角"
+	PropertyVisible: "游戏中可见"
+	PropertyToggle: "点按切换按下状态"
+	PropertybgColor: "背景颜色"
+	PropertystrokeColor: "边框颜色"
+	PropertytextColor: "文字颜色"
+	PropertyR: "红色"
+	PropertyG: "绿色"
+	PropertyB: "蓝色"
+	PropertyVertex: "顶点"
+	PropertyPngError: "请选择不超过 256 × 256、128 KiB 的 PNG。"
 	MoreControlProperties: 更多属性
 	InterfaceLayoutEditor: 界面布局编辑器
 	InvasionProgress: 入侵进度条
@@ -892,8 +923,8 @@ UI: {
 	DirectTouchMode: 已切换到触屏模式
 	TrackpadMode: 已切换到鼠标模式
 	ShowKeyboard: 弹出输入法
-	PreviousHotbarSlot: 快捷栏上一格
-	NextHotbarSlot: 快捷栏下一格
+	PreviousHotbarSlot: 鼠标滚轮向上
+	NextHotbarSlot: 鼠标滚轮向下
 	PerformanceDisplay: 性能显示
 	PerformanceMean: 平均帧时间
 	PerformanceWorst: 最慢帧
@@ -1005,6 +1036,11 @@ UI: {
 	InvArtVisibilityOn: "显示"
 	ModUiConflictLegend: "红色：重叠　紫色：仅预览　蓝色：可编辑"
 	BossChecklistLogButton: Boss Checklist 图鉴按钮
+	InstalledModList: 已安装的模组
+	NoInstalledMods: 尚未安装模组
+	ModUiNotLoaded: 未加载
+	ImproveGamePlayerStatsWindow: 属性面板控制器
+	ImproveGamePlayerStatsToggle: 四叶草（属性面板开关）
 	NoEditableModUi: 没有可编辑的模组 UI
 	NoCompatibleModUI: 无兼容的模组 UI
 	NoMatchingRecipes: 暂无可制作物品
@@ -1070,6 +1106,7 @@ UI: {
 	Simple: 简单
 	Size: 大小
 	ModButtonName: 名称
+	HideModKeybindLabel: 隐藏模组按键文字
 	MoveEditorBar: 移动编辑栏
 	EditorBarSize: 编辑栏大小
 	SizeLabel: 大小：

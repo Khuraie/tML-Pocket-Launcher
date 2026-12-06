@@ -19,7 +19,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import app.com.tmlpocket.feature.game.DiscordPresence
-import app.com.tmlpocket.feature.game.GameActivity
+import app.com.tmlpocket.feature.game.GameHostActivity
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
@@ -60,6 +60,9 @@ object AndroidBridge {
         val activity = activityReference?.get() ?: return -1
         return app.com.tmlpocket.core.runtime.DedicatedServerService.launch(activity, arguments)
     }
+
+    @JvmStatic fun pickInventoryPng(buffer: ByteArray): Int =
+        (currentActivity() as? GameHostActivity)?.pickInventoryPng(buffer) ?: -1
 
     @JvmStatic fun reportFrameRate(fps: Int): Int {
         frameRate = fps
@@ -381,7 +384,7 @@ object AndroidBridge {
 
     @JvmStatic
     fun showToast(message: String, longDuration: Int): Int {
-        val activity = currentActivity() as? GameActivity ?: return -1
+        val activity = currentActivity() as? GameHostActivity ?: return -1
         activity.runOnUiThread { activity.showNotice(message, longDuration != 0) }
         return 0
     }
@@ -400,7 +403,7 @@ object AndroidBridge {
             return -1
         }
         android.util.Log.i(STATUS_TAG, "setStartupStatus title=$title progress=$progressPercent")
-        (activity as? GameActivity)?.recordStartupStatus(detail)
+        (activity as? GameHostActivity)?.recordStartupStatus(detail)
         activity.runOnUiThread {
             if (
                 activity.isFinishing ||
@@ -409,7 +412,7 @@ object AndroidBridge {
             ) {
                 return@runOnUiThread
             }
-            val gameActivity = activity as? GameActivity
+            val gameActivity = activity as? GameHostActivity
             if (gameActivity == null) {
                 android.util.Log.e(
                     STATUS_TAG,
@@ -438,14 +441,14 @@ object AndroidBridge {
             ) {
                 return@runOnUiThread
             }
-            (activity as? GameActivity)?.hideStartupStatus()
+            (activity as? GameHostActivity)?.hideStartupStatus()
         }
         return 0
     }
 
     @JvmStatic
     fun notifyUserExit(): Int {
-        val activity = currentActivity() as? GameActivity
+        val activity = currentActivity() as? GameHostActivity
         if (activity == null) {
             android.util.Log.w(STATUS_TAG, "notifyUserExit ignored: no GameActivity")
             return -1
@@ -473,6 +476,18 @@ object AndroidBridge {
             activity.getSystemService(Context.CLIPBOARD_SERVICE)
                 as? android.content.ClipboardManager ?: return -1
         activity.runOnUiThread { manager.setPrimaryClip(ClipData.newPlainText(null, text)) }
+        return 0
+    }
+
+    @JvmStatic
+    fun openWorkshop(): Int {
+        val activity = currentActivity() as? GameHostActivity ?: return -1
+        activity.runOnUiThread {
+            val intent = Intent(activity, app.com.tmlpocket.feature.launcher.ui.MainActivity::class.java)
+                .setAction("app.com.tmlpocket.WORKSHOP")
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            activity.startActivity(intent)
+        }
         return 0
     }
 
@@ -535,7 +550,7 @@ object AndroidBridge {
     fun setFullscreen(fullscreen: Int): Int {
         val activity = currentActivity() ?: return -1
         activity.runOnUiThread {
-            val gameActivity = activity as? GameActivity ?: return@runOnUiThread
+            val gameActivity = activity as? GameHostActivity ?: return@runOnUiThread
             // Desktop windowed preferences must not expose Android system bars over the game.
             gameActivity.enterImmersiveMode()
         }
@@ -543,21 +558,21 @@ object AndroidBridge {
     }
 
     @JvmStatic fun openControlName(options: String, id: Int): Int {
-        val game = currentActivity() as? GameActivity ?: return -1
+        val game = currentActivity() as? GameHostActivity ?: return -1
         val data = org.json.JSONObject(options)
         game.runOnUiThread { game.openControlName(id, data) }
         return 0
     }
 
     @JvmStatic fun closeControlName(id: Int): Int {
-        val game = currentActivity() as? GameActivity ?: return -1
+        val game = currentActivity() as? GameHostActivity ?: return -1
         game.runOnUiThread { game.inlineName.close(id) }
         return 0
     }
 
     @JvmStatic
     fun setImeVisible(visible: Int): Int {
-        val game = currentActivity() as? GameActivity ?: return -1
+        val game = currentActivity() as? GameHostActivity ?: return -1
         // Process game requests, surface taps and system IME visibility on the same thread.
         val queued = mainHandler.post {
             if (currentActivity() === game && !game.isFinishing && !game.isDestroyed) {
@@ -601,7 +616,7 @@ object AndroidBridge {
 
     @JvmStatic
     fun openControlProperties(token: String): Int {
-        val activity = currentActivity() as? GameActivity ?: return 0
+        val activity = currentActivity() as? GameHostActivity ?: return 0
         if (activity.isFinishing || activity.isDestroyed) return 0
         activity.runOnUiThread { activity.openControlProperties(token) }
         return 1
@@ -609,7 +624,7 @@ object AndroidBridge {
 
     @JvmStatic
     fun showTextPrompt(title: String, password: Int, requestCode: Int): Int {
-        val activity = currentActivity() as? GameActivity ?: return -1
+        val activity = currentActivity() as? GameHostActivity ?: return -1
         activity.runOnUiThread {
             activity.showTextPrompt(title, password != 0) { text -> postTextResult(requestCode, text) }
         }

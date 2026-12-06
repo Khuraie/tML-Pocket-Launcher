@@ -86,7 +86,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
     var news by rememberSaveable { mutableStateOf(false) }
     var homeTab by rememberSaveable { mutableStateOf("dashboard") }
     val visiblePage = ui.page
-    BackHandler { if (ui.pages.size > 1) ui.back() else exit = true }
+    BackHandler { if (ui.returnToGame != null && visiblePage == "mods") ui.returnToGame?.invoke() else if (ui.pages.size > 1) ui.back() else exit = true }
     if (exit) LauncherAlertDialog(onDismissRequest = { exit = false },title = { Text(ui.t("退出启动器")) },
         text = { if (ui.state.optBoolean("busy")) Text(ui.t("关闭启动器会取消当前操作，请在下载与任务中先完成或取消。")) },
         confirmButton = { if (!ui.state.optBoolean("busy")) TextButton(onClick = { ui.action("finish") }) { Text(ui.t("退出")) } },
@@ -104,7 +104,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
         val portrait = maxWidth <= 480.dp
         LauncherBackground(ui)
         Row(Modifier.fillMaxSize().imePadding()) {
-            if (!portrait) LauncherRail(ui, visiblePage, false)
+            if (!portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, false)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 val labels = when (visiblePage) {
                     "home" -> listOf("dashboard" to "工作台", "overview" to "配置概览","news" to "更新公告")
@@ -133,6 +133,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                 val topBarContent: @Composable (Modifier) -> Unit = { barModifier ->
                 Column(barModifier.fillMaxWidth().padding(horizontal = if (liquid) 12.dp else if (portrait) 14.dp else 20.dp).then(chrome)) {
                 Row(Modifier.fillMaxWidth().height(if (portrait && visiblePage !in setOf("settings", "controls")) 50.dp else 46.dp).padding(horizontal = if (liquid) 0.dp else 6.dp),verticalAlignment = Alignment.CenterVertically) {
+                    ui.returnToGame?.let { back -> TextButton(onClick = back) { Text(ui.t("返回游戏")) } }
                     if (visiblePage !in mainRail.map { it.first }) IconButton(onClick = ui::back, modifier = Modifier.size(36.dp)) {
                         Text("←",fontSize = 20.sp)
                     }
@@ -257,7 +258,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                     pageBody(Modifier.weight(1f))
                 }
                 if (visiblePage == "home") LaunchDock(ui,portrait)
-                if (portrait) LauncherRail(ui,visiblePage,true)
+                if (portrait && ui.returnToGame == null) LauncherRail(ui,visiblePage,true)
             }
         }
         val ms = if (LocalLauncherMotion.current) 180 else 0

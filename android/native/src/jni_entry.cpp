@@ -6,6 +6,7 @@
 #include "logger.hpp"
 
 namespace {
+std::atomic<bool> g_hardware_input{false};
 std::atomic<JavaVM*> g_vm{nullptr};
 pthread_key_t g_detach_key{};
 std::atomic<bool> g_detach_key_ready{false};
@@ -61,4 +62,13 @@ void mobile_launcher_detach_current_thread() {
     // Attached native threads detach automatically on thread exit via g_detach_key.
     // Leaving this as a no-op prevents re-entrant callers from detaching an outer
     // frame and avoids per-frame ART attach/detach churn on API 31-32 ADPF fallback.
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_com_tmlpocket_feature_game_GameHostActivity_nativeSetHardwareInput(JNIEnv*, jobject, jboolean active) {
+    g_hardware_input.store(active == JNI_TRUE, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT int tml_pocket_hardware_input_active() {
+    return g_hardware_input.load(std::memory_order_relaxed) ? 1 : 0;
 }

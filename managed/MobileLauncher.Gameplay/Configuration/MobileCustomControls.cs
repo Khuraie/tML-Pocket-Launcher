@@ -37,6 +37,25 @@ public sealed class MobileCustomControl
 	public MobileControlAction Action { get; set; } = MobileControlAction.Unbound;
 	public string ModKeybind { get; set; } = string.Empty;
 	public List<string> RadialModKeybinds { get; set; } = new();
+	[Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+	public List<string> AdditionalModKeybinds { get; set; }
+	[Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+	public List<List<string>> RadialAdditionalModKeybinds { get; set; }
+	[Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+	public bool HideModKeybindLabel { get; set; }
+
+	internal List<string> AdditionalKeys(int slot) => slot < 0 ? AdditionalModKeybinds : RadialAdditionalModKeybinds?.ElementAtOrDefault(slot);
+
+	internal void SetAdditionalKeys(int slot, List<string> keys)
+	{
+		if (slot < 0) AdditionalModKeybinds = keys.Count > 0 ? keys : null;
+		else {
+			if (keys.Count == 0 && AdditionalKeys(slot) == null) return;
+			RadialAdditionalModKeybinds ??= new();
+			while (RadialAdditionalModKeybinds.Count <= slot) RadialAdditionalModKeybinds.Add(null);
+			RadialAdditionalModKeybinds[slot] = keys;
+		}
+	}
 	public string KeyboardKey { get; set; } = string.Empty;
 	public List<string> RadialKeyboardKeys { get; set; } = new();
 	public string TextureName { get; set; } = string.Empty;
@@ -63,19 +82,11 @@ internal static class MobileCustomControls
 {
 	public const int PresetCount = 4;
 	public const float MinimumSize = 0.35f;
-	public const float MaximumSize = 2f;
+	public const float MaximumSize = 3.5f;
 
 	public static List<MobileCustomPreset> CreateDefaults(MobileJoystickConfig config)
 	{
-		MobileControlLayoutMode originalMode = config.ControlLayout;
-		MobileControlLayout layout;
-		try {
-			config.ControlLayout = MobileJoystickConfig.DefaultControlLayout;
-			layout = MobileJoystickLayout.CreateControlsLayout(config, 1920, 1080);
-		}
-		finally {
-			config.ControlLayout = originalMode;
-		}
+		var layout = MobileJoystickLayout.CreateControlsLayout(config.ForDefaultLayout(), 1920, 1080);
 
 		List<MobileCustomControl> controls = new() {
 			CreateJoystick("move", MobileJoystickRole.Move, layout.JoystickCenter, layout.JoystickRadius, layout.Scale, 1920, 1080),
@@ -84,12 +95,15 @@ internal static class MobileCustomControls
 		foreach (MobileControlButton button in layout.Buttons) {
 			controls.Add(new MobileCustomControl {
 				Id = "button-" + button.Action,
-				Kind = MobileCustomControlKind.Button,
+				Kind = button.RadialModKeybinds == null ? MobileCustomControlKind.Button : MobileCustomControlKind.RadialMenu,
 				Action = button.Action,
+				RadialActions = button.RadialActions?.ToList() ?? new(),
+				RadialModKeybinds = button.RadialModKeybinds?.ToList() ?? new(),
 				TextureName = button.TextureName,
 				X = button.Center.X / 1920f,
 				Y = button.Center.Y / 1080f,
-				Size = button.Radius / (24f * layout.Scale)
+				Size = button.Radius / (24f * (MobileJoystickLayout.IsHudAction(button.Action)
+					? MobileJoystickLayout.GetHudScale(1920, 1080) : layout.Scale))
 			});
 		}
 
@@ -109,7 +123,6 @@ internal static class MobileCustomControls
 		List<MobileCustomPreset> defaults = CreateDefaults(config);
 		List<MobileCustomPreset> existing = config.CustomPresets ?? new List<MobileCustomPreset>();
 		List<MobileCustomPreset> presets = new(PresetCount);
-		bool clearedActivePreset = false;
 		for (int i = 0; i < PresetCount; i++) {
 			MobileCustomPreset preset = i < existing.Count ? Clone(existing[i]) : null;
 			if (preset == null) {
@@ -117,18 +130,23 @@ internal static class MobileCustomControls
 			}
 			else {
 				if (string.IsNullOrWhiteSpace(preset.Name)) preset.Name = defaults[i].Name;
+				// Older default presets saved the automatic mod wheel as an empty button.
+				var oldWheel = preset.Controls?.Find(c => c?.Id == "button-RadialMenu" && c.Kind == MobileCustomControlKind.Button
+					&& c.Action == MobileControlAction.RadialMenu && c.Launcher == null && c.RadialActions is not { Count: > 0 });
+				if (oldWheel != null && defaults[i].Controls.Find(c => c.Id == oldWheel.Id && c.Kind == MobileCustomControlKind.RadialMenu) is { } wheel) {
+					oldWheel.Kind = MobileCustomControlKind.RadialMenu;
+					oldWheel.RadialActions = wheel.RadialActions.ToList();
+					oldWheel.RadialModKeybinds = wheel.RadialModKeybinds.ToList();
+				}
 				int before = preset.Controls?.Count ?? 0;
 				Validate(preset);
-				if (before > preset.Controls.Count && preset.Controls.Count == 0) {
-					preset = Clone(defaults[i]);
-					if (i == config.ActiveCustomPresetIndex) clearedActivePreset = true;
-				}
+				if (before > 0 && preset.Controls.Count == 0)
+					preset.Controls = defaults[i].Controls; // Keep the selected slot and name usable.
 			}
 			presets.Add(preset);
 		}
 		config.CustomPresets = presets;
 		config.ActiveCustomPresetIndex = Math.Clamp(config.ActiveCustomPresetIndex, 0, PresetCount - 1);
-		if (clearedActivePreset && config.ControlLayout == MobileControlLayoutMode.Custom) config.ControlLayout = MobileJoystickConfig.DefaultControlLayout;
 	}
 
 	public static MobileCustomPreset Clone(MobileCustomPreset preset)
@@ -152,10 +170,9 @@ internal static class MobileCustomControls
 		List<MobileCustomControl> valid = new();
 		foreach (MobileCustomControl control in preset.Controls) {
 			if (control == null || control.Kind is not (MobileCustomControlKind.Joystick or MobileCustomControlKind.Button or MobileCustomControlKind.RadialMenu or MobileCustomControlKind.Touchpad)) continue;
+			if (control.Launcher is { Data: null }) continue;
+			if (control.Appearance is { Data: null }) control.Appearance = null;
 			if (control.Kind == MobileCustomControlKind.Touchpad && control.Launcher?.Type != "touchpad") continue;
-			// Old presets may contain modes removed from the editor/importer.
-			if (control.Launcher != null && (!MobileLauncherControl.SupportsMode(control.Launcher.Data)
-				|| LauncherControlBindings.ControlKeys(control.Launcher.Data).Any(LauncherControlBindings.RemovedBinding))) continue;
 			if (control.Kind == MobileCustomControlKind.Joystick) {
 				if (!Enum.IsDefined(control.JoystickRole)) continue;
 			}
@@ -169,6 +186,8 @@ internal static class MobileCustomControls
 			control.Size = ClampFinite(control.Size, MinimumSize, MaximumSize, 1f);
 			control.TextureName ??= string.Empty;
 			control.ModKeybind ??= string.Empty;
+			control.AdditionalModKeybinds = CleanModKeys(control.AdditionalModKeybinds);
+			control.RadialAdditionalModKeybinds = control.RadialAdditionalModKeybinds?.Take(12).Select(CleanModKeys).ToList();
 			control.KeyboardKey = MobileKeyboardBindings.Validate(control.KeyboardKey);
 			if (control.Action == MobileControlAction.KeyboardKey && control.KeyboardKey.Length == 0) control.Action = MobileControlAction.Unbound;
 			if (control.Appearance != null) {
@@ -208,6 +227,13 @@ internal static class MobileCustomControls
 		preset.Controls = valid;
 	}
 
+	private static List<string> CleanModKeys(List<string> keys)
+	{
+		if (keys == null) return null;
+		var valid = keys.Where(key => key?.IndexOf('/') is > 0 && !key.EndsWith('/')).Distinct(StringComparer.Ordinal).ToList();
+		return valid.Count == 0 ? null : valid;
+	}
+
 	private static MobileCustomControl CreateJoystick(string id, MobileJoystickRole role, Vector2 center, float radius, float scale, int width, int height)
 		=> new() {
 			Id = "joystick-" + id,
@@ -231,6 +257,9 @@ internal static class MobileCustomControls
 			JoystickRole = control.JoystickRole,
 			Action = control.Action,
 			ModKeybind = control.ModKeybind,
+			AdditionalModKeybinds = control.AdditionalModKeybinds?.ToList(),
+			RadialAdditionalModKeybinds = control.RadialAdditionalModKeybinds?.Select(keys => keys?.ToList()).ToList(),
+			HideModKeybindLabel = control.HideModKeybindLabel,
 			RadialModKeybinds = control.RadialModKeybinds?.ToList() ?? new(),
 			KeyboardKey = control.KeyboardKey,
 			RadialKeyboardKeys = control.RadialKeyboardKeys?.ToList() ?? new(),
@@ -255,29 +284,32 @@ internal sealed class MobileControlEditorHistory
 	{
 		public MobileCustomPreset Preset { get; init; }
 		public Dictionary<int, MobileCustomPreset> Copies { get; init; }
+		public MobileInterfaceLayoutProfile HotbarProfile { get; init; }
 	}
 
 	private readonly List<Snapshot> snapshots = new();
 	private int cursor;
 
-	public MobileControlEditorHistory(MobileCustomPreset initial)
+	public MobileControlEditorHistory(MobileCustomPreset initial, MobileInterfaceLayoutProfile hotbarProfile = null)
 	{
-		snapshots.Add(new Snapshot { Preset = MobileCustomControls.Clone(initial) ?? new MobileCustomPreset(), Copies = new() });
+		snapshots.Add(new Snapshot { Preset = MobileCustomControls.Clone(initial) ?? new MobileCustomPreset(), Copies = new(), HotbarProfile = hotbarProfile?.Clone() });
 	}
 
 	public bool CanUndo => cursor > 0;
 	public bool CanRedo => cursor < snapshots.Count - 1;
 	public MobileCustomPreset Current => MobileCustomControls.Clone(snapshots[cursor].Preset);
 	public Dictionary<int, MobileCustomPreset> CurrentCopies => CloneCopies(snapshots[cursor].Copies);
+	public MobileInterfaceLayoutProfile CurrentHotbarProfile => snapshots[cursor].HotbarProfile?.Clone();
 
 	public void Record(MobileCustomPreset preset) => Record(preset, null);
 
-	public void Record(MobileCustomPreset preset, IReadOnlyDictionary<int, MobileCustomPreset> copies)
+	public void Record(MobileCustomPreset preset, IReadOnlyDictionary<int, MobileCustomPreset> copies, MobileInterfaceLayoutProfile hotbarProfile = null)
 	{
 		while (snapshots.Count > cursor + 1) snapshots.RemoveAt(snapshots.Count - 1);
 		snapshots.Add(new Snapshot {
 			Preset = MobileCustomControls.Clone(preset) ?? new MobileCustomPreset(),
-			Copies = CloneCopies(copies)
+			Copies = CloneCopies(copies),
+			HotbarProfile = hotbarProfile?.Clone()
 		});
 		cursor = snapshots.Count - 1;
 	}

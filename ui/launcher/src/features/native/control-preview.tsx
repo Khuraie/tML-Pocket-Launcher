@@ -22,6 +22,7 @@ type Control = {
   ShowInInventory?: boolean;
   KeyboardKey?: string;
   ModKeybind?: string;
+  HideModKeybindLabel?: boolean;
   RadialActions?: (number | string)[];
   RadialKeyboardKeys?: string[];
   RadialModKeybinds?: string[];
@@ -163,8 +164,8 @@ const ACTION_LABELS = [
   '切换触屏和鼠标',
   '性能显示',
   '弹出输入法',
-  '快捷栏上一格',
-  '快捷栏下一格',
+  '鼠标滚轮向上',
+  '鼠标滚轮向下',
   '鼠标中键',
   '鼠标左右键同按',
 ];
@@ -581,8 +582,8 @@ export function ControlFace({ entry, textures, builtIn, mode, jumpHint, width, h
       {entry.CustomTexture && !data?.paintOverTexture
         ? <img className="controls-art-texture" src={entry.CustomTexture} alt="" draggable={false} />
         : paint ? <ButtonSurface data={paint} width={width} height={height} />
-          : <Artwork name="ItemButtonFrame" textures={textures} />}
-      <FittedModLabel text={modLabel} />
+          : <Artwork name={entry.TextureName || 'ItemButtonFrame'} textures={textures} />}
+      {!entry.HideModKeybindLabel && <FittedModLabel text={modLabel} />}
     </span>;
   }
   if (style && !data && !entry.CustomTexture) {
@@ -605,7 +606,7 @@ export function ControlFace({ entry, textures, builtIn, mode, jumpHint, width, h
     {data?.type === 'button' && (!entry.CustomTexture || data.paintOverTexture === true) && <ButtonSurface data={data} width={width} height={height} />}
     <ControlArtwork control={entry} mode={mode === 1 ? 'Advanced' : 'Simple'} data={data}
       textures={textures} builtIn={builtIn} jumpHint={jumpHint} />
-    {data?.type === 'radialmenu' && <RadialPreview data={data} />}
+    {data?.type === 'radialmenu' && <RadialPreview data={data} hideModLabels={entry.HideModKeybindLabel} />}
   </>;
 }
 
@@ -750,7 +751,7 @@ export function previewLayout(profile: Profile, viewport: Viewport) {
     ? positioned.map((slot) => {
         const skin = preset.Controls.find((entry) => entry.Id === slot.Id);
         return skin ? { ...slot, Appearance: skin.Appearance, CustomTexture: skin.CustomTexture,
-          Name: skin.Name, ShowInInventory: skin.ShowInInventory } : slot;
+          Name: skin.Name, ShowInInventory: skin.ShowInInventory, HideModKeybindLabel: skin.HideModKeybindLabel } : slot;
       })
     : positioned;
   return { mode, presetIndex, preset, customControls, builtInMode, controls };

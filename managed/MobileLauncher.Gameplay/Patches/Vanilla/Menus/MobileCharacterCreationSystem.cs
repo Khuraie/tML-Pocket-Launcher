@@ -3,7 +3,6 @@ using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
-using Microsoft.Xna.Framework.Input.Touch;
 using ReLogic.Content;
 using Terraria;
 using Terraria.GameContent;
@@ -52,11 +51,10 @@ public sealed class MobileCharacterCreationSystem : MobileSystem
 		bool esc = Keyboard.GetState().IsKeyDown(Keys.Escape);
 		if (esc && !escape) { if (editing) FinishInput(false); else if (popup) popup = false; else Click("Click_GoBack"); ResetPress(); }
 		escape = esc;
-		bool previous = down; var mouse = Mouse.GetState(); if (touch < 0) pointer = new(mouse.X, mouse.Y); down = mouse.LeftButton == ButtonState.Pressed;
-		TouchCollection touches = MobileTouchInput.GetMenuContacts();
-		if (MobileTrackpad.Enabled) { touch = -1; down = MobileTrackpad.ReadPointer(ref pointer); }
-		if (touch < 0) foreach (TouchLocation t in touches) if (t.State == TouchLocationState.Pressed) { touch = t.Id; break; }
-		if (touch >= 0) { bool found = false; down = false; foreach (TouchLocation t in touches) if (t.Id == touch) { found = true; int w = TouchPanel.DisplayWidth > 0 ? TouchPanel.DisplayWidth : PlayerInput.RealScreenWidth; int h = TouchPanel.DisplayHeight > 0 ? TouchPanel.DisplayHeight : PlayerInput.RealScreenHeight; pointer = new(t.Position.X * PlayerInput.RealScreenWidth / w, t.Position.Y * PlayerInput.RealScreenHeight / h); down = t.State is TouchLocationState.Pressed or TouchLocationState.Moved; break; } if (!found) { ResetPress(); return; } if (!down) touch = -1; }
+		bool previous = down;
+		down = MobileTouchInput.ReadUiPointer(ref touch, ref pointer, out bool cancelled);
+		if (cancelled) { ResetPress(); return; }
+		var mouse = Mouse.GetState();
 		int delta = mouse.ScrollWheelValue - wheel; wheel = mouse.ScrollWheelValue;
 		if (tab == 5 && !popup && R(540, 262, 360, 153).Contains(pointer.ToPoint()) && delta != 0) ScrollHair(delta > 0 ? -1 : 1);
 		if (wait) { if (!down) wait = false; return; }

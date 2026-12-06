@@ -4,6 +4,7 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.GameInput;
+using Terraria.UI;
 
 namespace MobileJoystick;
 
@@ -11,13 +12,17 @@ internal sealed class ExternalUiLayoutAdapter
 {
 	internal string Id { get; }
 	private readonly string nameKey;
-	internal string Name => MobileSettingsCatalog.Text(nameKey);
+	internal string ModName { get; }
+	internal bool UsesProfile { get; }
+	internal Func<UIElement> NativeElement { get; set; }
+	private readonly string displayName;
+	internal string Name => displayName ?? MobileSettingsCatalog.Text(nameKey);
 	internal Func<bool> IsVisible { get; }
 	internal Func<Rectangle> GetBounds { get; }
 	internal Action<Vector2> SetCenter { get; }
-	internal Func<float> GetScale { get; }
-	internal Action<float> SetScale { get; }
-	internal Action Save { get; }
+	internal Func<float> GetScale { get; private set; }
+	internal Action<float> SetScale { get; private set; }
+	internal Action Save { get; private set; }
 	internal Action<bool> SetEditing { get; }
 	private readonly Action reset;
 	internal Vector2 DefaultCenter { get; set; }
@@ -25,8 +30,12 @@ internal sealed class ExternalUiLayoutAdapter
 	internal bool CanScale => GetScale != null && SetScale != null;
 
 	internal ExternalUiLayoutAdapter(string id, string nameKey, Func<bool> isVisible, Func<Rectangle> getBounds,
-		Action<Vector2> setCenter, Func<float> getScale, Action<float> setScale, Action save, Action<bool> setEditing, Action reset)
+		Action<Vector2> setCenter, Func<float> getScale, Action<float> setScale, Action save, Action<bool> setEditing, Action reset,
+		bool usesProfile, string displayName)
 	{
+		ModName = id.Split('.')[0];
+		UsesProfile = usesProfile;
+		this.displayName = displayName;
 		Id = id; this.nameKey = nameKey; IsVisible = isVisible; GetBounds = getBounds;
 		SetCenter = setCenter; GetScale = getScale; SetScale = setScale; Save = save; SetEditing = setEditing;
 		this.reset = reset;
@@ -67,9 +76,42 @@ internal sealed class ExternalUiLayoutAdapter
 		if (CanScale) { try { SetScale(Math.Clamp(scale, .5f, 2f)); } catch { } }
 	}
 
+	// Some mods own position and size in their own config but have no zoom setting.
+	// Save their native dimensions, then reapply the launcher's profile zoom.
+	private ExternalUiElementScale nativeSizing;
+	internal void BindScalableNativeElement(Func<UIElement> element)
+	{
+		NativeElement = element;
+		nativeSizing = new();
+		GetScale = () => ExternalUiLayoutRegistry.Layout(Id)?.Scale ?? 1f;
+		SetScale = scale => {
+			var draft = MobileMenuSystem.InterfaceLayoutDraft;
+			if (draft == null) return;
+			if (scale == 1f) draft.ExternalElements?.Remove(Id);
+			else (draft.ExternalElements ??= new(StringComparer.Ordinal))[Id] = new MobileInterfaceRegionLayout { CenterX = .5f, CenterY = .5f, Scale = scale };
+			ApplyNativeScale();
+		};
+		var saveNative = Save;
+		Save = () => {
+			nativeSizing.Restore();
+			try { saveNative(); }
+			finally { ApplyNativeScale(); }
+		};
+	}
+
+	internal void ApplyNativeScale()
+	{
+		if (nativeSizing == null) return;
+		var element = NativeElement();
+		if (element?.Parent == null || MobileJoystickConfig.Instance?.EnableMobileControls != true) nativeSizing.Restore();
+		else nativeSizing.Set(element, Scale);
+	}
+
+	internal void ClearNativeScale() => nativeSizing?.Restore();
+
 	internal void RestoreDefault()
 	{
-		if (reset != null) { reset(); return; }
+		if (reset != null) { if (nativeSizing != null) Resize(1f); reset(); return; }
 		Move(DefaultCenter);
 		Resize(DefaultScale);
 	}
@@ -88,14 +130,42 @@ internal static class ExternalUiLayoutRegistry
 	internal static IEnumerable<ExternalUiLayoutAdapter> Registered => adapters.Values;
 
 	internal static bool Register(string id, string nameKey, Func<bool> isVisible, Func<Rectangle> getBounds,
-		Action<Vector2> setCenter, Func<float> getScale, Action<float> setScale, Action save, Action<bool> setEditing, Action reset = null)
+		Action<Vector2> setCenter, Func<float> getScale, Action<float> setScale, Action save, Action<bool> setEditing, Action reset = null,
+		bool usesProfile = false, string displayName = null)
 	{
-		if (string.IsNullOrWhiteSpace(id) || id.Length > 128 || string.IsNullOrWhiteSpace(nameKey) || nameKey.Length > 128
+		if (string.IsNullOrWhiteSpace(id) || id.Length > 1024 || string.IsNullOrWhiteSpace(nameKey) || nameKey.Length > 128
 			|| isVisible == null || getBounds == null || setCenter == null || save == null
 			|| (getScale == null) != (setScale == null) || adapters.ContainsKey(id)) return false;
-		var adapter = new ExternalUiLayoutAdapter(id, nameKey, isVisible, getBounds, setCenter, getScale, setScale, save, setEditing, reset);
+		var adapter = new ExternalUiLayoutAdapter(id, nameKey, isVisible, getBounds, setCenter, getScale, setScale, save, setEditing, reset, usesProfile, displayName);
 		adapters.Add(id, adapter);
 		return true;
+	}
+
+	internal static MobileInterfaceRegionLayout Layout(string id)
+	{
+		var profile = MobileMenuSystem.InterfaceLayoutDraft ?? MobileJoystickConfig.Instance?.InterfaceLayout;
+		return profile?.ExternalElements?.TryGetValue(id, out var layout) == true ? layout : null;
+	}
+
+	internal static bool RegisterProfile(string id, string nameKey, Func<bool> visible, Func<Rectangle> bounds,
+		Action apply, bool canScale, string displayName = null)
+	{
+		void Place(Vector2 center, float scale) {
+			var draft = MobileMenuSystem.InterfaceLayoutDraft;
+			if (draft == null || PlayerInput.RealScreenWidth <= 0 || PlayerInput.RealScreenHeight <= 0) return;
+			(draft.ExternalElements ??= new(StringComparer.Ordinal))[id] = new MobileInterfaceRegionLayout {
+				CenterX = Math.Clamp(center.X / PlayerInput.RealScreenWidth, 0f, 1f),
+				CenterY = Math.Clamp(center.Y / PlayerInput.RealScreenHeight, 0f, 1f), Scale = scale
+			};
+			apply();
+		}
+		void Reset() {
+			MobileMenuSystem.InterfaceLayoutDraft?.ExternalElements?.Remove(id);
+			apply();
+		}
+		return Register(id, nameKey, visible, bounds, center => Place(center, Layout(id)?.Scale ?? 1f),
+			canScale ? () => Layout(id)?.Scale ?? 1f : null, canScale ? scale => Place(bounds().Center.ToVector2(), scale) : null,
+			() => { }, null, Reset, usesProfile: true, displayName: displayName);
 	}
 
 	internal static ExternalUiLayoutAdapter Find(string id)
@@ -108,5 +178,18 @@ internal static class ExternalUiLayoutRegistry
 		}
 	}
 
-	internal static void Clear() => adapters.Clear();
+	internal static void ApplyNativeScales()
+	{
+		foreach (var adapter in adapters.Values) adapter.ApplyNativeScale();
+	}
+
+	internal static void Remove(string id)
+	{
+		if (adapters.Remove(id, out var adapter)) adapter.ClearNativeScale();
+	}
+	internal static void Clear()
+	{
+		foreach (var adapter in adapters.Values) adapter.ClearNativeScale();
+		adapters.Clear();
+	}
 }

@@ -57,7 +57,7 @@ internal data class StoreTask(
 private val methods =
     setOf("download", "store.steam.download", "store.gog.download", "workshop.download")
 private val statuses = setOf("queued", "running", "paused", "cancelled", "failed", "completed")
-private const val TASK_LIMIT = 200
+private const val TASK_HISTORY_LIMIT = 200
 
 internal class StoreDownloads(private val prefs: SharedPreferences, private val ui: LauncherUi) {
     val tasks = mutableStateListOf<StoreTask>()
@@ -70,13 +70,10 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
 
     init {
         val saved = runCatching { JSONArray(prefs.getString("tasks", "[]")) }.getOrNull()
-        for (entry in saved.objects().take(TASK_LIMIT)) {
-            val task = parseTask(entry) ?: continue
-            if (tasks.none { it.id == task.id }) {
-                tasks.add(task)
-                sequence = maxOf(sequence, task.id)
-            }
-        }
+        val restored = saved.objects().mapNotNull(::parseTask).distinctBy { it.id }
+        sequence = restored.maxOfOrNull { it.id } ?: 0L
+        tasks.addAll(restored)
+        trimHistory()
     }
 
     private fun parseTask(entry: JSONObject): StoreTask? {
@@ -120,27 +117,33 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
 
     fun importLegacy(records: List<JSONObject>) {
         val current = tasks.toList()
-        val old =
-            records
-                .mapNotNull(::parseTask)
-                .distinctBy { it.id }
-                .takeLast((TASK_LIMIT - current.size).coerceAtLeast(0))
+        val old = records.mapNotNull(::parseTask).distinctBy { it.id }
+        val currentIds = current.mapTo(hashSetOf()) { it.id }
         sequence = maxOf(sequence, old.maxOfOrNull { it.id } ?: 0L)
         val merged =
             old.map {
-                if (current.any { task -> task.id == it.id }) it.copy(id = ++sequence) else it
+                if (it.id in currentIds) it.copy(id = ++sequence) else it
             } + current
         tasks.clear()
         tasks.addAll(merged)
-        prefs
-            .edit()
-            .putString("tasks", JSONArray(tasks.map(StoreTask::save)).toString())
-            .putBoolean("legacyImported", true)
-            .apply()
+        save(importedLegacy = true)
     }
 
-    private fun save() {
-        prefs.edit().putString("tasks", JSONArray(tasks.map(StoreTask::save)).toString()).apply()
+    private fun trimHistory() {
+        if (tasks.size <= TASK_HISTORY_LIMIT) return
+        val history = tasks.filter { !it.active && it.status != "paused" }
+        if (history.size > TASK_HISTORY_LIMIT) {
+            val expired = history.take(history.size - TASK_HISTORY_LIMIT).toHashSet()
+            tasks.removeAll(expired)
+            if (expired.any { it.id == focused }) focused = null
+        }
+    }
+
+    private fun save(importedLegacy: Boolean = false) {
+        trimHistory()
+        val editor = prefs.edit().putString("tasks", JSONArray(tasks.map(StoreTask::save)).toString())
+        if (importedLegacy) editor.putBoolean("legacyImported", true)
+        editor.apply()
     }
 
     private fun replace(task: StoreTask) {
@@ -178,7 +181,7 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
             if (show) focused = it.id
             return
         }
-        if (tasks.size >= TASK_LIMIT) {
+        if (tasks.size >= TASK_HISTORY_LIMIT) {
             val oldest = tasks.indexOfFirst { !it.active && it.status != "paused" }
             if (oldest < 0) {
                 ui.notify(ui.t("下载任务列表已满，请先完成或取消任务。"))
@@ -198,6 +201,29 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
         tasks.add(task)
         save()
         if (show) focused = task.id
+    }
+
+    fun enqueueModUpdates(updates: List<Pair<String, JSONObject>>) {
+        val instance = ui.state.optString("activeInstance")
+        val batchIds = hashSetOf<Pair<Int, String>>()
+        val pending = updates.mapNotNull { (title, args) ->
+            val key = args.getInt("appId") to args.getString("id")
+            if (matching("workshop.download", args) != null || !batchIds.add(key)) {
+                return@mapNotNull null
+            }
+            StoreTask(
+                ++sequence,
+                "workshop.download",
+                JSONObject(args.toString()),
+                title,
+                "tModLoader 创意工坊",
+                instance,
+            )
+        }
+        if (pending.isNotEmpty()) {
+            tasks.addAll(pending)
+            save()
+        }
     }
 
     fun retry(task: StoreTask) {
@@ -392,6 +418,7 @@ private fun enqueueDependency(queue: StoreDownloads, dep: JSONObject) {
     queue.enqueue("workshop.download", args, dep.optString("title", name), "tModLoader 创意工坊")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StoreDownloadsPage(ui: LauncherUi) {
     val queue = LocalStoreDownloads.current
@@ -426,6 +453,18 @@ internal fun StoreDownloadsPage(ui: LauncherUi) {
                     )
                     if (tasks.any { !it.active })
                         StoreAction(onClick = { confirmClear = true }) { Text(ui.t("删除所有记录")) }
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Text(ui.t("渲染器插件（ARM64）"), style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (name in listOf("GL4ES", "DXVK", "ANGLE", "MobileGL", "MobileGlues")) {
+                            TextButton(onClick = {
+                                ui.open("https://github.com/FireworkSky/tML-Pocket-Renderers/releases/latest/download/tml-${name.lowercase()}-arm64.apk")
+                            }) { Text(name) }
+                        }
+                    }
                 }
             }
             if (tasks.isEmpty())

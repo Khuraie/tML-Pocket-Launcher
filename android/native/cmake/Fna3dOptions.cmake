@@ -1,6 +1,24 @@
 set(BUILD_SDL3 ON CACHE BOOL "" FORCE)
 set(TRACING_SUPPORT OFF CACHE BOOL "" FORCE)
-set(BUILD_DXVK_NATIVE OFF CACHE BOOL "" FORCE)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(BUILD_DXVK_NATIVE ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(dxvk_native_headers
+        URL https://codeload.github.com/doitsujin/dxvk/tar.gz/b650faef2604bbb55c769ed5cb0dbff9a5e449fb
+        URL_HASH SHA256=f129f119d0fb67d441e80b6d0b599ee0e90be869fbc3cadcf9de74eacc480774
+        SOURCE_SUBDIR include/native/windows
+    )
+    FetchContent_Declare(mingw_directx_headers
+        URL https://codeload.github.com/Joshua-Ashton/mingw-directx-headers/tar.gz/9df86f2341616ef1888ae59919feaa6d4fad693d
+        URL_HASH SHA256=9c1b8bbfd2d6c758fac4d93c2808a46bc1eee429fe656b4f21b29e02615aa8aa
+    )
+    FetchContent_MakeAvailable(dxvk_native_headers mingw_directx_headers)
+    set(DXVK_NATIVE_INCLUDE_DIRS
+        "${dxvk_native_headers_SOURCE_DIR}/include/native/windows"
+        "${mingw_directx_headers_SOURCE_DIR}"
+    )
+else()
+    set(BUILD_DXVK_NATIVE OFF CACHE BOOL "" FORCE)
+endif()
 
 set(SDL3_INCLUDE_DIRS "${SDL3_SOURCE_DIR}/include")
 set(SDL3_LIBRARIES SDL3-shared)
@@ -19,7 +37,9 @@ set(gles_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-android-gles.patch")
 set(astc_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-astc.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${fna_patch}" "${fna_perf_patch}" "${fna_texture_patch}" "${fna_vulkan_astc_patch}" "${fna_perf_wave2_patch}" "${gles_patch}" "${astc_patch}")
 get_target_property(fna_sources FNA3D SOURCES)
-foreach(source src/FNA3D.c src/FNA3D_Driver_SDL.c src/FNA3D_Driver_OpenGL.c)
+set(dxvk_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-android-dxvk.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dxvk_patch}")
+foreach(source src/FNA3D_Driver_D3D11.c src/FNA3D.c src/FNA3D_Driver_SDL.c src/FNA3D_Driver_OpenGL.c)
     configure_file("${LIBS_DIR}/FNA3D/${source}" "${fna_overlay}/${source}" COPYONLY)
     list(REMOVE_ITEM fna_sources "${source}")
     list(APPEND fna_sources "${fna_overlay}/${source}")
@@ -35,7 +55,7 @@ list(REMOVE_ITEM mojo_sources "${mojo_source}")
 list(APPEND mojo_sources "${fna_overlay}/${mojo_source}")
 set_property(TARGET mojoshader PROPERTY SOURCES "${mojo_sources}")
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${fna_patch}" "${gles_patch}" "${astc_patch}"
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${fna_patch}" "${gles_patch}" "${astc_patch}" "${dxvk_patch}"
     WORKING_DIRECTORY "${fna_overlay}"
     COMMAND_ERROR_IS_FATAL ANY
 )

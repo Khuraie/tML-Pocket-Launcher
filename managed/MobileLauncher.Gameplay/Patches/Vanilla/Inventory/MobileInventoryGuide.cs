@@ -48,7 +48,6 @@ public partial class MobileInventorySystem
 		Main.InGuideCraftMenu = false;
 		Main.LocalPlayer.dropItemCheck();
 		CancelInventoryGesture();
-		MobileInventoryNative.ResetCrafting();
 		Recipe.FindRecipes();
 	}
 
@@ -70,7 +69,6 @@ public partial class MobileInventorySystem
 		Main.guideItem = guideQuery ? guideSlot[0] : new Item();
 		recipeStart = 0;
 		selectedRecipe = -1;
-		MobileInventoryNative.ResetCrafting();
 		Recipe.FindRecipes();
 	}
 

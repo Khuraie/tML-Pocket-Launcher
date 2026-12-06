@@ -21,16 +21,21 @@ import app.com.tmlpocket.R
 
 @Composable
 internal fun LibraryModToolbar(ui: LauncherUi, query: String, change: (String) -> Unit, filter: String, setFilter: (String) -> Unit,
-    sort: String, setSort: (String) -> Unit, checking: Boolean, canCheck: Boolean, check: () -> Unit, canManage: Boolean, manage: (Boolean) -> Unit) {
+    sort: String, setSort: (String) -> Unit, updateLabel: String, canUpdate: Boolean, update: () -> Unit, canManage: Boolean, manage: (Boolean) -> Unit) {
     LibraryManagementToolbar(ui, false, query, change, ui.t("搜索名称或作者")) { compact ->
         LibraryFilter(ui, filter, listOf("all" to "全部", "on" to "已启用", "off" to "已停用"), setFilter,
             Modifier.weight(1f), shortLabel = if (compact && filter != "all") ui.t(if (filter == "on") "启用" else "停用") else null, compact = compact)
         LibraryFilter(ui, sort, listOf("name" to "按名称排序", "size" to "按大小排序", "enabled" to "已启用优先", "updated" to "最近变更优先"), setSort,
             Modifier.weight(if (compact) 1f else 1.6f), shortLabel = if (compact) ui.t("排序") else null, compact = compact)
-        val checkLabel = ui.t(if (checking) "正在检查" else "检查更新")
-        LibrarySurfaceButton(if (compact) ui.t(if (checking) "…" else "更新") else checkLabel,
-            enabled = canCheck && !checking, onClick = check,
-            modifier = Modifier.weight(1.2f).height(44.dp).semantics { contentDescription = checkLabel }, compact = true)
+        val label = ui.t(updateLabel)
+        val shortLabel = when (updateLabel) {
+            "正在检查" -> "…"
+            "检查更新" -> ui.t("更新")
+            else -> label
+        }
+        LibrarySurfaceButton(if (compact) shortLabel else label, enabled = canUpdate, onClick = update,
+            modifier = Modifier.weight(if (compact && updateLabel == "一键更新") 1.65f else 1.2f)
+                .height(44.dp).semantics { contentDescription = label }, compact = true)
         listOf(true, false).forEach { enabled ->
             val label = ui.t(if (enabled) "一键启用" else "一键停用")
             LibrarySurfaceButton(if (compact) ui.t(if (enabled) "启用" else "停用") else label, enabled = canManage,

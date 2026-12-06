@@ -44,7 +44,7 @@ import app.com.tmlpocket.feature.launcher.ui.LauncherTheme
 
 /** Modal UI is attached on demand. SDL retains its own surface, focus and rendering loop. */
 internal class GameOverlay(
-    private val activity: GameActivity,
+    private val activity: GameHostActivity,
     private val version: String,
     initialHistory: List<String>,
 ) : AbstractComposeView(activity) {

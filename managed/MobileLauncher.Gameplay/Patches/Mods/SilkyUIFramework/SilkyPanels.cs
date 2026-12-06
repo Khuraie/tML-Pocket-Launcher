@@ -14,6 +14,8 @@ public sealed partial class MobileExternalUiSystem
 {
 	private static List<(object Ui, float Scale, string Name)> visibleSilkyPanels = new(), drawingSilkyPanels = new();
 	private static Type silkyLayerType, silkyChildrenOwnerType, silkyBoundsOwnerType;
+	private static readonly List<ExternalUiBounds> drawnSilkyBounds = new();
+	private static readonly Dictionary<Type, string> silkyOwners = new();
 	private static Func<object, Vector2, object> silkyGetElement;
 	private static Func<object, object> silkyUi, silkyRoot;
 	private static Func<object, bool> silkyEnabled, silkyInteractable, silkyIgnoresMouse, silkyDisablesMouse;
@@ -84,34 +86,62 @@ public sealed partial class MobileExternalUiSystem
 			silkyInteractable = CompilePropertyGetter<bool>(rootType?.GetProperty("IsInteractable"));
 			// The framework's public HitTest also changes Terraria's global zoom.
 			silkyGetElement = CompileOneArgMethod<Vector2, object>(rootType?.GetMethod("GetElementAt", [typeof(Vector2)]));
+			LoadSilkyLayout(silky, uiProp?.PropertyType, rootType);
 		}
 	}
 
 	private static void UnloadSilkyPanels()
 	{
+		UnloadSilkyLayout();
 		silkyLayerType = null;
+		silkyOwners.Clear();
+		drawnSilkyBounds.Clear();
 		silkyGetElement = null;
 		silkyUi = silkyRoot = null;
 		silkyEnabled = silkyInteractable = null;
 		FindSilkyBounds(null);
 	}
 
+	internal static string SilkyLayerModName(GameInterfaceLayer layer)
+	{
+		if (silkyLayerType?.IsInstanceOfType(layer) != true || silkyUi?.Invoke(layer) is not { } ui || silkyRoot?.Invoke(ui) is not { } root) return null;
+		Type type = root.GetType();
+		if (silkyOwners.TryGetValue(type, out string owner)) return owner;
+		foreach (var mod in ModLoader.Mods) {
+			if (mod.Code != type.Assembly || mod.Name == "SilkyUIFramework") continue;
+			owner = mod.Name;
+			break;
+		}
+		return silkyOwners[type] = owner;
+	}
+
 	private static void RecordSilkyLayer(GameInterfaceLayer layer)
 	{
-		if (drawingUiLayer != null && silkyLayerType?.IsInstanceOfType(layer) == true && silkyUi?.Invoke(layer) is object ui)
-			drawingSilkyPanels.Add((ui, Main.UIScale, layer.Name));
+		if (drawingUiLayer == null || silkyLayerType?.IsInstanceOfType(layer) != true || silkyUi?.Invoke(layer) is not { } ui) return;
+		if (drawingSilkyPanels.Count == 0) drawnSilkyBounds.Clear();
+		drawingSilkyPanels.Add((ui, Main.UIScale, layer.Name));
+		object root = silkyRoot?.Invoke(ui);
+		if (root == null || silkyEnabled?.Invoke(root) != true) return;
+		var screen = new Rectangle(0, 0, Terraria.GameInput.PlayerInput.RealScreenWidth, Terraria.GameInput.PlayerInput.RealScreenHeight);
+		string owner = SilkyLayerModName(layer);
+		var panel = ObserveSilkyLayout(ui, root, owner, layer.Name, screen);
+		if (panel != null) MobileSpriteLayerLayout.PreferElementAdapter();
+		if (silkyInteractable?.Invoke(root) != true || silkyDisablesMouse?.Invoke(root) == true) return;
+		var transform = panel?.Transform() ?? LegacyUiTransform.Identity;
+		var box = silkyBoundsRect?.Invoke(root) ?? default;
+		var native = ScreenBounds(box.X, box.Y, box.Z, box.W, Main.UIScale);
+		if (!CoversViewport(native, screen) && silkyIgnoresMouse?.Invoke(root) != true)
+			AddBounds(drawnSilkyBounds, layer.Name, SilkyScreenBounds(box, transform), screen, modName: owner);
+		CollectSilkyChildren(drawnSilkyBounds, root, layer.Name, Main.UIScale, screen, owner, transform);
 	}
 
 	private static void CollectSilkyBounds(List<ExternalUiBounds> result, Rectangle screen)
 	{
-		foreach (var (ui, scale, name) in drawingSilkyPanels) {
-			object root = silkyRoot?.Invoke(ui);
-			if (root != null && silkyEnabled?.Invoke(root) == true && silkyInteractable?.Invoke(root) == true)
-				CollectSilkyChildren(result, root, name, scale, screen);
-		}
+		if (drawingSilkyPanels.Count == 0) return;
+		foreach (var panel in drawnSilkyBounds) AddBounds(result, panel.Name, panel.Bounds, screen, modName: panel.ModName);
 	}
 
-	private static void CollectSilkyChildren(List<ExternalUiBounds> result, object root, string name, float scale, Rectangle screen)
+	private static void CollectSilkyChildren(List<ExternalUiBounds> result, object root, string name, float scale, Rectangle screen, string modName, LegacyUiTransform transform)
 	{
 		if (silkyChildrenOwnerType?.IsInstanceOfType(root) != true || silkyChildren?.Invoke(root) is not IEnumerable children)
 			return;
@@ -122,8 +152,8 @@ public sealed partial class MobileExternalUiSystem
 			Vector4 box = silkyBoundsRect(child);
 			Rectangle bounds = ScreenBounds(box.X, box.Y, box.Z, box.W, scale);
 			if (CoversViewport(bounds, screen) || silkyIgnoresMouse?.Invoke(child) == true)
-				CollectSilkyChildren(result, child, name, scale, screen);
-			else AddBounds(result, name, bounds, screen);
+				CollectSilkyChildren(result, child, name, scale, screen, modName, transform);
+			else AddBounds(result, name, SilkyScreenBounds(box, transform), screen, modName: modName);
 		}
 	}
 
@@ -132,7 +162,7 @@ public sealed partial class MobileExternalUiSystem
 		foreach (var (ui, scale, _) in panels) {
 			object root = silkyRoot?.Invoke(ui);
 			if (root != null && silkyEnabled?.Invoke(root) == true && silkyInteractable?.Invoke(root) == true
-				&& silkyGetElement?.Invoke(root, point / scale) is object hit && !ReferenceEquals(root, hit)) {
+				&& silkyGetElement?.Invoke(root, SilkyLocalPoint(ui, point / scale)) is object hit) {
 				if (silkyIgnoresMouse?.Invoke(hit) == true || silkyDisablesMouse?.Invoke(hit) == true) continue;
 				if (silkyBoundsRect != null && silkyBoundsOwnerType?.IsInstanceOfType(hit) == true) {
 					Vector4 box = silkyBoundsRect(hit);

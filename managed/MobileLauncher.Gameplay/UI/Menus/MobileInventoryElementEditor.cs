@@ -82,7 +82,7 @@ public partial class MobileMenuSystem
 		}
 		if (Button(0, 98, T(inventoryGroupMode ? "InventoryEditGroups" : "InventoryEditElements") + " ⇄")) {
 			inventoryGroupMode = !inventoryGroupMode;
-			interfaceRegionDragging = interfaceRegionSizing = interfaceScaleDragging = false;
+			interfaceRegionDragging = interfaceRegionSizing = false;
 			return true;
 		}
 		if (Button(104, 143, InventoryPageLabel(elementPageIndex) + " ›")) {

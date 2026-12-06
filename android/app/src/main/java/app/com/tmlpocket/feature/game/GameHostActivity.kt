@@ -1,0 +1,928 @@
+package app.com.tmlpocket.feature.game
+
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.hardware.input.InputManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
+import android.os.Process
+import android.text.TextUtils
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.InputDevice
+import android.content.res.Configuration
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import app.com.tmlpocket.R
+import app.com.tmlpocket.core.platform.AndroidBridge
+import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.runtime.GameRuntime
+import app.com.tmlpocket.feature.launcher.LauncherSettings
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
+import kotlin.math.roundToInt
+import org.libsdl.app.SDL
+import android.view.SurfaceView
+
+/** Owns the SDL process; installation and downloads stay in the launcher Activity. */
+abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
+    private external fun nativeSetHardwareInput(active: Boolean)
+    private var hardwareDeviceId: Int? = null
+
+    private fun selectHardwareDevice(id: Int?) {
+        if (!bridgeAttached || id == hardwareDeviceId) return
+        hardwareDeviceId = id
+        nativeSetHardwareInput(id != null)
+    }
+
+    override fun onInputDeviceAdded(id: Int) = Unit
+    override fun onInputDeviceRemoved(id: Int) {
+        if (hardwareDeviceId == id) selectHardwareDevice(null)
+    }
+    override fun onInputDeviceChanged(id: Int) {
+        if (hardwareDeviceId == id) selectHardwareDevice(null)
+    }
+
+    private fun observePointer(event: MotionEvent) {
+        if (!activityResumed || !hasWindowFocus() || event.pointerCount == 0) return
+        val tool = event.getToolType(0)
+        if (tool == MotionEvent.TOOL_TYPE_FINGER && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            selectHardwareDevice(null)
+        } else if (event.isFromSource(InputDevice.SOURCE_MOUSE) && tool == MotionEvent.TOOL_TYPE_MOUSE &&
+            event.device?.let { !it.isVirtual && it.supportsSource(InputDevice.SOURCE_MOUSE) } == true &&
+            event.actionMasked in mouseActions) {
+            selectHardwareDevice(event.deviceId)
+        }
+    }
+
+    private val mouseActions = setOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE,
+        MotionEvent.ACTION_SCROLL, MotionEvent.ACTION_BUTTON_PRESS)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        observePointer(event)
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+
+    protected abstract val usesSdl2: Boolean
+    protected abstract fun sdlSurface(): SurfaceView?
+    protected abstract fun sdlLoadFailed(): Boolean
+    protected abstract fun sdlEditorFocused(): Boolean
+    protected abstract fun sdlKeyboardShown(): Boolean
+    protected abstract fun clearSdlKeyboardShown()
+    protected abstract fun hideSdlIme()
+    protected abstract fun showSdlIme(): Boolean
+    protected abstract fun sdlHasFocus(): Boolean
+    protected abstract fun clearSdlFocus()
+    protected abstract fun setSdlTouchMouse(enabled: Boolean)
+    protected abstract fun releaseSdlTouchMouse()
+    protected abstract fun isSdlJoystick(device: Int): Boolean
+    protected open fun sdlOnCreate(savedInstanceState: Bundle?) = super.onCreate(savedInstanceState)
+    protected open fun sdlOnPause() = super.onPause()
+    protected open fun sdlOnResume() = super.onResume()
+    protected open fun sdlOnStop() = super.onStop()
+    protected open fun sdlOnStart() = super.onStart()
+    protected open fun sdlOnWindowFocusChanged(hasFocus: Boolean) = super.onWindowFocusChanged(hasFocus)
+    protected open fun sdlOnDestroy() = super.onDestroy()
+    protected open fun sdlDispatchKeyEvent(event: KeyEvent) = super.dispatchKeyEvent(event)
+
+    // SDL is a platform Activity. Its error callback can create Compose content inside super.onCreate.
+    private val viewOwners = object : SavedStateRegistryOwner {
+        override val lifecycle = LifecycleRegistry(this)
+        val controller = SavedStateRegistryController.create(this)
+        override val savedStateRegistry get() = controller.savedStateRegistry
+    }
+
+    internal val inlineName = InlineControlName(this)
+    internal fun openControlName(id: Int, options: org.json.JSONObject) {
+        if (!isFinishing && !isDestroyed) inlineName.open(id, options, sdlSurface() ?: return)
+    }
+    private var overlay: GameOverlay? = null
+    private var toolsOverlay: GameToolsOverlay? = null
+    private var startupView: View? = null
+    private var startupStatusText: TextView? = null
+    private var startupProgressBar: ProgressBar? = null
+    private var startupPercentText: TextView? = null
+    private var startupLastPercent = 45
+    private var noticeBanner: GameNoticeView? = null
+    private val hideNoticeBanner = Runnable { noticeBanner?.visibility = View.GONE }
+    private val startupHistory = ArrayDeque<String>()
+    private var failureDismissed: CountDownLatch? = null
+    @Volatile private var latestDetail = ""
+    @Volatile private var startupVisible = true
+    private var crashSession: String? = null
+    @Volatile private var failed = false
+    @Volatile private var userRequestedExit = false
+    private var bridgeAttached = false
+    private var pngSelection: CompletableFuture<Uri?>? = null
+    private var activityResumed = false
+    internal val gameToolsPreferences by lazy { getSharedPreferences("game-tools", Context.MODE_PRIVATE) }
+    private var autoShowGameKeyboard = true
+    internal val isAutoShowGameKeyboardEnabled: Boolean get() = autoShowGameKeyboard
+
+    internal fun setAutoShowGameKeyboardEnabled(enabled: Boolean) {
+        autoShowGameKeyboard = enabled
+        gameToolsPreferences.edit().putBoolean("autoShowKeyboard", enabled).apply()
+        if (!enabled && gameIme == GameIme.REQUESTED) requestGameIme(0)
+    }
+
+    // UI-thread state. A managed Disable can be an acknowledgement of a user dismissal.
+    private enum class GameIme { IDLE, REQUESTED, MANUAL, DISMISSED }
+    private var gameIme = GameIme.IDLE
+    private val gameImeRequested get() = gameIme == GameIme.REQUESTED || gameIme == GameIme.MANUAL
+    private var lastGameImeVisible: Boolean? = null
+    private var highRefreshRateEnabled: Boolean? = null
+    private val editorRejoin = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, request: Intent) {
+            if (isFinishing || failed || !bridgeAttached) return
+            val packId = request.getStringExtra("packId")
+            if (request.getStringExtra("instance") != intent.getStringExtra("instance") ||
+                (packId != null && packId != intent.getStringExtra("packId"))) {
+                setResult(Activity.RESULT_FIRST_USER, LauncherSettings(context).localizedContext().getString(R.string.game_exit_to_switch_layout), null)
+                return
+            }
+            // Give the foreground launcher the existing, validated game intent to reorder.
+            val game = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .putExtra("layoutEditor", request.getIntExtra("layoutEditor", 0))
+            setResult(Activity.RESULT_OK, null, Bundle().apply { putParcelable("game", game); putInt("task", taskId) })
+        }
+    }
+    fun getMainThreadStackSize(): Long = GameRuntime.THREAD_STACK_BYTES
+    @Suppress("DEPRECATION")
+    private val launchProgress by lazy { intent.getParcelableExtra<ResultReceiver>("launchProgress") }
+
+    fun getLibraries() = if (usesSdl2)
+        arrayOf("SDL2_native", "FAudio_sdl2", "FNA3D_sdl2", "theorafile", "main")
+    else arrayOf("SDL3", "SDL2_compat", "FAudio_sdl3", "FNA3D_sdl3", "theorafile", "main")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        crashSession = intent.getStringExtra("crashSession")
+        crashSession?.let { session ->
+            runCatching { GameCrashReports.started(this, session) }
+                .onFailure { Log.e(TAG, "Could not initialize game crash journal", it) }
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
+                if (!userRequestedExit) GameCrashReports.failed(this, session, failure)
+                if (previous != null) previous.uncaughtException(thread, failure)
+                else Process.killProcess(Process.myPid())
+            }
+        }
+        viewOwners.controller.performAttach()
+        viewOwners.controller.performRestore(savedInstanceState)
+        window.decorView.setViewTreeLifecycleOwner(viewOwners)
+        window.decorView.setViewTreeSavedStateRegistryOwner(viewOwners)
+        sdlOnCreate(savedInstanceState)
+        viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                ::handleGameBack,
+            )
+        }
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        enterImmersiveMode()
+        if (sdlLoadFailed()) return
+        // Present a focusable window before Android waits for the first SDL buffer.
+        val gameSurface = checkNotNull(sdlSurface())
+        gameSurface.visibility = View.INVISIBLE
+        gameSurface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGameWindowVisibility() }
+        val launcherSettings = LauncherSettings(this)
+        val preferences = launcherSettings.read()
+        val wantHighRefresh = preferences.optBoolean("highRefreshRate", true).also {
+            highRefreshRateEnabled = it
+        }
+        if (wantHighRefresh) {
+            gameSurface.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: android.view.SurfaceHolder) = requestHighRefresh()
+                override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) = requestHighRefresh()
+                override fun surfaceDestroyed(holder: android.view.SurfaceHolder) = Unit
+            })
+            requestHighRefresh()
+        }
+        autoShowGameKeyboard = gameToolsPreferences.getBoolean("autoShowKeyboard", true)
+        toolsOverlay = GameToolsOverlay(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            val density = resources.displayMetrics.density
+            val padH = (24 * density).roundToInt()
+            val padTop = (10 * density).roundToInt()
+            val danceSize = (156 * density).roundToInt()
+            val barWidth = (300 * density).roundToInt()
+            val spriteSheet = runCatching {
+                android.graphics.BitmapFactory.decodeResource(resources, R.drawable.loading_anime_dance)
+            }.getOrNull()
+            val danceView = object : View(this) {
+                private var frame = 0
+                private val src = Rect()
+                private val dst = Rect()
+                private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+                private val ticker = object : Runnable {
+                    override fun run() {
+                        if (!isAttachedToWindow) return
+                        frame = (frame + 1) % 8
+                        invalidate()
+                        postDelayed(this, 145L)
+                    }
+                }
+                override fun onAttachedToWindow() {
+                    super.onAttachedToWindow()
+                    if (spriteSheet != null) postDelayed(ticker, 145L)
+                }
+                override fun onDetachedFromWindow() {
+                    removeCallbacks(ticker)
+                    super.onDetachedFromWindow()
+                }
+                override fun onDraw(canvas: android.graphics.Canvas) {
+                    val bmp = spriteSheet ?: return
+                    val cw = bmp.width / 4
+                    val ch = bmp.height / 2
+                    val col = frame % 4
+                    val row = frame / 4
+                    src.set(col * cw, row * ch, (col + 1) * cw, (row + 1) * ch)
+                    dst.set(0, 0, width, height)
+                    canvas.drawBitmap(bmp, src, dst, paint)
+                }
+            }
+            val title = TextView(this).apply {
+                text = "TML Pocket Loading..."
+                setTextColor(0xFFF6F7FB.toInt())
+                textSize = 20f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(padH, padTop, padH, padTop)
+            }
+            val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = startupLastPercent
+                progressTintList = android.content.res.ColorStateList.valueOf(0xFFFF8EC7.toInt())
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xFF232A42.toInt())
+            }
+            val percentLabel = TextView(this).apply {
+                text = "$startupLastPercent%"
+                setTextColor(0xFFFFCBE5.toInt())
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(padH, (6 * density).roundToInt(), padH, 0)
+            }
+            val label = TextView(this).apply {
+                setTextColor(0xFFA6B2D1.toInt())
+                textSize = 12f
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(padH, (4 * density).roundToInt(), padH, 0)
+            }
+            val container = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(0xFF0E1322.toInt())
+                addView(danceView, LinearLayout.LayoutParams(danceSize, danceSize))
+                addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(progressBar, LinearLayout.LayoutParams(barWidth, (10 * density).roundToInt()))
+                addView(percentLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            startupProgressBar = progressBar
+            startupPercentText = percentLabel
+            startupStatusText = label
+            startupView = container
+            addContentView(
+                container,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+        }
+        val strings = launcherSettings.localizedContext(preferences)
+        updateStartupStatus(strings.getString(R.string.launch_prepare), 45)
+        AndroidBridge.attach(this)
+        bridgeAttached = true
+        AndroidBridge.setAdpfEnabled(preferences.optBoolean("adpfEnabled", true))
+        getSystemService(InputManager::class.java).registerInputDeviceListener(this, null)
+        AndroidBridge.setStartupLoading(true)
+        DiscordPresence.start(this, intent.getStringExtra("tmlVersion"))
+        val filter = IntentFilter(EDITOR_REJOIN)
+        if (Build.VERSION.SDK_INT >= 33)
+            registerReceiver(editorRejoin, filter, Context.RECEIVER_NOT_EXPORTED)
+        else
+            registerReceiver(editorRejoin, filter, "$packageName.permission.GAME_SESSION", null)
+        queueEditor(intent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.decorView.setOnApplyWindowInsetsListener { view, insets ->
+                if (canUseGameIme()) observeGameIme(insets.isVisible(WindowInsets.Type.ime()))
+                overlay?.updateKeyboardInset(insets.getInsets(WindowInsets.Type.ime()).bottom)
+                view.onApplyWindowInsets(insets)
+            }
+            window.decorView.requestApplyInsets()
+        } else {
+            val frame = Rect()
+            window.decorView.viewTreeObserver.addOnGlobalLayoutListener {
+                val current = overlay
+                if (current != null && current.showingTextPrompt) {
+                    current.getWindowVisibleDisplayFrame(frame)
+                    current.updateKeyboardInset((current.rootView.height - frame.bottom).coerceAtLeast(0))
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (bridgeAttached) queueEditor(intent)
+    }
+
+    private fun queueEditor(source: Intent) {
+        val editor = source.getIntExtra("layoutEditor", 0)
+        if (editor != 0) NativeCoreClr.nativeRequestControlEditor(editor, true)
+    }
+
+    fun loadLibraries() {
+        for (library in getLibraries()) {
+            crashSession?.let { GameCrashReports.stage(this, it, "加载原生组件: $library") }
+            try {
+                Log.i(TAG, "Loading game library $library")
+                SDL.loadLibrary(library, this)
+            } catch (failure: Throwable) {
+                failed = true
+                crashSession?.let { GameCrashReports.failed(this, it, failure) }
+                throw failure
+            }
+        }
+    }
+
+    // Keep the game locked to landscape while allowing 180-degree landscape sensor flips.
+    override fun setRequestedOrientation(requestedOrientation: Int) {
+        super.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+    }
+
+
+
+    // Suppress the on-screen soft IME when a physical hardware keyboard is active so keys/shortcuts stay on SDLSurface.
+    private fun hasActiveHardwareKeyboard(): Boolean =
+        resources.configuration.keyboard == Configuration.KEYBOARD_QWERTY &&
+            resources.configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+
+    private fun canUseGameIme(manual: Boolean = gameIme == GameIme.MANUAL): Boolean =
+        activityResumed && !startupVisible && !failed && overlay?.interactive != true &&
+            !inlineName.active && (manual || !hasActiveHardwareKeyboard())
+
+    // SDL enables text events during window creation, before a game text field is focused.
+    fun shouldShowTextInput(): Boolean = gameImeRequested && canUseGameIme()
+
+    fun shouldHideTextInput(): Boolean =
+        overlay?.interactive != true && !inlineName.active && sdlEditorFocused() &&
+            !gameImeRequested
+
+    fun observeSurfaceTouch(event: MotionEvent) {
+        if (gameIme == GameIme.DISMISSED && event.actionMasked == MotionEvent.ACTION_DOWN &&
+            (!event.isFromSource(InputDevice.SOURCE_MOUSE) || (event.buttonState and MotionEvent.BUTTON_PRIMARY) != 0)) {
+            gameIme = GameIme.IDLE
+        }
+    }
+
+    // Floating keyboards and IME toolbars/popups can steal window focus while the activity stays resumed.
+    fun shouldKeepFocusForTextInput(): Boolean =
+        activityResumed && !startupVisible && !failed && overlay?.interactive != true &&
+            (inlineName.active || sdlKeyboardShown() || shouldShowTextInput())
+
+    internal fun setTouchMouseEnabled(enabled: Boolean) {
+        setSdlTouchMouse(enabled)
+        NativeCoreClr.nativeSetTouchMouseEnabled(enabled)
+    }
+
+    internal fun requestGameIme(request: Int) {
+        if (request == 0) {
+            if (gameImeRequested) {
+                gameIme = GameIme.IDLE
+                Log.i(IME_TAG, "Game IME close requested")
+                hideSdlIme()
+            }
+            return
+        }
+        // 1 enables platform input, 2 starts an automatic session, and 3 is a manual show.
+        val manual = request == IME_REQUEST_MANUAL
+        if (!manual && !autoShowGameKeyboard) return
+        if (!canUseGameIme(manual)) return
+        if (gameImeRequested) {
+            if (manual) gameIme = GameIme.MANUAL
+            return
+        }
+        if (gameIme == GameIme.DISMISSED && request != 2 && !manual) return
+        gameIme = if (manual) GameIme.MANUAL else GameIme.REQUESTED
+        Log.i(IME_TAG, "Game IME show requested ($request)")
+        if (!showSdlIme()) gameIme = GameIme.IDLE
+    }
+
+    private fun observeGameIme(visible: Boolean, back: Boolean = false) {
+        val dismissed = !visible && gameImeRequested &&
+            (back || (lastGameImeVisible == true && sdlEditorFocused()))
+        if (visible == lastGameImeVisible && !dismissed) return
+        lastGameImeVisible = visible
+        if (dismissed) {
+            gameIme = GameIme.DISMISSED
+            Log.i(IME_TAG, "Game IME dismissed by user")
+            clearSdlKeyboardShown()
+            // Release SDL's dummy editor even if the managed code never sends Disable.
+            hideSdlIme()
+        }
+        AndroidBridge.postImeVisibility(visible, dismissed)
+    }
+
+    fun onSoftKeyboardBack() {
+        // On Android 9 and 10 the fullscreen SDL window has no IME visibility insets.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && shouldShowTextInput()) {
+            observeGameIme(false, back = true)
+        }
+    }
+
+    fun updateStartupStatus(detail: String, progressPercent: Int) {
+        if (latestDetail != detail) {
+            latestDetail = detail
+            crashSession?.let { GameCrashReports.stage(this, it, detail) }
+        }
+        if (isFinishing || isDestroyed || !startupVisible) return
+        recordStartupDetail(detail)
+        overlay?.recordDetail(detail)
+        val effectivePercent = if (progressPercent in 0..100) {
+            startupLastPercent = maxOf(startupLastPercent, progressPercent)
+            startupLastPercent
+        } else {
+            -1
+        }
+        startupProgressBar?.progress = startupLastPercent
+        startupPercentText?.text = "$startupLastPercent%"
+        startupStatusText?.text = detail
+        launchProgress?.send(
+            0,
+            Bundle().apply {
+                putString("detail", detail)
+                if (effectivePercent >= 0) putInt("progress", effectivePercent)
+            },
+        )
+    }
+
+    private fun recordStartupDetail(detail: String) {
+        if (startupHistory.lastOrNull() != detail) {
+            startupHistory.addLast(detail.take(8000))
+            if (startupHistory.size > 30) startupHistory.removeFirst()
+        }
+    }
+
+    fun recordStartupStatus(detail: String) {
+        latestDetail = detail
+        crashSession?.let { GameCrashReports.stage(this, it, detail) }
+    }
+
+    fun recordUserExit() {
+        userRequestedExit = true
+        crashSession?.let { GameCrashReports.userExit(this, it) }
+    }
+
+    private fun removeStartupView() {
+        (startupView?.parent as? ViewGroup)?.removeView(startupView)
+        startupView = null
+        startupStatusText = null
+        startupProgressBar = null
+        startupPercentText = null
+    }
+
+    fun hideStartupStatus() {
+        crashSession?.let { GameCrashReports.firstFrame(this, it) }
+        startupVisible = false
+        removeStartupView()
+        if (bridgeAttached) AndroidBridge.setStartupLoading(false)
+        updateGameWindowVisibility()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setTranslucent(false)
+        window.decorView.post { launchProgress?.send(RESULT_FIRST_FRAME, null) }
+    }
+
+    // Move only the SDL surface offscreen while the translucent activity shows launcher progress.
+    fun updateGameWindowVisibility() {
+        val overlayInteractive = overlay?.interactive == true
+        val visible = !startupVisible || failed || overlayInteractive
+        toolsOverlay?.visibility = if (!startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
+        startupView?.visibility = if (startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
+        sdlSurface()?.let { it.translationX = if (visible) 0f else it.width.toFloat() }
+    }
+
+    fun enterImmersiveMode() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+        }
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.apply {
+                hide(WindowInsets.Type.systemBars())
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        viewOwners.controller.performSave(outState)
+    }
+
+    override fun onStart() {
+        sdlOnStart()
+        viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+    }
+
+    override fun onStop() {
+        viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        sdlOnStop()
+    }
+
+    override fun onPause() {
+        viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        inlineName.close()
+        activityResumed = false
+        selectHardwareDevice(null)
+        releaseSdlTouchMouse()
+        if (!sdlLoadFailed() && sdlHasFocus() && !hasWindowFocus()) {
+            clearSdlFocus()
+            if (bridgeAttached) AndroidBridge.postFocus(false)
+        }
+        if (bridgeAttached) {
+            AndroidBridge.onActivityPaused(this)
+            AndroidBridge.postLifecycle(true)
+        }
+        DiscordPresence.hide()
+        sdlOnPause()
+    }
+
+    override fun onResume() {
+        activityResumed = true
+        sdlOnResume()
+        viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        enterImmersiveMode()
+        if (bridgeAttached) {
+            AndroidBridge.onActivityResumed(this)
+            AndroidBridge.postLifecycle(false)
+        }
+        DiscordPresence.show()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        val keepFocusForIme = !hasFocus && shouldKeepFocusForTextInput()
+        if (!hasFocus && !keepFocusForIme) {
+            selectHardwareDevice(null)
+            releaseSdlTouchMouse()
+        }
+        sdlOnWindowFocusChanged(hasFocus)
+        if (startupVisible) Log.i(TAG, "Startup window focus=$hasFocus alpha=${window.attributes.alpha} flags=0x${window.attributes.flags.toString(16)}")
+        if (hasFocus) {
+            if (!sdlLoadFailed()) sdlSurface()?.visibility = View.VISIBLE
+            enterImmersiveMode()
+            val wantHighRefresh = highRefreshRateEnabled ?: LauncherSettings(this).read().optBoolean("highRefreshRate", true).also {
+                highRefreshRateEnabled = it
+            }
+            if (sdlSurface() != null && wantHighRefresh) requestHighRefresh()
+            overlay?.takeIf { it.interactive }?.requestFocus()
+        }
+        if (bridgeAttached && !keepFocusForIme) AndroidBridge.postFocus(hasFocus)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestHighRefresh() {
+        runCatching {
+            val display = windowManager.defaultDisplay
+            val current = display.mode
+            val best = display.supportedModes.filter { it.physicalWidth == current.physicalWidth &&
+                it.physicalHeight == current.physicalHeight }.maxByOrNull { it.refreshRate } ?: return
+            val params = window.attributes
+            if (params.preferredDisplayModeId != best.modeId || params.preferredRefreshRate != best.refreshRate) {
+                params.preferredDisplayModeId = best.modeId
+                params.preferredRefreshRate = best.refreshRate
+                window.attributes = params
+            }
+            val surface = sdlSurface()?.holder?.surface ?: return
+            if (surface.isValid && Build.VERSION.SDK_INT >= 31)
+                surface.setFrameRate(best.refreshRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, android.view.Surface.CHANGE_FRAME_RATE_ALWAYS)
+            else if (surface.isValid && Build.VERSION.SDK_INT >= 30)
+                surface.setFrameRate(best.refreshRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            Log.i(TAG, "Game display requested=${best.refreshRate} Hz observed=${display.refreshRate} Hz")
+        }.onFailure { Log.w(TAG, "Game refresh rate request failed", it) }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        observePointer(event)
+        if (startupVisible && !failed && overlay?.interactive != true) return true
+        inlineName.outside(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (activityResumed && hasWindowFocus() && event.action == KeyEvent.ACTION_DOWN &&
+            event.isFromSource(InputDevice.SOURCE_KEYBOARD) && (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) == 0 &&
+            event.device?.let { !it.isVirtual && it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC } == true) {
+            selectHardwareDevice(event.deviceId)
+        }
+        // Android synthesizes KEYCODE_BACK/FORWARD for physical mouse right/side clicks; never treat those as Android Back.
+        val isMouseSource = (event.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+        if (isMouseSource && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_FORWARD)) {
+            return true
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_BACK &&
+            !isSdlJoystick(event.deviceId)) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) handleGameBack()
+            return true
+        }
+        overlay?.takeIf { it.interactive }?.let { return it.dispatchKeyEvent(event) }
+        if (startupVisible && !failed) return true
+        if (inlineName.active) return window.superDispatchKeyEvent(event)
+        if (bridgeAttached) AndroidBridge.postKey(event)
+        return sdlDispatchKeyEvent(event)
+    }
+
+    @Deprecated("Android 13 and later use OnBackInvokedCallback")
+    override fun onBackPressed() = handleGameBack()
+
+    // SDL can ask Android to handle Back explicitly.
+    fun superOnBackPressed() = handleGameBack()
+
+    private fun handleGameBack() {
+        if (inlineName.active) { inlineName.close(); return }
+        if (overlay?.handleBack() == true) return
+        if (toolsOverlay?.closeMenu() == true) return
+        if (bridgeAttached && !startupVisible) AndroidBridge.postBack()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        AndroidBridge.postPermission(
+            requestCode,
+            grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+    }
+
+    fun main() {
+        try {
+            crashSession?.let { GameCrashReports.startGameLog(this, it) }
+            GameRuntime.launch(
+                this,
+                (intent.getStringArrayExtra("launcherArguments") ?: emptyArray()),
+            )
+            if (!userRequestedExit) {
+                check(!startupVisible) { LauncherSettings(this).localizedContext().getString(R.string.game_exit_before_first_frame, latestDetail) }
+            }
+            crashSession?.let { GameCrashReports.normalExit(this, it) }
+        } catch (failure: Throwable) {
+            if (userRequestedExit) {
+                Log.i(TAG, "Ignoring shutdown exception after user-requested game exit", failure)
+                crashSession?.let { GameCrashReports.normalExit(this, it) }
+                return
+            }
+            failed = true
+            crashSession?.let { GameCrashReports.failed(this, it, failure) }
+            Log.e(TAG, "Game launch failed", failure)
+            runCatching {
+                val directory = java.io.File(filesDir, "userdata/Logs").apply { mkdirs() }
+                java.io
+                    .File(directory, "launcher-startup.log")
+                    .appendText("${java.util.Date()}\n${failure.stackTraceToString()}\n")
+            }
+            val dismissed = CountDownLatch(1)
+            val detail = failure.message ?: latestDetail
+            Handler(Looper.getMainLooper()).post {
+                if (isFinishing || isDestroyed) dismissed.countDown()
+                else {
+                    failureDismissed = dismissed
+                    startupVisible = true
+                    ensureOverlay().failed(detail) {
+                        dismissed.countDown()
+                        finish()
+                    }
+                }
+            }
+            try {
+                dismissed.await()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (bridgeAttached) getSystemService(InputManager::class.java).unregisterInputDeviceListener(this)
+        pngSelection?.complete(null)
+        pngSelection = null
+        if (!failed) crashSession?.let { GameCrashReports.normalExit(this, it) }
+        removeStartupView()
+        toolsOverlay?.closeMenu()
+        failureDismissed?.countDown()
+        noticeBanner?.removeCallbacks(hideNoticeBanner)
+        noticeBanner = null
+        overlay?.release()
+        overlay = null
+        if (bridgeAttached) {
+            unregisterReceiver(editorRejoin)
+            AndroidBridge.detach(this)
+        }
+        viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        sdlOnDestroy()
+        // CoreCLR and SDL cannot be initialized twice in this process.
+        DiscordPresence.stop {
+            Handler(Looper.getMainLooper()).postDelayed({ Process.killProcess(Process.myPid()) }, 100)
+        }
+    }
+
+    private fun ensureOverlay(): GameOverlay =
+        overlay ?: GameOverlay(
+            this,
+            intent.getStringExtra("tmlVersion").orEmpty(),
+            startupHistory.toList(),
+        ).also {
+            overlay = it
+            addContentView(it, ViewGroup.LayoutParams(-1, -1))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.decorView.requestApplyInsets()
+            }
+        }
+
+    internal fun releaseOverlayIfIdle() {
+        val current = overlay ?: return
+        if (current.interactive || isFinishing || isDestroyed) return
+        overlay = null
+        current.release()
+        updateGameWindowVisibility()
+    }
+
+    fun showLibraryLoadError(detail: String?) {
+        if (!failed) crashSession?.let { GameCrashReports.failed(this, it, IllegalStateException(detail)) }
+        failed = true
+        ensureOverlay().failed(detail.orEmpty()) { finish() }
+    }
+
+    private var propertySession: String? = null
+
+    internal fun openControlProperties(token: String) {
+        propertySession = token
+        val editor = Intent(this, ControlPropertiesActivity::class.java).putExtra("session", token)
+        try {
+            startActivityForResult(editor, CONTROL_PROPERTIES)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not open control properties", error)
+            propertySession = null
+            NativeCoreClr.nativeEditorCommand("-" + token)
+        }
+    }
+
+    // Called by a managed worker thread. The UI thread only opens and completes the chooser.
+    internal fun pickInventoryPng(buffer: ByteArray): Int {
+        check(Looper.myLooper() != Looper.getMainLooper())
+        val selection = CompletableFuture<Uri?>()
+        runOnUiThread {
+            if (isFinishing || isDestroyed || pngSelection != null) selection.complete(null)
+            else {
+                pngSelection = selection
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/png"
+                    }, INVENTORY_PNG)
+                } catch (e: RuntimeException) {
+                    pngSelection = null
+                    selection.completeExceptionally(e)
+                }
+            }
+        }
+        val uri = selection.get() ?: return 0
+        return contentResolver.openInputStream(uri)?.use { stream ->
+            var size = 0
+            while (size < buffer.size) {
+                val count = stream.read(buffer, size, buffer.size - size)
+                if (count < 0) return@use size
+                size += count
+            }
+            if (stream.read() == -1) size else -2
+        } ?: -1
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == INVENTORY_PNG) {
+            pngSelection?.complete(if (resultCode == RESULT_OK) data?.data else null)
+            pngSelection = null
+            return
+        }
+        if (requestCode != CONTROL_PROPERTIES) return
+        val token = propertySession ?: return
+        propertySession = null
+        val saved = resultCode == RESULT_OK && data?.getStringExtra("session") == token
+        NativeCoreClr.nativeEditorCommand((if (saved) "+" else "-") + token)
+    }
+
+    fun restoreGameFocus() { sdlSurface()?.requestFocus() }
+
+    fun showTextPrompt(title: String, password: Boolean, result: (String?) -> Unit) {
+        if (!isFinishing && !isDestroyed) ensureOverlay().askForText(title, password, result) else result(null)
+    }
+
+    fun showNotice(message: String, long: Boolean) = showGameNotice(message, if (long) 1 else 0, -1, 0, 0)
+
+    fun showGameNotice(message: String, duration: Int, gravity: Int, xOffset: Int, yOffset: Int) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread { showGameNotice(message, duration, gravity, xOffset, yOffset) }
+            return
+        }
+        if (isFinishing || isDestroyed) return
+        val density = resources.displayMetrics.density
+        val dp = { value: Int -> (value * density).roundToInt() }
+        val banner = noticeBanner ?: GameNoticeView(this).apply {
+            visibility = View.GONE
+            noticeBanner = this
+            addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val position = if (gravity < 0) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.getAbsoluteGravity(gravity, banner.layoutDirection)
+        val margin = dp(16)
+        (banner.layoutParams as FrameLayout.LayoutParams).apply {
+            this.gravity = position
+            setMargins(margin, margin, margin, margin)
+        }
+        val horizontal = position and Gravity.HORIZONTAL_GRAVITY_MASK
+        val vertical = position and Gravity.VERTICAL_GRAVITY_MASK
+        banner.translationX = (if (horizontal == Gravity.RIGHT) -xOffset else xOffset).toFloat()
+        banner.translationY = (if (vertical == Gravity.BOTTOM) -yOffset else yOffset).toFloat()
+        banner.removeCallbacks(hideNoticeBanner)
+        banner.message = message
+        banner.visibility = View.VISIBLE
+        banner.requestLayout()
+        banner.postDelayed(hideNoticeBanner, if (duration != 0) 3500L else 2000L)
+    }
+
+    fun messageboxShowMessageBox(
+        flags: Int, title: String?, message: String?, buttonFlags: IntArray, buttonIds: IntArray,
+        buttonTexts: Array<String>, colors: IntArray?,
+    ): Int {
+        if (buttonIds.isEmpty() || buttonIds.size != buttonFlags.size || buttonIds.size != buttonTexts.size ||
+            Looper.myLooper() == Looper.getMainLooper()) return -1
+        val chosen = CountDownLatch(1)
+        var selection = -1
+        runOnUiThread {
+            if (isFinishing || isDestroyed) chosen.countDown()
+            else ensureOverlay().choose(title.orEmpty(), message.orEmpty(), buttonTexts, buttonFlags, colors) { index ->
+                selection = buttonIds.getOrElse(index) { -1 }
+                chosen.countDown()
+            }
+        }
+        return try {
+            chosen.await()
+            selection
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            -1
+        }
+    }
+
+    companion object {
+        private const val CONTROL_PROPERTIES = 16042
+        private const val INVENTORY_PNG = 16043
+        internal const val EDITOR_REJOIN = "app.com.tmlpocket.REJOIN_LAYOUT_EDITOR"
+        const val RESULT_FIRST_FRAME = 1
+        private const val TAG = "tMLPocketCoreClr"
+        private const val IME_TAG = "tMLPocketIme"
+        private const val IME_REQUEST_MANUAL = 3
+    }
+}

@@ -40,13 +40,15 @@ The descriptor must be at `assets/tml-renderer/manifest.json` in the plugin APK.
 
 ## Backend files
 
-The backend field is an allowlisted SDL Android loader name. Every listed backend requires the exact complete file set below; arbitrary library names are rejected.
+The backend field is an allowlisted renderer backend. Every listed backend requires the exact complete file set below; arbitrary library names are rejected.
 
 | Backend | Required asset file names |
 | --- | --- |
 | `gl4es` | `libGL_gl4es.so`, `libEGL_gl4es.so` |
 | `angle` | `libGLESv2_angle.so`, `libEGL_angle.so` |
+| `mobilegl` | `libMobileGL.so` |
 | `mobileglues` | `libmobileglues.so` |
+| `dxvk` | `libdxvk_d3d11.so`, `libdxvk_dxgi.so`, `libvkd3d-utils.so`, `libvkd3d.so`, `libvkd3d-shader.so` |
 
 Put each ABI's native files under `tml-renderer/<abi>/`. The SHA-256 must be the lowercase digest of the exact file bytes. Generate it, for example, with `Get-FileHash -Algorithm SHA256 <file>` in PowerShell. The digest detects damaged or mismatched assets; it does not authenticate the publisher.
 
@@ -78,3 +80,7 @@ You can generate a valid `assets/tml-renderer/manifest.json` with SHA-256 hashes
 ```powershell
 pwsh -File scripts/build/package-renderer-manifest.ps1 -Backend mobileglues -AssetsRoot path/to/plugin/src/main/assets
 ```
+
+## DXVK Native for Android ARM64
+
+Download the standalone DXVK APK from [tML Pocket Renderers releases](https://github.com/FireworkSky/tML-Pocket-Renderers/releases). Install it alongside a launcher built with ARM64 FNA3D D3D11 support. In the SDL3 game rendering settings, select **DXVK Native (D3D11)**. The plugin uses the launcher's SDL2 compatibility library for window presentation and requires a Vulkan 1.3 driver with DXVK's required features. The Vulkan driver selector applies to both SDL GPU and DXVK. Regenerate the descriptor after changing libraries with the manifest script above, using backend `dxvk`.

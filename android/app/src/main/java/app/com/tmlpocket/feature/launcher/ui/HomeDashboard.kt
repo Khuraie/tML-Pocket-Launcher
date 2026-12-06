@@ -141,7 +141,7 @@ internal fun HomeDashboard(ui: LauncherUi,tab: String,narrow: Boolean) {
             val mods = state.optJSONArray("mods").objects()
             val tasks = LocalStoreDownloads.current.tasks.count { it.active }
             Row(Modifier.fillMaxWidth().padding(if (liquidHome) 14.dp else 12.dp),horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf("mods" to "启用模组","controls" to "控制管理","downloads" to "下载任务").forEach { (id,label) ->
+                listOf("mods" to "启用模组","controls" to "控制布局包","downloads" to "下载任务").forEach { (id,label) ->
                     LauncherButton(
                         onClick = { ui.navigate(id) },
                         modifier = Modifier.weight(1f),

@@ -45,7 +45,7 @@ import java.util.Locale;
 /**
     SDL Activity
 */
-public abstract class SDLActivity extends Activity implements View.OnSystemUiVisibilityChangeListener {
+public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHostActivity implements View.OnSystemUiVisibilityChangeListener {
     private static final String TAG = "SDL";
     private static final int SDL_MAJOR_VERSION = 3;
     private static final int SDL_MINOR_VERSION = 2;
@@ -242,25 +242,29 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
      * to invoke native code from the specified shared library.
      * It can be overridden by derived classes.
      */
-    protected void main() {
-        String library = SDLActivity.mSingleton.getMainSharedObject();
-        String function = SDLActivity.mSingleton.getMainFunction();
-        String[] arguments = SDLActivity.mSingleton.getArguments();
 
-        Log.v("SDL", "Running main function " + function + " from library " + library);
-        SDLActivity.nativeRunMain(library, function, arguments);
-        Log.v("SDL", "Finished main function");
-    }
 
     /** Requested stack size in bytes for the thread running main(), or zero for the platform default. */
-    protected long getMainThreadStackSize() {
-        return 0;
-    }
+
 
     /**
      * This method returns the name of the shared object with the application entry point
      * It can be overridden by derived classes.
      */
+    @Override protected boolean getUsesSdl2() { return false; }
+    @Override protected android.view.SurfaceView sdlSurface() { return mSurface; }
+    @Override protected boolean sdlLoadFailed() { return mBrokenLibraries; }
+    @Override protected boolean sdlEditorFocused() { return mTextEdit != null && mTextEdit.isFocused(); }
+    @Override protected boolean sdlKeyboardShown() { return mScreenKeyboardShown; }
+    @Override protected void clearSdlKeyboardShown() { mScreenKeyboardShown = false; }
+    @Override protected void hideSdlIme() { sendCommand(COMMAND_TEXTEDIT_HIDE, null); }
+    @Override protected boolean showSdlIme() { return showTextInput(android.text.InputType.TYPE_CLASS_TEXT, 0, 0, 1, 1); }
+    @Override protected boolean sdlHasFocus() { return mHasFocus; }
+    @Override protected void clearSdlFocus() { mHasFocus = false; nativeFocusChanged(false); }
+    @Override protected void setSdlTouchMouse(boolean enabled) { if (mSurface != null) mSurface.setTouchMouseEnabled(enabled); }
+    @Override protected void releaseSdlTouchMouse() { if (mSurface != null) mSurface.releaseTouchMouse(); }
+    @Override protected boolean isSdlJoystick(int id) { return SDLControllerManager.isDeviceSDLJoystick(id); }
+
     protected String getMainSharedObject() {
         String library;
         String[] libraries = SDLActivity.mSingleton.getLibraries();
@@ -288,23 +292,10 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
      * Also keep in mind that the order the libraries are loaded may matter.
      * @return names of shared libraries to be loaded (e.g. "SDL3", "main").
      */
-    protected String[] getLibraries() {
-        return new String[] {
-            "SDL3",
-            // "SDL3_image",
-            // "SDL3_mixer",
-            // "SDL3_net",
-            // "SDL3_ttf",
-            "main"
-        };
-    }
+
 
     // Load the .so
-    public void loadLibraries() {
-       for (String lib : getLibraries()) {
-          SDL.loadLibrary(lib, this);
-       }
-    }
+
 
     /**
      * This method is called by SDL before starting the native application thread.
@@ -339,12 +330,12 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
 
     // Setup
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
+    protected void sdlOnCreate(Bundle savedInstanceState) {
         Log.v(TAG, "Manufacturer: " + Build.MANUFACTURER);
         Log.v(TAG, "Device: " + Build.DEVICE);
         Log.v(TAG, "Model: " + Build.MODEL);
         Log.v(TAG, "onCreate()");
-        super.onCreate(savedInstanceState);
+        super.sdlOnCreate(savedInstanceState);
 
 
         /* Control activity re-creation */
@@ -509,9 +500,9 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
 
     // Events
     @Override
-    protected void onPause() {
+    protected void sdlOnPause() {
         Log.v(TAG, "onPause()");
-        super.onPause();
+        super.sdlOnPause();
 
         if (mHIDDeviceManager != null) {
             mHIDDeviceManager.setFrozen(true);
@@ -522,9 +513,9 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
     }
 
     @Override
-    protected void onResume() {
+    protected void sdlOnResume() {
         Log.v(TAG, "onResume()");
-        super.onResume();
+        super.sdlOnResume();
 
         if (mHIDDeviceManager != null) {
             mHIDDeviceManager.setFrozen(false);
@@ -535,18 +526,18 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
     }
 
     @Override
-    protected void onStop() {
+    protected void sdlOnStop() {
         Log.v(TAG, "onStop()");
-        super.onStop();
+        super.sdlOnStop();
         if (mHasMultiWindow) {
             pauseNativeThread();
         }
     }
 
     @Override
-    protected void onStart() {
+    protected void sdlOnStart() {
         Log.v(TAG, "onStart()");
-        super.onStart();
+        super.sdlOnStart();
         if (mHasMultiWindow) {
             resumeNativeThread();
         }
@@ -597,13 +588,11 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
     }
 
     /** Allows an embedding game to keep SDL focus when a floating keyboard or IME popup takes window focus. */
-    protected boolean shouldKeepFocusForTextInput() {
-        return false;
-    }
+
 
     @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
+    public void sdlOnWindowFocusChanged(boolean hasFocus) {
+        super.sdlOnWindowFocusChanged(hasFocus);
         Log.v(TAG, "onWindowFocusChanged(): " + hasFocus);
 
         if (SDLActivity.mBrokenLibraries) {
@@ -668,7 +657,7 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
     }
 
     @Override
-    protected void onDestroy() {
+    protected void sdlOnDestroy() {
         Log.v(TAG, "onDestroy()");
 
         if (mHIDDeviceManager != null) {
@@ -679,7 +668,7 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
         SDLAudioManager.release(this);
 
         if (SDLActivity.mBrokenLibraries) {
-           super.onDestroy();
+           super.sdlOnDestroy();
            return;
         }
 
@@ -702,27 +691,10 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
 
         SDLActivity.nativeQuit();
 
-        super.onDestroy();
+        super.sdlOnDestroy();
     }
 
-    @Override
-    public void onBackPressed() {
-        // Check if we want to block the back button in case of mouse right click.
-        //
-        // If we do, the normal hardware back button will no longer work and people have to use home,
-        // but the mouse right click will work.
-        //
-        boolean trapBack = SDLActivity.nativeGetHintBoolean("SDL_ANDROID_TRAP_BACK_BUTTON", false);
-        if (trapBack) {
-            // Exit and let the mouse handler handle this button (if appropriate)
-            return;
-        }
 
-        // Default system back button behavior.
-        if (!isFinishing()) {
-            super.onBackPressed();
-        }
-    }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -779,12 +751,10 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
     }
 
     // Used to access the system back behavior.
-    public void superOnBackPressed() {
-        super.onBackPressed();
-    }
+
 
     @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
+    public boolean sdlDispatchKeyEvent(KeyEvent event) {
 
         if (SDLActivity.mBrokenLibraries) {
            return false;
@@ -801,7 +771,7 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
             return false;
         }
         mDispatchingKeyEvent = true;
-        boolean result = super.dispatchKeyEvent(event);
+        boolean result = super.sdlDispatchKeyEvent(event);
         mDispatchingKeyEvent = false;
         return result;
     }
@@ -980,6 +950,7 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
 
     // Send a message from the SDLMain thread
     protected boolean sendCommand(int command, Object data) {
+        if (command == COMMAND_CHANGE_WINDOW_STYLE) data = 1;
         Message msg = commandHandler.obtainMessage();
         msg.arg1 = command;
         msg.obj = data;
@@ -1396,17 +1367,12 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
     }
 
     /** Allows an embedding game to distinguish text events from a request for the soft keyboard. */
-    protected boolean shouldShowTextInput() {
-        return true;
-    }
+
 
     /** Recheck ownership before a queued hide moves focus back to the surface. */
-    protected boolean shouldHideTextInput() {
-        return true;
-    }
 
-    protected void onSoftKeyboardBack() {
-    }
+
+
 
     static class ShowTextInputTask implements Runnable {
         /*
@@ -1609,13 +1575,12 @@ public abstract class SDLActivity extends Activity implements View.OnSystemUiVis
 
     // Messagebox
 
-    protected abstract void showLibraryLoadError(String detail);
+
 
     /** SDL invokes this method on the calling game thread and expects the selected button ID. */
-    public abstract int messageboxShowMessageBox(int flags, String title, String message,
-            int[] buttonFlags, int[] buttonIds, String[] buttonTexts, int[] colors);
 
-    protected abstract void showGameNotice(String message, int duration, int gravity, int xOffset, int yOffset);
+
+
 
     private final Runnable rehideSystemUi = new Runnable() {
         @Override

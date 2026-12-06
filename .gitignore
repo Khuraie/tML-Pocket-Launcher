@@ -43,3 +43,7 @@ __pycache__/
 *.pfx
 *.pem
 *.credentials.json
+
+# External renderer projects and header checkouts
+/android/renderer-dxvk/
+/android/native/dxvk-headers/

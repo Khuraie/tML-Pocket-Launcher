@@ -142,6 +142,8 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 		if (calamity.Code.GetType("CalamityMod.CalamityUtils")?.GetMethod("IsEnchanted", Flags, null, new[] { typeof(Item) }, null)
 			is { IsStatic: true } isEnchanted && isEnchanted.ReturnType == typeof(bool))
 			isCalamityEnchanted = isEnchanted.CreateDelegate<Func<Item, bool>>();
+		RegisterHorizontalDash(calamity.Code);
+		RegisterOmnidirectionalDash(calamity.Code);
 		RegisterCharger(calamity);
 		RegisterDifficultyLayout(calamity.Code);
 		configType = calamity.Code.GetType("CalamityMod.CalamityClientConfig");
@@ -185,6 +187,7 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 				stealthAlpha = calamity.Code.GetType("CalamityMod.CalPlayer.CalamityPlayer")?.GetField("stealthUIAlpha", Flags);
 			}
 			if (draw != null) hooks.Add(new Hook(draw, (Action<Action<SpriteBatch, Player>, SpriteBatch, Player>)((orig, batch, player) => {
+				MobileSpriteLayerLayout.PreferElementAdapter();
 				if (stealth) DrawStealthMeter(orig, batch, player);
 				else DrawMeter(orig, batch, player);
 				if (layoutEditing) drawnMeters.Add(type);
@@ -219,6 +222,7 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 			return hoverScale * bounds.Width / (MobileCalamityLayout.DifficultyFrameSize * Main.UIScale);
 		})));
 		hooks.Add(new Hook(draw, (Action<Action<SpriteBatch>, SpriteBatch>)((orig, batch) => {
+			MobileSpriteLayerLayout.PreferElementAdapter();
 			bool inventory = Main.playerInventory;
 			int x = Main.mouseX, y = Main.mouseY;
 			bool preview = UseMobileDifficulty && MobileMenuSystem.DrawingModLayout;
@@ -248,7 +252,7 @@ public sealed partial class MobileCalamityUiSystem : MobileSystem
 		ExternalUiLayoutRegistry.Register(DifficultyAdapterId, "CalamityDifficulty",
 			() => UseMobileDifficulty && drewDifficulty, () => DifficultyBounds, center => SetDifficultyLayout(center, DifficultyProfile?.Get(DifficultyRegion).Scale ?? 1f),
 			() => DifficultyProfile?.Get(DifficultyRegion).Scale ?? 1f, scale => SetDifficultyLayout(DifficultyBounds.Center.ToVector2(), scale),
-			() => { }, SetLayoutEditing, () => MobileMenuSystem.InterfaceLayoutDraft?.Reset(DifficultyRegion));
+			() => { }, SetLayoutEditing, () => MobileMenuSystem.InterfaceLayoutDraft?.Reset(DifficultyRegion), usesProfile: true);
 	}
 	private void DrawStealthMeter(Action<SpriteBatch, Player> orig, SpriteBatch batch, Player player)
 	{

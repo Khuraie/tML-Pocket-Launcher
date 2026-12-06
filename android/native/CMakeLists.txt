@@ -24,7 +24,9 @@ set(SDL_VULKAN_PIPELINE_CACHE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulka
 set(SDL_SWAPPY_PACING_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-swappy-pacing.patch")
 set(SDL_SURFACE_LIFETIME_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-surface-lifetime.patch")
 set(SDL_MOBILEGLUES_EGL_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-mobileglues-egl.patch")
+set(SDL_MOBILEGL_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-mobilegl.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${SDL_MOBILEGL_PATCH}"
     "${SDL_PATCH_SCRIPT}"
     "${SDL_VULKAN_PATCH}"
     "${SDL_VULKAN_PIPELINE_CACHE_PATCH}"
@@ -79,6 +81,12 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${SDL_MOBILEGL_PATCH}" -P "${SDL_PATCH_SCRIPT}"
+    WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
 if(CMAKE_HOST_WIN32)
     set(SDL_JNI_CHECK "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/checks/check-sdl-jni.ps1")
     set(SDL_JNI_COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${SDL_JNI_CHECK}" -SdlSourcePath)
@@ -106,6 +114,10 @@ if(NOT SDL_JNI_CHECK_RESULT EQUAL 0)
 endif()
 message(STATUS "SDL source: ${SDL3_SOURCE_DIR}")
 message(STATUS "${SDL_JNI_CHECK_OUTPUT}")
+
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    add_subdirectory(turnip)
+endif()
 
 set(SDL3_INCLUDE_DIRS "${SDL3_SOURCE_DIR}/include")
 set(SDL3_LIBRARIES SDL3-shared)

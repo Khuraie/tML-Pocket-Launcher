@@ -161,6 +161,16 @@ internal object ControlLayoutArchive {
         for (key in listOf("Id", "TextureName", "KeyboardKey", "ModKeybind")) {
             if (!control.isNull(key)) require(control.get(key) is String) { "控件文本无效：$key" }
         }
+        fun validateModKeys(keys: JSONArray) {
+            require((0 until keys.length()).all { keys.get(it) is String }) { "模组按键标识" }
+        }
+        if (!control.isNull("AdditionalModKeybinds")) validateModKeys(control.getJSONArray("AdditionalModKeybinds"))
+        if (!control.isNull("RadialAdditionalModKeybinds")) {
+            val slots = control.getJSONArray("RadialAdditionalModKeybinds")
+            require(slots.length() <= 12) { "轮盘扇区数量无效" }
+            for (i in 0 until slots.length()) if (!slots.isNull(i)) validateModKeys(slots.getJSONArray(i))
+        }
+        if (control.has("HideModKeybindLabel")) require(control.get("HideModKeybindLabel") is Boolean) { "隐藏模组按键文字" }
         for (key in listOf("X", "Y", "Size")) {
             if (control.has(key)) require(control.get(key) is Number) { "控件数值无效：$key" }
         }

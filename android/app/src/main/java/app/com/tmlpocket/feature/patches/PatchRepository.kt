@@ -33,10 +33,9 @@ class PatchRepository(private val directory: File) {
             Builtin("mobile-console", "控制台兼容", "适配 Android 不支持的桌面控制台操作；日志由启动器管理。", "1.0.3"),
             Builtin(
                 "mobile-framerate",
-                "120 FPS 呈现",
+                "游戏帧率上限",
                 "保持 60 Hz 游戏逻辑，提高前台绘制上限；不支持的时序会自动回退。",
-                "0.1.1",
-                false,
+                "0.2.0",
             ),
             Builtin(
                 "mobile-perf",
@@ -58,6 +57,9 @@ class PatchRepository(private val directory: File) {
 
     private fun builtinState(): JSONObject =
         if (builtinSettings.isFile) JSONObject(builtinSettings.readText()) else JSONObject()
+
+    fun legacyFrameRateCap(): Int =
+        if (runCatching { builtinState().optBoolean("mobile-framerate") }.getOrDefault(false)) 120 else 60
 
     fun enabledBuiltinIds(): List<String> {
         val state = builtinState()

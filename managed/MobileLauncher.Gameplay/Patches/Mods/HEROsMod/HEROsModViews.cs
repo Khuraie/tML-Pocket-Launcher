@@ -10,9 +10,10 @@ public sealed partial class MobileExternalUiSystem
 	{
 		if (ModLoader.TryGetMod("HEROsMod", out Mod hero)) {
 			LoadHeroSearchFocus(hero);
+			LoadHeroHotbar(hero);
 			Type master = hero.Code.GetType("HEROsMod.UIKit.MasterView");
 			FieldInfo root = master?.GetField("masterView", Flags);
-			RegisterLegacyView(hero, "HEROsMod.UIKit.UIView", "HerosMod: UI", () => new[] { root?.GetValue(null) });
+			RegisterLegacyView(hero, "HEROsMod.UIKit.UIView", "HerosMod: UI", () => new[] { ("masterView", root?.GetValue(null)) });
 		}
 	}
 }

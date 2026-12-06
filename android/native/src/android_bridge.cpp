@@ -29,6 +29,7 @@ struct QueuedAndroidEvent {
 
 struct BridgeMethods {
     jmethodID open_url = nullptr;
+    jmethodID open_workshop = nullptr;
     jmethodID get_clipboard_text = nullptr;
     jmethodID set_clipboard_text = nullptr;
     jmethodID set_orientation = nullptr;
@@ -431,6 +432,14 @@ extern "C" int tml_pocket_bridge_start_dedicated_server(const char* arguments) {
     return pid;
 }
 
+extern "C" int tml_pocket_bridge_open_workshop() {
+    JNIEnv* env = mobile_launcher_get_env();
+    if (!env) return -1;
+    int result = call_int(env, &BridgeMethods::open_workshop, "openWorkshop", "()I", nullptr);
+    mobile_launcher_detach_current_thread();
+    return result;
+}
+
 extern "C" int tml_pocket_bridge_open_url(const char* url) {
     return call_string_int(&BridgeMethods::open_url, "openUrl", "(Ljava/lang/String;)I", url, 0);
 }
@@ -748,6 +757,28 @@ extern "C" int tml_pocket_bridge_open_control_properties(const char* token) {
     clear_exception(env);
     mobile_launcher_detach_current_thread();
     return delivered;
+}
+
+extern "C" int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int capacity) {
+    if (!buffer || capacity <= 0 || capacity > 128 * 1024) return -1;
+    JNIEnv* env = mobile_launcher_get_env();
+    if (!env) return -1;
+    auto bytes = env->NewByteArray(capacity);
+    int size = -1;
+    if (bytes) {
+        jvalue args[1]{};
+        args[0].l = bytes;
+        size = call_int(env, nullptr, "pickInventoryPng", "([B)I", args);
+        if (size > capacity) size = -1;
+        if (size > 0) env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte*>(buffer));
+        env->DeleteLocalRef(bytes);
+    }
+    if (env->ExceptionCheck()) {
+        clear_exception(env);
+        size = -1;
+    }
+    mobile_launcher_detach_current_thread();
+    return size;
 }
 
 extern "C" JNIEXPORT void JNICALL

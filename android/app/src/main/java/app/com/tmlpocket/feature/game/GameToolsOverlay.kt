@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** The bounded Compose host owns only the floating control's hit area. SDL receives the rest. */
-internal class GameToolsOverlay(private val activity: GameActivity) : FrameLayout(activity) {
+internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameLayout(activity) {
     private val settings = LauncherSettings(activity)
     private val strings = settings.localizedContext()
     private val appearance = settings.read()

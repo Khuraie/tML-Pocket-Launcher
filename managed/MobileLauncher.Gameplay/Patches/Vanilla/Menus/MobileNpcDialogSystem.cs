@@ -50,9 +50,15 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 		ReadPointer();
 	}
 
+	internal static bool ContainsPoint(Vector2 point) => IsTalking && MobileControlsSession.Get<MobileNpcDialogSystem>().panel.Contains(point.ToPoint());
+
+	internal static bool OwnsContact(int id) => id >= 0 && IsTalking && MobileControlsSession.Get<MobileNpcDialogSystem>().touchId == id;
+
+	private static bool AcceptsPress(Vector2 point) => ContainsPoint(point) && !MobileJoystickInput.NpcHudCovers(point);
+
 	private void ReadPointer()
 	{
-		down = MobileTouchInput.ReadUiPointer(ref touchId, ref pointer, out bool cancelled);
+		down = MobileTouchInput.ReadUiPointer(ref touchId, ref pointer, out bool cancelled, AcceptsPress);
 		if (cancelled) { down = previousDown = released = false; pendingAction = -1; return; }
 		released |= !down && previousDown;
 		if (down && !previousDown) pressPosition = pointer;
@@ -119,9 +125,11 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 		if (!IsTalking) return true;
 		BuildLayout();
 		MobileMenuSystem.RecordHudRegion(MobileInterfaceRegion.NpcDialog, panel);
-		Main.LocalPlayer.mouseInterface = true;
-		Main.LocalPlayer.controlUseItem = false;
-		Main.LocalPlayer.controlUseTile = false;
+		if ((down || released) && panel.Contains(pointer.ToPoint()) && !MobileJoystickInput.HasAnyControlTouch) {
+			Main.LocalPlayer.mouseInterface = true;
+			Main.LocalPlayer.controlUseItem = false;
+			Main.LocalPlayer.controlUseTile = false;
+		}
 		Main.spriteBatch.End();
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, raster);
 		try {

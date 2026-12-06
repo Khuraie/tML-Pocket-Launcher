@@ -15,8 +15,8 @@ public sealed partial class MobileExternalUiSystem
 	{
 		internal bool Contains(Vector2 screenPoint) =>
 			ReferenceEquals(Interface.CurrentState, State)
-			&& State.GetElementAt(screenPoint / Scale) is UIElement element && element != State
-			&& !IsViewportContainer(element, State);
+			&& State.GetElementAt(MobileSpriteLayerLayout.NativeScreenPoint(State, screenPoint) / Scale) is UIElement element && element != State
+			&& !IsViewportContainer(element, State, Scale);
 	}
 
 	private static List<DrawnInterface> visibleInterfaces = new();
@@ -45,7 +45,12 @@ public sealed partial class MobileExternalUiSystem
 			On_GameInterfaceLayer.Draw -= DrawInterfaceLayer;
 			On_UIElement.Draw -= RecordDrawnElement;
 		}
+		MobileSpriteLayerLayout.Unload();
+		ClearObservedLayouts();
 		UnbindHeroSearch();
+		UnloadHeroHotbar();
+		cheatSheetClipHook?.Dispose();
+		cheatSheetClipHook = null;
 		UnloadImproveGamePanels();
 		UnloadSilkyPanels();
 		legacyViews.Clear();
@@ -55,6 +60,11 @@ public sealed partial class MobileExternalUiSystem
 
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
+		MobileInventorySystem.UpdateStatsPreview();
+		MobileSpriteLayerLayout.NextFrame();
+		observedFrame++;
+		ApplyLegacyLayouts();
+		ExternalUiLayoutRegistry.ApplyNativeScales();
 		// The inventory draws before most mod panels. It needs the previous
 		// completed frame's hit areas while the current frame is being drawn.
 		(visibleInterfaces, drawingInterfaces) = (drawingInterfaces, visibleInterfaces);
@@ -67,10 +77,11 @@ public sealed partial class MobileExternalUiSystem
 		drawingLegacyBounds.Clear();
 	}
 
-	public override void OnWorldUnload() { ResetForeignTouchScroll(); ClearForeignInterfaces(); }
+	public override void OnWorldUnload() { ResetForeignTouchScroll(); ClearForeignInterfaces(); ClearObservedLayouts(); }
 
 	private static void ClearForeignInterfaces()
 	{
+		ClearLegacyLayouts();
 		foreach (UIState root in magicSearchRoots)
 			root.OnLeftClick -= MagicSearchClicked;
 		magicSearchRoots.Clear();
@@ -85,11 +96,12 @@ public sealed partial class MobileExternalUiSystem
 		drawingLegacyBounds.Clear();
 	}
 
-	private static bool DrewRoot(UIElement root)
+	internal static bool DrewRoot(UIElement root)
 		=> drawingInterfaces.Exists(panel => ReferenceEquals(panel.State, root)) || drawingImprovePanels.Exists(panel => ReferenceEquals(panel.Root, root));
 
 	private static bool DrawInterfaceLayer(On_GameInterfaceLayer.orig_Draw orig, GameInterfaceLayer layer)
 	{
+		if (MobileMenuSystem.ShouldHideModLayer(layer)) return true;
 		// Mods can process clicks during Draw as well as Update. Each background
 		// layer gets read-only mouse input and the inventory visibility of this view.
 		bool passive = MobileMenuSystem.DrawingEditorScene && layer.Name != MobileMenuSystem.EditorLayerName;
@@ -103,9 +115,13 @@ public sealed partial class MobileExternalUiSystem
 		drawingUiLayer = layer.Active && layer.ScaleType == InterfaceScaleType.UI && !Main.gameMenu
 			&& MobileJoystickConfig.Instance?.EnableMobileControls == true ? layer.Name : null;
 		try {
+			using var spriteScope = MobileSpriteLayerLayout.Begin(layer);
+			if (drawingUiLayer != null && (HasSavedLegacyLayer(drawingUiLayer) || HasSavedSilkyLayout(layer)))
+				MobileSpriteLayerLayout.PreferElementAdapter();
 			bool result = orig(layer);
 			if (drawingUiLayer != null) RecordLegacyLayer(layer.Name);
 			RecordSilkyLayer(layer);
+			spriteScope.Complete();
 			return result;
 		}
 		finally {
@@ -169,6 +185,16 @@ public sealed partial class MobileExternalUiSystem
 	private static void RecordDrawnElement(On_UIElement.orig_Draw orig, UIElement element, SpriteBatch batch)
 	{
 		if (fisherType != null) PlaceFisherPanel(element);
+		if (drawingUiLayer != null) {
+			if (improvePanelType?.IsInstanceOfType(element) == true) {
+				MobileInventorySystem.PlaceDrawnStats(element);
+				ObserveRoot(element, drawingUiLayer);
+			} else if (element is UIState foreign && IsForeignState(foreign)) ObserveRoot(element, drawingUiLayer);
+		}
+		if (observedElements.TryGetValue(element, out var observed)) {
+			if (drawingUiLayer != null && observed.LastDraw == observedFrame) observed.Apply();
+			else observed.Restore();
+		}
 		orig(element, batch);
 		if (drawingUiLayer == null) return;
 		// Optimized mod callers can inline UserInterface.Draw and skip its detour.
@@ -193,12 +219,14 @@ public sealed partial class MobileExternalUiSystem
 			|| ((drawingLegacyBounds.Count > 0 || visibleLegacyBounds.Count > 0) && HitsLegacyView(point));
 	}
 
-	private static bool IsViewportContainer(UIElement element, UIElement root)
+	private static bool IsViewportContainer(UIElement element, UIElement root, float scale)
 	{
 		CalculatedStyle bounds = element.GetDimensions(), viewport = root.GetDimensions();
-		return viewport.Width > 1 && viewport.Height > 1
-			&& bounds.X <= viewport.X + 1 && bounds.Y <= viewport.Y + 1
-			&& bounds.X + bounds.Width >= viewport.X + viewport.Width - 1
-			&& bounds.Y + bounds.Height >= viewport.Y + viewport.Height - 1;
+		var screen = new Rectangle(0, 0, Terraria.GameInput.PlayerInput.RealScreenWidth, Terraria.GameInput.PlayerInput.RealScreenHeight);
+		return CoversViewport(ScreenBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height, scale), screen)
+			|| CoversViewport(ScreenBounds(viewport.X, viewport.Y, viewport.Width, viewport.Height, scale), screen)
+				&& bounds.X <= viewport.X + 1 && bounds.Y <= viewport.Y + 1
+				&& bounds.X + bounds.Width >= viewport.X + viewport.Width - 1
+				&& bounds.Y + bounds.Height >= viewport.Y + viewport.Height - 1;
 	}
 }

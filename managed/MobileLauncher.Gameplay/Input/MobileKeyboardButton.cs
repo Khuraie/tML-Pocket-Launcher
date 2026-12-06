@@ -35,17 +35,16 @@ internal static class MobileKeyboardButton
         if (preset?.Controls == null) return;
         int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
         if (width <= 0 || height <= 0) return;
-        float scale = MobileJoystickLayout.GetControlScale(config, width, height);
         foreach (var control in preset.Controls) {
             if (control.Kind != MobileCustomControlKind.Button) continue;
             var launcher = control.Launcher;
             if (launcher != null ? launcher.String("keycode") != "ACTION_ShowKeyboard" || !launcher.Flag("isVisible", true)
                 : control.Action != MobileControlAction.ShowKeyboard) continue;
-            float radius = MobileJoystickLayout.GetCustomControlRadius(control, scale, height);
-            Vector2 center = MobileJoystickLayout.GetCustomControlCenter(control, width, height, radius);
+            Vector2 dimensions = MobileJoystickLayout.GetCustomControlDimensions(control, config, width, height);
+            Vector2 center = MobileJoystickLayout.GetCustomControlCenter(control, width, height, dimensions);
             var button = new MobileControlButton(MobileControlAction.ShowKeyboard, control.TextureName,
-                center, radius, control.Id, launcher: launcher, dimensions: launcher?.Dimensions(height, control.Size) ?? default,
-                customTexture: control.CustomTexture, showInInventory: control.ShowInInventory);
+                center, System.Math.Max(dimensions.X, dimensions.Y) * .5f, control.Id, launcher: launcher, dimensions: dimensions,
+                customTexture: control.CustomTexture, appearance: control.Appearance, showInInventory: control.ShowInInventory, customControl: control);
             if (IsVisible(button)) buttons.Add(button);
         }
         if (buttons.Count == 0) return;
@@ -55,7 +54,7 @@ internal static class MobileKeyboardButton
             Color color = Color.White * config.Opacity;
             foreach (var button in buttons) {
                 if (button.Launcher != null) LauncherControlArtwork.Draw(batch, button, color);
-                else if (!CustomControlTextures.Draw(batch, button.CustomTexture, button.Center, new Vector2(button.Radius * 2), color))
+                else if (!LauncherControlArtwork.DrawGameButton(batch, button, color, false) && !CustomControlTextures.Draw(batch, button.CustomTexture, button.Center, new Vector2(button.Radius * 2), LauncherControlArtwork.TextureTint(button.Appearance, color)))
                     MobileControlArtwork.DrawButton(batch, button.Action, button.Center, button.Radius, color, textureName: button.TextureName);
             }
         }

@@ -39,7 +39,7 @@ internal static class LauncherControlBindings
 	// Recognize obsolete serialized bindings only so old presets can be cleaned.
 	internal static bool RemovedBinding(string key) => key?.StartsWith("XBOX_", StringComparison.Ordinal) == true;
 	internal static bool RemovedPointerBinding(string key)
-		=> key is "SPECIAL_TOUCHPAD_RIGHT_BUTTON" or "MOUSE_WHEEL_UP" or "MOUSE_WHEEL_DOWN";
+		=> key == "SPECIAL_TOUCHPAD_RIGHT_BUTTON";
 	internal static IEnumerable<string> Resolve(string key)
 	{
 		string input = InputName(key);

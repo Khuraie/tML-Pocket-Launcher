@@ -16,21 +16,23 @@ public class MobileJoystickPlayer
 	{
 		if (player.whoAmI != Main.myPlayer) return;
 		CursorUseApplied = false;
+		bool npcHud = MobileJoystickInput.ShowNpcControls;
 		if (MobileJoystickConfig.Instance?.EnableMobileControls == true
 			&& !PlayerInput.UsingGamepad
-			&& (Main.mapFullscreen || player.talkNPC >= 0
-				|| Main.ingameOptionsWindow || Main.inFancyUI || Main.playerInventory && !MobileJoystickInput.InventoryGameplayControls)) {
+			&& (Main.mapFullscreen || player.talkNPC >= 0 && !npcHud
+				|| Main.ingameOptionsWindow || Main.inFancyUI || Main.playerInventory && !npcHud && !MobileJoystickInput.InventoryGameplayControls)) {
 			player.controlUseItem = player.controlUseTile = player.controlHook = player.controlMount = false;
 			player.controlLeft = player.controlRight = player.controlUp = player.controlDown = player.controlJump = false;
 			return;
 		}
+		// Dialogue and shop clicks belong to their panels. Explicit HUD actions are applied below.
+		if (npcHud) player.controlUseItem = player.controlUseTile = false;
 		bool mobileBag = Main.playerInventory && MobileInventorySystem.Active;
 		if (!MobileJoystickInput.EnabledThisFrame) {
 			if (mobileBag) CursorUseApplied = MobileInventorySystem.ApplyCursorUse(player);
 			return;
 		}
 
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
 		// Vanilla processes these before ModPlayer.SetControls and skips that
 		// phase while chat is writing. Dispatch only touch press edges here.
 		if (MobileChatSystem.IsOpen && Main.drawingPlayerChat) {
@@ -39,31 +41,7 @@ public class MobileJoystickPlayer
 			if (MobileJoystickInput.WasActionPressed(MobileControlAction.Mount)
 				|| MobileJoystickInput.WasActionPressed(MobileControlAction.QuickMount)) player.QuickMount();
 		}
-		Vector2 move = MobileJoystickInput.JoystickVector;
-		// Resolve horizontal conflicts only while touch is supplying a direction.
-		if (move.X < -0.25f) {
-			player.controlLeft = true;
-			player.controlRight = false;
-		}
-		else if (move.X > 0.25f) {
-			player.controlRight = true;
-			player.controlLeft = false;
-		}
-
-		if (move.Y > 0.45f) {
-			player.controlDown = true;
-		}
-
-		if (move.Y < -0.45f) {
-			player.controlUp = true;
-		}
-
-		// Native FindPulley refuses to grab a rope while jumping.
-		Point rope = new Vector2(player.Center.X, player.position.Y - 8f).ToTileCoordinates();
-		bool climbingRope = player.pulley || WorldGen.InWorld(rope.X, rope.Y, 2) && WorldGen.IsRope(rope.X, rope.Y);
-		if (config != null && config.JoystickUpJumps && move.Y < -0.7f && !climbingRope) {
-			player.controlJump = true;
-		}
+		ApplyMoveStick(player);
 
 		if (MobileJoystickInput.IsActionDown(MobileControlAction.Jump)) {
 			// A separate button press must work even while the stick still holds Up.
@@ -138,6 +116,23 @@ public class MobileJoystickPlayer
 			player.mouseInterface = false;
 			Main.blockMouse = false;
 		}
+	}
+
+	private static void ApplyMoveStick(Player player)
+	{
+		Vector2 move = MobileJoystickInput.JoystickVector;
+		if (System.Math.Abs(move.X) > 0.25f) {
+			player.controlLeft = move.X < 0f;
+			player.controlRight = move.X > 0f;
+		}
+		player.controlDown |= move.Y > 0.45f;
+		player.controlUp |= move.Y < -0.45f;
+		if (move.Y >= -0.7f || MobileJoystickConfig.Instance?.JoystickUpJumps != true) return;
+
+		// Native FindPulley refuses to grab a rope while jumping.
+		Point rope = new Vector2(player.Center.X, player.position.Y - 8f).ToTileCoordinates();
+		bool climbingRope = player.pulley || WorldGen.InWorld(rope.X, rope.Y, 2) && WorldGen.IsRope(rope.X, rope.Y);
+		if (!climbingRope) player.controlJump = true;
 	}
 
 	// Enum.TryParse allocates and is slow; re-parse only when the binding list changes.

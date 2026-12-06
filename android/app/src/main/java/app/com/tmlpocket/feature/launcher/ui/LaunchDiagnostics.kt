@@ -5,12 +5,10 @@ import android.content.Context
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -136,8 +134,7 @@ internal fun CrashReportDialog(ui: LauncherUi, crash: GameCrashReports.Report) {
                     }
                 }
             }
-            SelectionContainer { Text(crash.text, Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .42f).dp)
-                .verticalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp) }
+            LogConsole(crash.text, Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * .42f).dp))
         }
     }, dismissButton = {
         LibraryButton(ui.t("复制报告")) { ui.run { ui.request("crashReport.copy", session); close() } }

@@ -320,6 +320,7 @@ export function NativeRenderingSettings() {
     ? selectedRenderer
     : 'native';
   const preferences = nativeState?.preferences;
+  const usesSdl2 = preferences?.supportsSdl2 && preferences.fna3dSdl === 'sdl2';
   const savedCustomWidth =
     preferences?.customResolutionWidth &&
     preferences.customResolutionWidth >= 640 &&
@@ -369,7 +370,14 @@ export function NativeRenderingSettings() {
     <section className="settings-section">
       <div className="panel settings-glass-group">
         <h2>{t('游戏渲染')}</h2>
-        <SettingRow title={t('渲染模式')} description={t('选择 SDL2/FNA3D 图形后端。')}>
+        {preferences?.supportsSdl2 && (
+          <SettingRow title="FNA3D" description={t('按实例保存，重启游戏后生效。')}>
+            <Select label="FNA3D" value={preferences.fna3dSdl ?? 'sdl3'}
+              options={[['sdl3', 'SDL3'], ['sdl2', 'SDL2 · OpenGL ES 3']]}
+              onChange={(value) => save({ fna3dSdl: value === 'sdl2' ? 'sdl2' : 'sdl3' })} />
+          </SettingRow>
+        )}
+        {!usesSdl2 && <SettingRow title={t('渲染模式')}>
           <Select
             label={t('渲染器')}
             value={rendererSelection}
@@ -385,22 +393,22 @@ export function NativeRenderingSettings() {
               )
             }
           />
-        </SettingRow>
-        {rendererSelection === 'native' && (
+        </SettingRow>}
+        {!usesSdl2 && rendererSelection === 'native' && (
           <SettingRow title={t('GLES 离屏渲染优化（实验）')} description={t('允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。')}>
             <Switch label={t('GLES 离屏渲染优化（实验）')} checked={nativeState?.preferences.glesDiscardTargets === true}
               onChange={(glesDiscardTargets) => void nativeRequest('settings.save', { preferences: { glesDiscardTargets } })
                 .catch((error: Error) => notify(t(error.message)))} />
           </SettingRow>
         )}
-        {(rendererSelection === 'native' || rendererSelection === 'vulkan') && (
+        {!usesSdl2 && (rendererSelection === 'native' || rendererSelection === 'vulkan') && (
           <SettingRow title={t('节省纹理内存（实验）')} description={t('支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。')}>
             <Switch label={t('节省纹理内存（实验）')} checked={nativeState?.preferences.textureMemorySaving === true}
               onChange={(textureMemorySaving) => void nativeRequest('settings.save', { preferences: { textureMemorySaving } })
                 .catch((error: Error) => notify(t(error.message)))} />
           </SettingRow>
         )}
-        {rendererSelection === 'vulkan' && (
+        {!usesSdl2 && rendererSelection === 'vulkan' && (
           <SettingRow title={t('Vulkan 性能日志')} description={t('每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。')}>
             <Switch label={t('Vulkan 性能日志')} checked={nativeState?.preferences.vulkanDiagnostics === true}
               onChange={(vulkanDiagnostics) => void nativeRequest('settings.save', { preferences: { vulkanDiagnostics } })
@@ -496,7 +504,15 @@ export function NativeRenderingSettings() {
             </div>
           </SettingRow>
         )}
-        <SettingRow title={t('解锁高刷新率')} description={t('下次启动游戏时请求屏幕支持的最高刷新率。配合 120 FPS 补丁使用，实际帧率取决于系统设置和游戏负载。')}>
+        <SettingRow title={t('游戏帧率上限')} description={t('按实例保存，重启游戏后生效。')}>
+          <Select
+            label={t('游戏帧率上限')}
+            value={String(preferences?.gameFrameRateCap ?? 60)}
+            options={[['60', '60 FPS'], ['120', '120 FPS'], ['0', t('无限制')]]}
+            onChange={(value) => save({ gameFrameRateCap: Number(value) as NativePreferences['gameFrameRateCap'] })}
+          />
+        </SettingRow>
+        <SettingRow title={t('解锁高刷新率')} description={t('请求屏幕支持的最高刷新率')}>
           <Switch
             label={t('解锁高刷新率')}
             checked={nativeState?.preferences.highRefreshRate !== false}
@@ -505,7 +521,7 @@ export function NativeRenderingSettings() {
           />
         </SettingRow>
       </div>
-      {(rendererSelection === 'native' || rendererSelection === 'vulkan') && (
+      {!usesSdl2 && (rendererSelection === 'native' || rendererSelection === 'vulkan') && (
         <div className="panel settings-glass-group">
           <h2>{t('纹理缓存')}</h2>
           <SettingRow title={t('纹理备份存到磁盘（实验）')} description={t('将原版及模组纹理的无损备份写入临时缓存，减少常驻内存。读取原像素时会产生额外磁盘访问。')}>

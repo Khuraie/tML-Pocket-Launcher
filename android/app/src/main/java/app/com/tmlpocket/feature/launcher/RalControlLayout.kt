@@ -130,7 +130,7 @@ internal object RalControlLayout {
     }
 
     private fun cleanBinding(data: JSONObject) {
-        if (data.optString("keycode") in setOf("SPECIAL_TOUCHPAD_RIGHT_BUTTON", "MOUSE_WHEEL_UP", "MOUSE_WHEEL_DOWN"))
+        if (data.optString("keycode") in setOf("SPECIAL_TOUCHPAD_RIGHT_BUTTON"))
             data.put("keycode", "UNKNOWN")
     }
 

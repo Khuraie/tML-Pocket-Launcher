@@ -57,13 +57,14 @@ public sealed partial class MobileExternalUiSystem
 
 		Action reset = position.GetCustomAttribute<DefaultValueAttribute>()?.Value is Vector2 defaults
 			? () => SetOffset(defaults) : null;
-		ExternalUiLayoutRegistry.Register("BossChecklist.LogButton", "BossChecklistLogButton",
+		if (ExternalUiLayoutRegistry.Register("BossChecklist.LogButton", "BossChecklistLogButton",
 			() => (MobileMenuSystem.EditingInterfaceLayout ? MobileMenuSystem.DrawingEditorInventory && DrewRoot(root) : Main.playerInventory) && button.Parent == root, Bounds, Move, null, null,
 			() => {
 				if (Config() is not object config) return;
 				try { save.Invoke(null, [config]); }
 				catch (Exception ex) { MobileControlsSession.Logger.Warn("Could not save BossChecklist config", ex); }
 			},
-			_ => dragging?.SetValue(button, false), reset);
+			_ => dragging?.SetValue(button, false), reset))
+			ExternalUiLayoutRegistry.Find("BossChecklist.LogButton").BindScalableNativeElement(() => button);
 	}
 }

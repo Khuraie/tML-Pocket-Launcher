@@ -11,6 +11,9 @@ namespace MobileJoystick;
 public class MobileTitleSystem : MobileSystem
 {
 	private delegate void PositionEntry(int slot, Vector2 size, int centerX, int top, int spacing, int[] xOffsets, int[] yOffsets, float[] scales);
+	[System.Runtime.InteropServices.DllImport("main", EntryPoint = "tml_pocket_bridge_open_workshop")]
+	private static extern int OpenWorkshop();
+
 	private bool titleFrame;
 	private bool titleEditable;
 	public override void PostUpdateInput() => MobileTitleEditor.Update();
@@ -70,6 +73,17 @@ public class MobileTitleSystem : MobileSystem
 		foreach (int local in new[] { slot, size, centerX, top, spacing, xs, ys, scales })
 			geometry.Emit(OpCodes.Ldloc, il.Body.Variables[local]);
 		geometry.EmitDelegate<PositionEntry>(ApplyEntryLayout);
+		// Vanilla multiplies the right half of the hit box by the entry scale twice.
+		// For edited slots the measured width already includes the saved scale.
+		if (geometry.TryGotoNext(MoveType.After,
+			i => i.MatchLdfld<Vector2>("X"), i => i.MatchLdcR4(.5f), i => i.MatchMul(),
+			i => i.MatchLdloc(scales), i => i.MatchLdloc(slot), i => i.MatchLdelemR4())) {
+			geometry.Emit(OpCodes.Ldloc, il.Body.Variables[slot]);
+			geometry.EmitDelegate<Func<float, int, float>>((scale, index) =>
+				titleEditable && (uint)index < MobileTitleLayout.Regions.Length
+				&& (MobileTitleEditor.Draft ?? MobileJoystickConfig.Instance?.InterfaceLayout)?.Has(MobileTitleLayout.Regions[index]) == true
+					? 1f : scale);
+		}
 		geometryAvailable = true;
 	}
 
@@ -105,6 +119,9 @@ public class MobileTitleSystem : MobileSystem
 			try { orig(main, time); }
 			finally { Main.mouseLeft = pressed; }
 		} else orig(main, time);
+		if (fromTitle && Main.menuMode == 888 && Main.MenuUI?.CurrentState is Terraria.GameContent.UI.States.UIWorkshopHub
+			&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad)
+			OpenWorkshop();
 		if (!MobileMenuSystem.PreferOriginalSettings && UiTextureAssets.Available && fromTitle && Main.gameMenu && Main.menuMode == 11
 			&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad)
 			MobileTitleSettingsSystem.Open();

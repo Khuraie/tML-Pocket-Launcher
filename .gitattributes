@@ -2,6 +2,7 @@
 /.gitattributes text eol=lf
 /.gitignore text eol=lf
 /.gitmodules text eol=lf
+/external/game-frame-rate.patch text eol=lf
 /.editorconfig text eol=lf
 *.cs text eol=lf
 *.kt text eol=lf

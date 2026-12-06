@@ -9,7 +9,7 @@ internal static class MobileControlAvoidance
 {
 	private static readonly List<ExternalUiBounds> panels = new();
 
-	internal static void Update() => MobileExternalUiSystem.CollectBounds(panels);
+	internal static void Update() => MobileExternalUiSystem.CollectBounds(panels, forControls: true);
 	internal static void Clear() => panels.Clear();
 
 	internal static bool Obscures(MobileControlButton button)

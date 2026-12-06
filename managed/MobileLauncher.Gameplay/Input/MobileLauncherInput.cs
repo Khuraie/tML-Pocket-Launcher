@@ -113,7 +113,7 @@ internal static partial class MobileJoystickInput
 			MobileTouchContact contact = Contacts[c];
 			bool began = false;
 			if (!launcherGestures.TryGetValue(contact.Id, out LauncherGesture state)) {
-				if (contact.State != TouchLocationState.Pressed || MobileInventorySystem.BlocksControl(contact.Position) || MobileInventorySystem.OwnsContact(contact.Id)) continue;
+				if (contact.State != TouchLocationState.Pressed || PanelBlocksHudContact(contact)) continue;
 				// Last painted control has priority.
 				MobileControlButton? hit = null;
 				for (int i = launcherButtonOrderScratch.Count - 1; i >= 0; i--) {
@@ -142,7 +142,7 @@ internal static partial class MobileJoystickInput
 					if (data.Flag("isToggle")) {
 						if (began && !launcherToggles.Add(button.Id)) launcherToggles.Remove(button.Id);
 					}
-					else if (down && button.Contains(contact.Position)) HoldLauncherKey(data.String("keycode"));
+					else if (down && button.Contains(contact.Position)) HoldLauncherKey(data.String("keycode"), button.CustomControl?.AdditionalModKeybinds);
 					break;
 				case "joystick":
 					if (!down) break;
@@ -158,7 +158,7 @@ internal static partial class MobileJoystickInput
 						MoveLauncherCursor(step);
 						if (Enum.TryParse(data.String("holdAction"), out MobileControlAction holdAction) && holdAction != MobileControlAction.Unbound) CurrentActions.Add(holdAction);
 					}
-					else HoldLauncherDirections(offset, (JArray)data.Data["joystickKeys"], MobileJoystickConfig.Instance.JoystickDeadzone);
+					else HoldLauncherDirections(offset, (JArray)data.Data["joystickKeys"], MobileJoystickConfig.Instance.JoystickDeadzone, button.CustomControl);
 					break;
 				case "touchpad":
 					if (!valid) break;
@@ -172,12 +172,16 @@ internal static partial class MobileJoystickInput
 					float dead = button.Radius * data.Number("expandedScale", 2.5f) * data.Number("deadZoneRatio", .3f);
 					state.Sector = local.LengthSquared() < dead * dead ? -1 : LauncherControlBindings.Sector(local, count);
 					if (valid && contact.State == TouchLocationState.Released && state.Sector >= 0 && data.Data["sectors"] is JArray sectors && state.Sector < sectors.Count)
-						HoldLauncherKey(sectors[state.Sector].Value<string>("keycode"));
+						HoldLauncherKey(sectors[state.Sector].Value<string>("keycode"), button.CustomControl?.AdditionalKeys(state.Sector));
 					break;
 			}
 			if (contact.IsReleased) launcherGestures.Remove(contact.Id);
 		}
-		foreach (string id in launcherToggles) { HoldLauncherKey(launcherButtonScratch[id].Launcher.String("keycode")); launcherHeld.Add(id); }
+		foreach (string id in launcherToggles) {
+			var button = launcherButtonScratch[id];
+			HoldLauncherKey(button.Launcher.String("keycode"), button.CustomControl?.AdditionalModKeybinds);
+			launcherHeld.Add(id);
+		}
 		// Captured contacts cannot also activate the hotbar, native sticks, or world use.
 		if (consumedLauncherContactsScratch.Count > 0) {
 			for (int i = Contacts.Count - 1; i >= 0; i--)
@@ -199,15 +203,17 @@ internal static partial class MobileJoystickInput
 		launcherCursorActive = true;
 		if (AimOnlyWorld) {
 			ParkAimOnlyCursor(AimOnlyCursor + delta);
-			if (MobileTrackpad.Enabled) MobileTrackpad.SetScreenPosition(AimOnlyCursor);
+			MobileTrackpad.SetScreenPosition(AimOnlyCursor);
+			MobileMouseButtons.PositionPointer(AimOnlyCursor);
 			return;
 		}
 		Vector2 origin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
-		Vector2 cursor = MobileTrackpad.Enabled ? MobileTrackpad.ScreenPosition : hasTouchAimPosition ? BaseTouchAimPosition : origin;
+		Vector2 cursor = MobileTrackpad.Enabled ? MobileTrackpad.ScreenPosition : MobileMouseButtons.LastPointer;
 		touchAimPosition = ClampCursor(cursor + delta);
 		hasTouchAimPosition = true;
 		previousAimOrigin = origin;
-		if (MobileTrackpad.Enabled) MobileTrackpad.SetScreenPosition(touchAimPosition);
+		MobileTrackpad.SetScreenPosition(touchAimPosition);
+		MobileMouseButtons.PositionPointer(touchAimPosition);
 	}
 
 	private static void MoveLauncherCursor(Vector2 delta)
@@ -218,15 +224,16 @@ internal static partial class MobileJoystickInput
 		previousAimOrigin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
 		touchAimPosition = Vector2.Clamp(touchAimPosition, Vector2.Zero, new Vector2(PlayerInput.RealScreenWidth - 1, PlayerInput.RealScreenHeight - 1));
 	}
-	private static void HoldLauncherDirections(Vector2 offset, JArray keys, float deadzone)
+	private static void HoldLauncherDirections(Vector2 offset, JArray keys, float deadzone, MobileCustomControl control)
 	{
 		if (keys == null || keys.Count < 4) return;
-		if (offset.Y < -deadzone) HoldLauncherKey(keys[0]?.Value<string>());
-		if (offset.X > deadzone) HoldLauncherKey(keys[1]?.Value<string>());
-		if (offset.Y > deadzone) HoldLauncherKey(keys[2]?.Value<string>());
-		if (offset.X < -deadzone) HoldLauncherKey(keys[3]?.Value<string>());
+		void Hold(int slot) => HoldLauncherKey(keys[slot]?.Value<string>(), control?.AdditionalKeys(slot));
+		if (offset.Y < -deadzone) Hold(0);
+		if (offset.X > deadzone) Hold(1);
+		if (offset.Y > deadzone) Hold(2);
+		if (offset.X < -deadzone) Hold(3);
 	}
-	private static void HoldLauncherKey(string key)
+	private static void HoldLauncherKey(string key, IReadOnlyList<string> additional = null)
 	{
 		if (key?.StartsWith(MobileKeyboardBindings.LauncherPrefix, StringComparison.Ordinal) == true) {
 			string input = MobileKeyboardBindings.Validate(key[MobileKeyboardBindings.LauncherPrefix.Length..]);
@@ -242,8 +249,14 @@ internal static partial class MobileJoystickInput
 			return;
 		}
 		if (key?.StartsWith("ACTION_", StringComparison.Ordinal) == true && Enum.TryParse(key[7..], out MobileControlAction action)) { if (action != MobileControlAction.Unbound) CurrentActions.Add(action); return; }
-		if (key?.StartsWith("TRIGGER_", StringComparison.Ordinal) == true) { HoldLauncherTrigger(key[8..]); return; }
+		if (key?.StartsWith("TRIGGER_", StringComparison.Ordinal) == true) {
+			if (key.Contains('/')) MobileModKeybinds.Hold(key[8..], additional);
+			else HoldLauncherTrigger(key[8..]);
+			return;
+		}
 		if (key == "KEYBOARD_ESCAPE") { CurrentActions.Add(MobileControlAction.Settings); return; }
+		if (key == "MOUSE_WHEEL_UP") CurrentActions.Add(MobileControlAction.PreviousHotbarSlot);
+		if (key == "MOUSE_WHEEL_DOWN") CurrentActions.Add(MobileControlAction.NextHotbarSlot);
 		if (key == "MOUSE_MIDDLE") CurrentActions.Add(MobileControlAction.MouseMiddle);
 		foreach (string trigger in LauncherControlBindings.Resolve(key)) HoldLauncherTrigger(trigger);
 	}

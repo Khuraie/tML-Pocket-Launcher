@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -43,6 +44,7 @@ std::vector<std::uint64_t> g_vk_supported_refresh_ns;
 std::uint64_t g_vk_applied_swap_ns = 0;
 
 bool g_gl_active = false;
+bool g_gl_swap_failed = false;
 std::atomic<bool> g_gl_bypassed{false};
 bool g_gl_unavailable = false;
 ANativeWindow* g_gl_window = nullptr;
@@ -69,11 +71,13 @@ void log_error_fmt(const char* fmt, ...) {
 }
 
 bool is_enabled_by_env() {
-    return !swappy_is_disabled_env_value(std::getenv("TML_PERF_SWAPPY"));
+    const char* frame_cap = std::getenv("TML_GAME_FRAME_RATE_CAP");
+    return (frame_cap == nullptr || std::strcmp(frame_cap, "0") != 0) &&
+        !swappy_is_disabled_env_value(std::getenv("TML_PERF_SWAPPY"));
 }
 
 void update_any_active_locked() {
-    const bool gl_effective = g_gl_active && !g_gl_bypassed.load(std::memory_order_relaxed);
+    const bool gl_effective = g_gl_active && !g_gl_swap_failed && !g_gl_bypassed.load(std::memory_order_relaxed);
     g_any_swappy_active.store(
         !g_shutting_down.load(std::memory_order_acquire) && (g_vk_active || gl_effective),
         std::memory_order_release);
@@ -123,6 +127,9 @@ void apply_gl_swap_interval_locked() {
 
 bool ensure_gl_initialized_locked(ANativeWindow* native_window) {
     if (g_gl_active) {
+        if (g_gl_swap_failed) {
+            return false;
+        }
         if (native_window != nullptr && native_window != g_gl_window) {
             SwappyGL_setWindow(native_window);
             g_gl_window = native_window;
@@ -463,8 +470,11 @@ extern "C" int tml_swappy_gl_swap(void* egl_display, void* egl_surface, void* na
         static_cast<EGLDisplay>(egl_display),
         static_cast<EGLSurface>(egl_surface));
     if (!ok) {
-        mobile_launcher::log_error("SwappyGL_swap returned false");
-        return -1;
+        std::lock_guard lock(mobile_launcher::g_swappy_mutex);
+        mobile_launcher::g_gl_swap_failed = true;
+        mobile_launcher::update_any_active_locked();
+        mobile_launcher::log_info("SwappyGL swap failed; using standard EGL for this context");
+        return 0;
     }
     return 1;
 }
@@ -477,6 +487,7 @@ extern "C" void tml_swappy_gl_destroy() {
         return;
     }
     mobile_launcher::g_gl_active = false;
+    mobile_launcher::g_gl_swap_failed = false;
     mobile_launcher::g_gl_window = nullptr;
     mobile_launcher::g_gl_applied_swap_ns = 0;
     mobile_launcher::update_any_active_locked();

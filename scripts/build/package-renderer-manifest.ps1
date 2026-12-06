@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('mobileglues', 'gl4es', 'angle')]
+    [ValidateSet('mobileglues', 'gl4es', 'angle', 'dxvk', 'mobilegl')]
     [string]$Backend,
 
     [Parameter(Mandatory = $true)]
@@ -17,16 +17,22 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $requiredByBackend = @{
+    mobilegl = @('libMobileGL.so')
+    dxvk = @('libvkd3d-shader.so', 'libvkd3d.so', 'libvkd3d-utils.so', 'libdxvk_dxgi.so', 'libdxvk_d3d11.so')
     mobileglues = @('libmobileglues.so')
     gl4es       = @('libGL_gl4es.so', 'libEGL_gl4es.so')
     angle       = @('libGLESv2_angle.so', 'libEGL_angle.so')
 }
 $defaultNames = @{
+    mobilegl = 'MobileGL'
+    dxvk = 'DXVK Native (D3D11)'
     mobileglues = 'MobileGlues'
     gl4es       = 'GL4ES'
     angle       = 'ANGLE'
 }
 $defaultDescriptions = @{
+    mobilegl = 'Desktop OpenGL over OpenGL ES (MobileGL DirectGLES)'
+    dxvk = 'Experimental D3D11 over Vulkan 1.3 for Android ARM64'
     mobileglues = 'Desktop OpenGL to OpenGL ES 3.2 translator (MobileGlues)'
     gl4es       = 'OpenGL compatibility renderer (GL4ES)'
     angle       = 'OpenGL ES over Vulkan renderer (ANGLE)'

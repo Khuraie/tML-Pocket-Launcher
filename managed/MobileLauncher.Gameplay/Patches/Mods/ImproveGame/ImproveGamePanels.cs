@@ -46,7 +46,7 @@ public sealed partial class MobileExternalUiSystem
 	{
 		foreach (var (root, scale, name) in drawingImprovePanels)
 			if (improveEnabled?.Invoke(root) == true && improveNotSelectable?.Invoke(root) == false)
-				CollectTerrariaChildren(result, root, name, scale, screen);
+				CollectTerrariaChildren(result, root, name, scale, screen, "ImproveGame");
 	}
 
 	private static bool HitsImprovePanel(List<(UIElement Root, float Scale, string Name)> panels, Vector2 point)
@@ -56,7 +56,7 @@ public sealed partial class MobileExternalUiSystem
 			UIElement hit = panel.GetElementAt(point / scale);
 			// ImproveGame's focus predicate reads its mouse-hover state. An
 			// independent touch must be hit-tested using its own coordinates.
-			if (hit != null && hit != panel && !IsViewportContainer(hit, panel)) return true;
+			if (hit != null && hit != panel && !IsViewportContainer(hit, panel, scale)) return true;
 		}
 		return false;
 	}

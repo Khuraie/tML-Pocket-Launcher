@@ -18,6 +18,8 @@ const settings: Record<string, string> = {
   无法读取图片: 'Could not read the image',
   游戏与运行: 'Game & Runtime',
   解锁高刷新率: 'Unlock high refresh rate',
+  游戏帧率上限: 'Game frame rate cap',
+  无限制: 'Unlimited',
   '下次启动游戏时请求屏幕支持的最高刷新率。配合 120 FPS 补丁使用，实际帧率取决于系统设置和游戏负载。':
     'Request the highest supported display refresh rate on the next launch. Use with the 120 FPS patch. Actual frame rate depends on system settings and game workload.',
   停止限制子进程: 'Disable child process restrictions',

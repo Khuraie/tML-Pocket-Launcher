@@ -1,0 +1,22 @@
+<Project>
+  <!-- Apply the launcher's frame settings to a generated copy of the pinned upstream sources. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MobileLauncher.Patches'">
+    <FrameCapSourceDirectory>$(IntermediateOutputPath)frame-cap/</FrameCapSourceDirectory>
+    <FrameCapPatch>$(MSBuildThisFileDirectory)game-frame-rate.patch</FrameCapPatch>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'MobileLauncher.Patches'">
+    <FrameCapSource Include="FrameRate/Patcher.cs;PatchSession.cs;Performance/AdpfPatch.cs" />
+    <Compile Remove="@(FrameCapSource)" />
+    <Compile Include="@(FrameCapSource->'$(FrameCapSourceDirectory)%(Identity)')" />
+  </ItemGroup>
+  <Target Name="ApplyGameFrameRateCapPatch" BeforeTargets="CoreCompile"
+          Condition="'$(MSBuildProjectName)' == 'MobileLauncher.Patches'"
+          Inputs="@(FrameCapSource);$(FrameCapPatch);$(MSBuildThisFileFullPath)"
+          Outputs="$(FrameCapSourceDirectory)applied.stamp;@(FrameCapSource->'$(FrameCapSourceDirectory)%(Identity)')">
+    <Copy SourceFiles="@(FrameCapSource)"
+          DestinationFiles="@(FrameCapSource->'$(FrameCapSourceDirectory)%(Identity)')" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
+          Command="git apply --no-index --ignore-space-change --directory=&quot;$(FrameCapSourceDirectory.Replace('\', '/'))&quot; &quot;$(FrameCapPatch)&quot;" />
+    <Touch Files="$(FrameCapSourceDirectory)applied.stamp" AlwaysCreate="true" />
+  </Target>
+</Project>

@@ -52,10 +52,10 @@ internal readonly struct MobileInventoryLayout
 		// Layout is drawn in physical pixels. A 48-unit slot is 48px at 100% UI scale.
 		// Keep room for the bag (670), a gutter (8) and the widest right panel (560).
 		float widthLimit = Math.Max(1, width - 2 * SideInset) / (670f + 8f + 560f);
-		// Reserve the bottom control band and a gap above its highest action button.
-		float controlScale = MobileJoystickLayout.GetControlScale(MobileJoystickConfig.Instance, width, height);
+		// Reserve the bottom band at its reference size so resizing action buttons cannot resize the inventory.
+		float referenceScale = 1.8f * Math.Min(height / 1080f, width / 1920f);
 		float panelHeight = Terraria.Main.InGuideCraftMenu ? 400f : 360f;
-		float heightLimit = Math.Max(1, height - 2 * TopInset - 244f * controlScale) / panelHeight;
+		float heightLimit = Math.Max(1, height - 2 * TopInset - 244f * referenceScale) / panelHeight;
 		Scale = Math.Min(MobileUiScale.Pixels(width, height), Math.Min(widthLimit, heightLimit));
 	}
 	public Rectangle At(float x, float y, float w = 48, float h = 48) => new(

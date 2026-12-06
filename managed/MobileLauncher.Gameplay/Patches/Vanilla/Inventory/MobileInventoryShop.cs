@@ -90,17 +90,29 @@ public partial class MobileInventorySystem
 		}
 	}
 
+	// The mobile game's stack delay drops from 7 to 2 after successive holds of 30, 25, 20, 15 and 10 ticks.
+	private static int ShopRepeatDelay(ulong heldTicks) => heldTicks switch {
+		< 30 => 7, < 55 => 6, < 75 => 5, < 90 => 4, < 100 => 3, _ => 2
+	};
+
 	private void BuyShopItem(int index)
 	{
 		if (!MobileShop || Main.npcShop >= Main.instance.shop.Length) return;
+		Item[] stock = Main.instance.shop[Main.npcShop].item;
+		Item offer = stock[index];
+		if (offer.IsAir) return;
+		ulong heldTicks = inputVersion - transactionStartTick;
+		// Once fully accelerated, vanilla adds one purchase every five more held ticks.
+		ulong extra = heldTicks < 130 ? 0 : 1 + (heldTicks - 130) / 5;
+		int limit = offer.buyOnce ? Math.Min(offer.stack, offer.maxStack) : offer.maxStack;
 		bool intoInventory = Main.mouseItem.IsAir;
 		bool oldRight = Main.mouseRight;
 		int stackSplit = Main.stackSplit, fastStack = Main.superFastStack;
 		try {
 			Main.mouseRight = true;
 			Main.stackSplit = 1;
-			Main.superFastStack = 0;
-			ItemSlot.RightClick(Main.instance.shop[Main.npcShop].item, ItemSlot.Context.ShopItem, index);
+			Main.superFastStack = (int)Math.Min(extra, (ulong)(limit - 1));
+			ItemSlot.RightClick(stock, ItemSlot.Context.ShopItem, index);
 		}
 		finally {
 			Main.mouseRight = oldRight;

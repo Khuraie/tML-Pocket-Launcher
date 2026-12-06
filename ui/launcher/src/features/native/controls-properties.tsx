@@ -19,7 +19,7 @@ export type ControlData = Record<string, unknown> & {
 };
 type Sector = { keycode: string; label: string };
 
-export function RadialPreview({ data }: { data: ControlData }) {
+export function RadialPreview({ data, hideModLabels }: { data: ControlData; hideModLabels?: boolean }) {
   const count = Math.max(4, Math.min(12, Number(data.sectorCount ?? 8)));
   const diameter = `${Number(data.expandedScale ?? 2.5) * 100}%`;
   const step = 360 / count;
@@ -32,6 +32,8 @@ export function RadialPreview({ data }: { data: ControlData }) {
         `repeating-conic-gradient(from ${-step / 2}deg, #fff5 0deg 1deg, transparent 1deg ${step}deg)`,
     }}>
       {Array.from({ length: count }, (_, i) => {
+        const key = sectors?.[i]?.keycode;
+        if (hideModLabels && key?.startsWith('TRIGGER_') && key.includes('/')) return null;
         const angle = i * 2 * Math.PI / count;
         return <span key={i} style={{ left: `${50 + 36 * Math.sin(angle)}%`, top: `${50 - 36 * Math.cos(angle)}%` }}>
           {sectors?.[i]?.label ?? i + 1}

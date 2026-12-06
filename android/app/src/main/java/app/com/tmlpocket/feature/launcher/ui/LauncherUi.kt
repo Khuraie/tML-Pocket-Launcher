@@ -91,6 +91,7 @@ internal class LauncherUi(
 
     var launching by mutableStateOf(false)
     var missingPe by mutableStateOf(false)
+    var returnToGame by mutableStateOf<(() -> Unit)?>(null)
     val pages = mutableStateListOf("home")
     val page get() = pages.last()
     val preferences get() = state.optJSONObject("preferences") ?: JSONObject()

@@ -53,7 +53,7 @@ internal static partial class MobileJoystickInput
             foreach (MobileTouchContact contact in Contacts) {
                 if (contact.State != TouchLocationState.Pressed || IsGrappleContact(contact.Id) || IsRadialContact(contact.Id)
                     || contact.Id == joystickFingerId || contact.Id == attackFingerId
-                    || MobileInventorySystem.BlocksControl(contact.Position) || MobileInventorySystem.OwnsContact(contact.Id)) continue;
+                    || PanelBlocksHudContact(contact)) continue;
                 foreach (MobileControlButton button in Layout.Buttons) {
                     if (button.Action != MobileControlAction.Interact || !IsButtonAvailable(button)
                         || !button.Contains(contact.Position)) continue;

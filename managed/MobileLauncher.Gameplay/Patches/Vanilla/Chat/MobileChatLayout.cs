@@ -9,7 +9,7 @@ internal readonly struct MobileChatLayout
 	internal readonly float EmotesScale;
 	internal readonly Rectangle Panel;
 	internal readonly Rectangle History;
-	internal float HistoryLineHeight => 21 * Scale;
+	internal float HistoryLineHeight => Math.Max(1f, Terraria.GameContent.FontAssets.MouseText.Value.LineSpacing * .85f * Scale);
 	internal int VisibleHistoryLines => Math.Max(1, (int)(History.Height / HistoryLineHeight));
 	internal readonly Rectangle Input;
 	internal readonly Rectangle Emote;

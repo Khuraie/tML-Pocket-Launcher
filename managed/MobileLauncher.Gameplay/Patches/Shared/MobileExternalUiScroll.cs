@@ -13,6 +13,7 @@ public sealed partial class MobileExternalUiSystem
 {
 	private static int foreignScrollFinger = -1;
 	private static UIScrollbar foreignScrollBar;
+	private static UIState foreignScrollState;
 	private static float foreignScrollScale = 1f;
 	private static float foreignScrollDragOffset;
 	private static bool foreignPanelTouchActive;
@@ -31,6 +32,7 @@ public sealed partial class MobileExternalUiSystem
 	{
 		foreignScrollFinger = -1;
 		foreignScrollBar = null;
+		foreignScrollState = null;
 		foreignScrollDragOffset = 0f;
 		foreignPanelTouchActive = false;
 	}
@@ -49,6 +51,7 @@ public sealed partial class MobileExternalUiSystem
 		if (touches.Count == 0) {
 			foreignScrollFinger = -1;
 			foreignScrollBar = null;
+			foreignScrollState = null;
 			return;
 		}
 		if (!HasAnyForeignPanels && foreignScrollFinger < 0) {
@@ -68,12 +71,14 @@ public sealed partial class MobileExternalUiSystem
 				else {
 					foreignScrollFinger = -1;
 					foreignScrollBar = null;
+					foreignScrollState = null;
 				}
 				break;
 			}
 			if (!found) {
 				foreignScrollFinger = -1;
 				foreignScrollBar = null;
+				foreignScrollState = null;
 			}
 		}
 
@@ -81,13 +86,14 @@ public sealed partial class MobileExternalUiSystem
 			foreach (var touch in touches) {
 				if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.IsStickFinger(touch.Id)) continue;
 				Vector2 pos = MobileJoystickInput.ScaleTouchPosition(touch.Position);
-				if (!TryFindForeignScrollbar(pos, out UIScrollbar bar, out float scale)) continue;
+				if (!TryFindForeignScrollbar(pos, out UIScrollbar bar, out float scale, out var state)) continue;
 				if (!TryReadUiScrollbarMetrics(bar, out float viewPos, out float viewSize, out float maxViewSize, out Rectangle handleRect, includeHandleRect: true))
 					continue;
 				foreignScrollFinger = touch.Id;
 				foreignScrollBar = bar;
+				foreignScrollState = state;
 				foreignScrollScale = scale;
-				Vector2 uiPos = pos / scale;
+				Vector2 uiPos = MobileSpriteLayerLayout.NativeScreenPoint(state, pos) / scale;
 				CalculatedStyle inner = bar.GetInnerDimensions();
 				bool hitHandle = handleRect.Width > 0 && handleRect.Height > 0
 					&& uiPos.Y >= handleRect.Y - 12f && uiPos.Y <= handleRect.Bottom + 12f;
@@ -133,7 +139,7 @@ public sealed partial class MobileExternalUiSystem
 		if (!TryReadUiScrollbarMetrics(foreignScrollBar, out _, out float viewSize, out float maxViewSize, out _, includeHandleRect: false)) return;
 		CalculatedStyle inner = foreignScrollBar.GetInnerDimensions();
 		if (inner.Height <= 1f) return;
-		Vector2 uiPos = screenPos / foreignScrollScale;
+		Vector2 uiPos = MobileSpriteLayerLayout.NativeScreenPoint(foreignScrollState, screenPos) / foreignScrollScale;
 		float coord = (uiPos.Y - inner.Y) - foreignScrollDragOffset;
 		foreignScrollBar.ViewPosition = MathHelper.Clamp(coord / inner.Height * maxViewSize, 0f, maxViewSize - viewSize);
 	}
@@ -147,8 +153,9 @@ public sealed partial class MobileExternalUiSystem
 		return maxViewSize > viewSize + 0.001f;
 	}
 
-	private static bool TryFindForeignScrollbar(Vector2 screenPoint, out UIScrollbar scrollbar, out float scale)
+	private static bool TryFindForeignScrollbar(Vector2 screenPoint, out UIScrollbar scrollbar, out float scale, out UIState state)
 	{
+		state = null;
 		scrollbar = null;
 		scale = 1f;
 		for (int pass = 0; pass < 2; pass++) {
@@ -158,18 +165,19 @@ public sealed partial class MobileExternalUiSystem
 				if (!ReferenceEquals(panel.Interface.CurrentState, panel.State)) continue;
 				string stateName = panel.State.GetType().FullName;
 				// Magic Storage has dedicated NewUIScrollbar handling in MobileInventorySystem.
-				Vector2 uiPoint = screenPoint / panel.Scale;
+				Vector2 uiPoint = MobileSpriteLayerLayout.NativeScreenPoint(panel.State, screenPoint) / panel.Scale;
 				UIElement hit = panel.State.GetElementAt(uiPoint);
 				if (hit == null) continue;
 				if (stateName != MagicStorageStateName && stateName != MagicCraftingStateName) {
 					scrollbar = FindHitUiScrollbar(hit, uiPoint);
 					if (scrollbar != null) {
 						scale = panel.Scale;
+						state = panel.State;
 						return true;
 					}
 				}
 				// A control in the foreground owns its tap even when a scrollbar lies behind it.
-				if (hit != panel.State && !IsViewportContainer(hit, panel.State)) return false;
+				if (hit != panel.State && !IsViewportContainer(hit, panel.State, panel.Scale)) return false;
 			}
 		}
 		return false;

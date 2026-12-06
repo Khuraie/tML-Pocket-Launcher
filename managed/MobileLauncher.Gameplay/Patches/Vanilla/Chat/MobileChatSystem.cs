@@ -32,6 +32,7 @@ public sealed class MobileChatSystem : MobileSystem
 		internal int Width;
 		internal List<TextSnippet[]> Lines;
 	}
+	private ReLogic.Graphics.DynamicSpriteFont historyFont;
 	private readonly List<Message> messages = new();
 	private readonly List<TextSnippet[]> historyLines = new();
 	private static MobileChatSystem instance;
@@ -213,7 +214,8 @@ public sealed class MobileChatSystem : MobileSystem
 			return MobileTrackpad.ReadPointer(ref point);
 		}
 		foreach (MobileTouchContact contact in MobileJoystickInput.ActiveContacts) {
-			if (pointerId == -1 && (contact.State != TouchLocationState.Pressed || !BlocksControl(contact.Position))) continue;
+			if (pointerId == -1 && (contact.State != TouchLocationState.Pressed || !BlocksControl(contact.Position)
+				|| MobileJoystickInput.NpcHudCovers(contact.Position))) continue;
 			if (pointerId != -1 && contact.Id != pointerId) continue;
 			pointerId = contactThisFrame = contact.Id;
 			point = contact.Position;
@@ -298,6 +300,11 @@ public sealed class MobileChatSystem : MobileSystem
 
 	private void PrepareHistory(MobileChatLayout chatLayout, double now)
 	{
+		var font = FontAssets.MouseText.Value;
+		if (!ReferenceEquals(historyFont, font)) {
+			foreach (var message in messages) message.Lines = null;
+			historyFont = font;
+		}
 		int limit = Math.Max(1, (int)(chatLayout.History.Width / (.85f * chatLayout.Scale)));
 		historyLines.Clear();
 		foreach (Message message in messages) {
@@ -327,7 +334,7 @@ public sealed class MobileChatSystem : MobileSystem
 		try {
 			for (int i = 0; i < visible && i + offset < lines.Count; i++) {
 				TextSnippet[] snippets = lines[i + offset];
-				ChatManager.DrawColorCodedStringWithShadow(Main.spriteBatch, FontAssets.MouseText.Value, snippets,
+				ChatManager.DrawColorCodedStringWithShadow(Main.spriteBatch, historyFont, snippets,
 					new(layout.History.X, layout.History.Bottom - lineHeight * (i + 1)), 0f, Vector2.Zero, new(scale), out int hovered);
 				if (open && hovered >= 0) {
 					snippets[hovered].OnHover();

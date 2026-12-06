@@ -12,7 +12,13 @@ namespace MobileJoystick;
 // Reserve space for the toolbar while keeping vanilla resource styles and overlays.
 public class MobileResourceLayoutSystem : MobileSystem
 {
-	private static bool drawingHudBuffs;
+	private const float MeterScale = 1.10f * 1.20f;
+	private const float HeartScale = .75f * MeterScale, StarScale = .78f * MeterScale, BuffScale = .80f;
+	// A 22-unit row is about 34 pixels on a 1080p phone at 100% UI scale.
+	private const float InfoScale = 1.06f;
+	private const int InfoRowHeight = 22, InfoIconSize = 16, InfoLabelGap = 6;
+	private const float SelectedBuffScale = .90f;
+	private static bool drawingHudBuffs, drawingHudInfo;
 	private static bool HudLayoutEnabled => MobileJoystickInput.EnabledThisFrame || MobileMenuSystem.DrawingEditorHud;
 	private static bool ReserveToolbar => !MobileJoystickInput.ControlsHidden
 		&& (HudLayoutEnabled || MobileChatSystem.IsOpen && MobileJoystickConfig.Instance.ShowTopButtons);
@@ -32,6 +38,9 @@ public class MobileResourceLayoutSystem : MobileSystem
 		On_Main.DrawInterface_Resources_Buffs += DrawHudBuffs;
 		On_Main.DrawInterface_28_InfoAccs += DrawInfoAccs;
 		On_Main.DrawBuffIcon += DrawBuffIcon;
+		IL_Main.DrawBuffIcon += ScaleBuffContents;
+		On_Main.GetInfoAccIconPosition += PositionInfoIcon;
+		IL_Main.DrawInfoAccs += AlignInfoLabel;
 	}
 
 	public override void Unload()
@@ -50,6 +59,10 @@ public class MobileResourceLayoutSystem : MobileSystem
 		On_Main.DrawInterface_Resources_Buffs -= DrawHudBuffs;
 		On_Main.DrawInterface_28_InfoAccs -= DrawInfoAccs;
 		On_Main.DrawBuffIcon -= DrawBuffIcon;
+		IL_Main.DrawBuffIcon -= ScaleBuffContents;
+		On_Main.GetInfoAccIconPosition -= PositionInfoIcon;
+		IL_Main.DrawInfoAccs -= AlignInfoLabel;
+		infoAlignmentAvailable = false;
 		drawingHudBuffs = false;
 	}
 
@@ -66,8 +79,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 		var config = MobileJoystickConfig.Instance;
 		Rectangle bounds = MobileJoystickLayout.GetToolbarButton(config, 0, width, height);
 		foreach (var button in MobileJoystickLayout.CreateControlsLayout(config, width, height).Buttons)
-			if (button.Action is MobileControlAction.Chat or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay
-				&& button.Bounds.Top < height / 4) bounds = Rectangle.Union(bounds, button.Bounds);
+			if (MobileJoystickLayout.IsToolbarButton(button) && button.Bounds.Top < height / 4) bounds = Rectangle.Union(bounds, button.Bounds);
 		cachedToolbarTick = tick;
 		cachedToolbarWidth = width;
 		cachedToolbarHeight = height;
@@ -75,20 +87,32 @@ public class MobileResourceLayoutSystem : MobileSystem
 		return bounds;
 	}
 
-	private static float LifeOffset(int width, Rectangle toolbar)
-		=> Math.Min(0f, 20f - (width - toolbar.Left + 12f) / Main.UIScale);
+	private static float RegionPixels(MobileInterfaceRegion region, int width, int height)
+	{
+		float size = region switch {
+			MobileInterfaceRegion.Buffs => BuffScale,
+			MobileInterfaceRegion.InfoDisplays => InfoScale,
+			MobileInterfaceRegion.Mana when Main.ResourceSetsManager?.ActiveSet is not HorizontalBarsPlayerResourcesDisplaySet => StarScale,
+			_ => HeartScale // The horizontal resource set stacks both meters on one grid.
+		};
+		return MobileUiScale.StatusPixels(width, height) * size;
+	}
+
+	private static float LifeOffset(int width, Rectangle toolbar, float ui)
+		=> Math.Min(0f, 20f - (width - toolbar.Left) / ui - 12f);
 
 	private static (Point origin, int columns) BuffGrid(int width, int height)
 	{
 		var hotbar = MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height);
-		int left = (int)((hotbar.GetSlot(9).Right + 10f * hotbar.Scale) / Main.UIScale);
-		int columns = Math.Clamp(((int)(width * .6f / Main.UIScale) - left) / 38, 1, 10);
-		return (new Point(left, (int)(6f * hotbar.Scale / Main.UIScale)), columns);
+		float ui = RegionPixels(MobileInterfaceRegion.Buffs, width, height);
+		int left = (int)((hotbar.GetSlot(9).Right + 10f * hotbar.Scale) / ui);
+		int columns = Math.Clamp(((int)(width * .6f / ui) - left) / 38, 1, 10);
+		return (new Point(left, (int)(6f * hotbar.Scale / ui)), columns);
 	}
 
 	internal static Rectangle DefaultBounds(MobileInterfaceRegion region, int width, int height)
 	{
-		float ui = Main.UIScale;
+		float ui = RegionPixels(region, width, height);
 		Rectangle Pixels(float x, float y, float w, float h) => new((int)MathF.Round(x * ui), (int)MathF.Round(y * ui),
 			Math.Max(1, (int)MathF.Round(w * ui)), Math.Max(1, (int)MathF.Round(h * ui)));
 		if (region == MobileInterfaceRegion.Buffs) {
@@ -97,17 +121,24 @@ public class MobileResourceLayoutSystem : MobileSystem
 			return Pixels(origin.X, origin.Y, Math.Min(slots, columns) * 38, ((slots + columns - 1) / columns) * 50);
 		}
 		if (region == MobileInterfaceRegion.InfoDisplays) {
-			var map = MobileJoystickLayout.GetMinimapBounds(MobileJoystickConfig.Instance, width, height);
-			return Pixels(width / ui - 280, map.Bottom / ui + 6f, 200, 130);
+			bool hasMap = Main.mapEnabled && Main.mapStyle == 1;
+			Rectangle anchor = hasMap ? MobileJoystickLayout.GetMinimapBounds(MobileJoystickConfig.Instance, width, height) : Toolbar(width, height);
+			float right = hasMap ? anchor.Left / ui - 16 : anchor.Right / ui;
+			float top = hasMap ? anchor.Top / ui - 4 : anchor.Bottom / ui + 6;
+			// Include vanilla's wider Russian label allowance and the icon column.
+			const int groupWidth = 265 + InfoLabelGap + InfoIconSize;
+			float groupHeight = Math.Min(height / ui, Math.Max(1, InfoDisplayLoader.InfoDisplayCount) * InfoRowHeight);
+			return Pixels(Math.Clamp(right - groupWidth, 0, Math.Max(0, width / ui - groupWidth)),
+				Math.Clamp(top, 0, Math.Max(0, height / ui - groupHeight)), groupWidth, groupHeight);
 		}
 		Rectangle toolbar = Toolbar(width, height);
 		if (Main.ResourceSetsManager?.ActiveSet is HorizontalBarsPlayerResourcesDisplaySet) {
 			bool mana = region == MobileInterfaceRegion.Mana && horizontalHookAvailable;
-			return Pixels(width / ui - 316 + LifeOffset(width, toolbar), mana ? 39 : 0, 278, horizontalHookAvailable ? 48 : 88);
+			return Pixels(width / ui - 316 + LifeOffset(width, toolbar, ui), mana ? 39 : 0, 278, horizontalHookAvailable ? 48 : 88);
 		}
 		if (region == MobileInterfaceRegion.Life)
-			return Pixels(width / ui - 310 + LifeOffset(width, toolbar), 4, 274, 82);
-		return Pixels(width / ui - 55, (toolbar.Bottom + 14f) / ui - 18, 54, 300);
+			return Pixels(width / ui - 310 + LifeOffset(width, toolbar, ui), 4, 274, 82);
+		return Pixels(width / ui - 55, (toolbar.Bottom / ui + 14f) - 18, 54, 300);
 	}
 
 	private readonly record struct Placement(float Scale, Vector2 Offset)
@@ -173,9 +204,18 @@ public class MobileResourceLayoutSystem : MobileSystem
 		MobileMenuSystem.RecordHudRegion(region);
 		int width = PlayerInput.RealScreenWidth;
 		Rectangle toolbar = Toolbar(width, PlayerInput.RealScreenHeight);
-		Vector2 offset = region == MobileInterfaceRegion.Life ? new(LifeOffset(width, toolbar), 0f)
-			: new(0f, Math.Max(0f, (toolbar.Bottom + 14f) / Main.UIScale - top));
-		return Place(region, offset);
+		float ui = RegionPixels(region, width, PlayerInput.RealScreenHeight);
+		Vector2 offset = region == MobileInterfaceRegion.Life ? new(LifeOffset(width, toolbar, ui), 0f)
+			: new(0f, Math.Max(0f, (toolbar.Bottom / ui + 14f) - top));
+		return PlaceRightHud(region, width, offset);
+	}
+
+	// Vanilla right-aligns these elements in its capped UI coordinate space.
+	// Compensate around the right edge when converting to mobile layout units.
+	private static Placement PlaceRightHud(MobileInterfaceRegion region, int width, Vector2 offset)
+	{
+		float factor = RegionPixels(region, width, PlayerInput.RealScreenHeight) / Main.UIScale;
+		return Place(region, offset * factor + new Vector2(width / Main.UIScale * (1f - factor), 0), factor);
 	}
 
 	private static void DrawFancyLife(On_FancyClassicPlayerResourcesDisplaySet.orig_DrawLifeBar orig,
@@ -243,9 +283,10 @@ public class MobileResourceLayoutSystem : MobileSystem
 			return;
 		}
 		int width = PlayerInput.RealScreenWidth;
-		float x = LifeOffset(width, Toolbar(width, PlayerInput.RealScreenHeight));
+		int height = PlayerInput.RealScreenHeight;
+		float x = LifeOffset(width, Toolbar(width, height), RegionPixels(MobileInterfaceRegion.Life, width, height));
 		horizontalLife = life;
-		horizontalMana = Place(MobileInterfaceRegion.Mana, new(x, 0));
+		horizontalMana = PlaceRightHud(MobileInterfaceRegion.Mana, width, new(x, 0));
 		horizontalMouse = new(Main.mouseX, Main.mouseY);
 		placingHorizontalBars = true;
 		try {
@@ -255,21 +296,86 @@ public class MobileResourceLayoutSystem : MobileSystem
 		finally { placingHorizontalBars = false; }
 	}
 
+	private static bool infoAlignmentAvailable;
+
+	private static void PositionInfoIcon(On_Main.orig_GetInfoAccIconPosition orig, int row, int startX, out int x, out int y)
+	{
+		if (!drawingHudInfo) {
+			orig(row, startX, out x, out y);
+			return;
+		}
+		// DrawInfoAccs adds 126 and a resolution-dependent row offset after this call.
+		// Place both the icon and its vanilla hover target in group-local coordinates.
+		x = 0;
+		int vanillaPitch = Main.screenHeight < 650 ? 20 : 22;
+		y = -126 + row * (InfoRowHeight - vanillaPitch);
+	}
+
+	private static void AlignInfoLabel(ILContext il)
+	{
+		var cursor = new ILCursor(il);
+		int size = -1, scale = -1;
+		if (!cursor.TryGotoNext(MoveType.After, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "MeasureString",
+			i => i.MatchStloc(out size)) || !cursor.TryGotoNext(i => i.MatchLdloc(out scale), i => i.MatchLdcI4(0), i => i.MatchLdcR4(0f),
+			i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "DrawString" && m.Parameters[^3].ParameterType.FullName == typeof(Vector2).FullName)) {
+			MobileControlsSession.Logger.Warn("Mobile information label alignment unavailable.");
+			return;
+		}
+		// The stack holds the glyph origin. Shift it by the measured width and
+		// undo vanilla's 20-unit advance, preserving each outline pass and long-label scale.
+		cursor.Emit(Mono.Cecil.Cil.OpCodes.Ldloc, il.Body.Variables[size]);
+		cursor.Emit(Mono.Cecil.Cil.OpCodes.Ldloc, il.Body.Variables[scale]);
+		cursor.EmitDelegate<Func<Vector2, Vector2, Vector2, Vector2>>((origin, measured, glyphScale) => {
+			if (drawingHudInfo) origin.X += measured.X + (20 + InfoLabelGap) / glyphScale.X;
+			return origin;
+		});
+		infoAlignmentAvailable = true;
+	}
+
+	private static void ScaleBuffContents(ILContext il)
+	{
+		var icon = new ILCursor(il);
+		if (icon.TryGotoNext(i => i.MatchLdcR4(1f), i => i.MatchLdcI4(0), i => i.MatchLdcR4(0f),
+			i => i.MatchCallvirt(typeof(SpriteBatch), nameof(SpriteBatch.Draw)))) {
+			icon.Index++;
+			icon.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_1);
+			icon.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_2);
+			icon.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_3);
+			icon.EmitDelegate<Func<float, int, int, int, float>>((scale, slot, x, y) => {
+				if (!drawingHudBuffs) return scale;
+				var texture = Terraria.GameContent.TextureAssets.Buff[Main.LocalPlayer.buffType[slot]];
+				return new Rectangle(x, y, texture.Width(), texture.Height()).Contains(Main.mouseX, Main.mouseY)
+					? SelectedBuffScale / BuffScale : scale;
+			});
+		}
+		// Vanilla already applies .8 to countdown glyphs. The mobile grid supplies that factor.
+		var cursor = new ILCursor(il);
+		if (cursor.TryGotoNext(i => i.MatchLdcR4(.8f), i => i.MatchLdcI4(0), i => i.MatchLdcR4(0f),
+			i => i.Operand is Mono.Cecil.MethodReference method && method.Name == "DrawString")) {
+			cursor.Index++;
+			cursor.EmitDelegate<Func<float, float>>(scale => drawingHudBuffs ? 1f : scale);
+		}
+	}
+
 	private static void DrawInfoAccs(On_Main.orig_DrawInterface_28_InfoAccs orig, Main self)
 	{
-		if (!Main.mapEnabled || !HudLayoutEnabled || !ReserveToolbar || (!Main.CanShowInfoAccs && !MobileMenuSystem.DrawingEditorHud)) {
+		if (!HudLayoutEnabled || Main.playerInventory || !Main.CanShowInfoAccs || !infoAlignmentAvailable) {
 			orig(self);
 			return;
 		}
-		if (MobileMenuSystem.DrawingEditorHud && Main.CanShowInfoAccs && MobileInventorySystem.HasVisibleWorldInfo)
-			MobileMenuSystem.RecordHudRegion(MobileInterfaceRegion.InfoDisplays);
-		const float scale = .7f;
-		Rectangle minimap = MobileJoystickLayout.GetMinimapBounds(MobileJoystickConfig.Instance,
-			PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-		float sourceY = Main.mapStyle == 1 ? 355f : 94f;
-		Vector2 offset = new((Main.screenWidth - 280f) * (1f - scale), minimap.Bottom / Main.UIScale + 6f - sourceY * scale);
-		using var _ = new PlacementScope(Place(MobileInterfaceRegion.InfoDisplays, offset, scale));
-		orig(self);
+		const MobileInterfaceRegion region = MobileInterfaceRegion.InfoDisplays;
+		int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
+		var layout = new MobileInventoryLayout(width, height, -1, MobileMenuSystem.InterfaceLayoutDraft);
+		Rectangle source = layout.RegionBounds(region);
+		Rectangle placed = layout.Apply(region, source);
+		if (MobileMenuSystem.DrawingEditorHud && MobileInventorySystem.HasVisibleWorldInfo)
+			MobileMenuSystem.RecordHudRegion(region, placed);
+		float scale = RegionPixels(region, width, height) * placed.Width / source.Width;
+		Vector2 icon = new(placed.Right - InfoIconSize * scale, placed.Top);
+		using var _ = new PlacementScope(new Placement(scale / Main.UIScale, icon / Main.UIScale));
+		drawingHudInfo = true;
+		try { orig(self); }
+		finally { drawingHudInfo = false; }
 	}
 
 	private static void HoverClassic(On_ClassicPlayerResourcesDisplaySet.orig_TryToHover orig, ClassicPlayerResourcesDisplaySet self)
@@ -295,8 +401,10 @@ public class MobileResourceLayoutSystem : MobileSystem
 		if (!HudLayoutEnabled && !MobileMinimapSystem.UseMobileFullscreen) { orig(self); return; }
 		drawingHudBuffs = true;
 		try {
-			currentBuffGrid = BuffGrid(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-			using var _ = new PlacementScope(Place(MobileInterfaceRegion.Buffs, Vector2.Zero));
+			int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
+			currentBuffGrid = BuffGrid(width, height);
+			float scale = RegionPixels(MobileInterfaceRegion.Buffs, width, height) / Main.UIScale;
+			using var _ = new PlacementScope(Place(MobileInterfaceRegion.Buffs, Vector2.Zero, scale));
 			orig(self);
 		}
 		finally { drawingHudBuffs = false; }

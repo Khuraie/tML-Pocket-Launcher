@@ -9,11 +9,19 @@ internal sealed class MobileInterfaceLayoutEditor
 	private readonly List<MobileInterfaceLayoutProfile> undo = new();
 	private readonly List<MobileInterfaceLayoutProfile> redo = new();
 	private const MobileInterfaceRegion ModLayoutRegion = MobileInterfaceRegion.CalamityDifficulty;
-	private readonly record struct ExternalEdit(MobileInterfaceRegionLayout ModLayout, Dictionary<string, (Vector2 Center, float Scale)> Panels);
-	private readonly List<ExternalEdit> externalUndo = new(), externalRedo = new();
+	private const string CalamityModName = "CalamityMod";
+	private sealed record ExternalEdit(string ModName, MobileInterfaceRegionLayout ModLayout,
+		Dictionary<string, MobileInterfaceRegionLayout> Elements, Dictionary<string, (Vector2 Center, float Scale)> Panels);
+	private sealed class ModHistory
+	{
+		internal readonly List<ExternalEdit> Undo = new(), Redo = new();
+	}
+	private readonly Dictionary<string, ModHistory> modHistories = new(StringComparer.OrdinalIgnoreCase);
+	private ModHistory selectedModHistory;
+	private readonly List<ExternalUiLayoutAdapter> selectedModAdapters = new();
 	internal readonly Dictionary<MobileInterfaceRegion, Rectangle> RenderedRegions = new();
 	private readonly List<ExternalUiBounds> livePanels = new();
-	private ExternalEdit externalOpening;
+	private readonly Dictionary<string, (Vector2 Center, float Scale)> openingPanels = new(StringComparer.OrdinalIgnoreCase);
 	private bool externalSaveAttempted;
 	private const int HistoryLimit = 32;
 
@@ -29,10 +37,34 @@ internal sealed class MobileInterfaceLayoutEditor
 		: new List<MobileInterfaceRegion>(RenderedRegions.Keys).ToArray();
 
 	public bool ExternalView { get; set; }
-	public string SelectedExternalUiId { get; set; }
+	public string SelectedModName { get; private set; }
+	public string SelectedModDisplayName { get; private set; }
+	public string SelectedExternalUiId { get; private set; }
 	public bool IsOpen { get; private set; }
-	public bool CanUndo => ExternalView ? externalUndo.Count > 0 : undo.Count > 0;
-	public bool CanRedo => ExternalView ? externalRedo.Count > 0 : redo.Count > 0;
+	public bool CanUndo => ExternalView ? selectedModHistory?.Undo.Count > 0 : undo.Count > 0;
+	public bool CanRedo => ExternalView ? selectedModHistory?.Redo.Count > 0 : redo.Count > 0;
+
+	internal IReadOnlyList<ExternalUiLayoutAdapter> SelectedModAdapters {
+		get {
+			selectedModAdapters.Clear();
+			foreach (var adapter in ExternalUiLayoutRegistry.Registered)
+				if (IsSelectedMod(adapter.ModName)) selectedModAdapters.Add(adapter);
+			selectedModAdapters.Sort((left, right) => StringComparer.CurrentCultureIgnoreCase.Compare(left.Name, right.Name));
+			return selectedModAdapters;
+		}
+	}
+
+	public void SelectMod(string name, string displayName)
+	{
+		ExternalView = true;
+		SelectedModName = name;
+		SelectedModDisplayName = displayName;
+		SelectedExternalUiId = null;
+		if (!modHistories.TryGetValue(name, out selectedModHistory))
+			modHistories[name] = selectedModHistory = new ModHistory();
+	}
+
+	private bool IsSelectedMod(string name) => SelectedModName != null && string.Equals(name, SelectedModName, StringComparison.OrdinalIgnoreCase);
 
 	public void Open(MobileInterfaceLayoutProfile profile)
 	{
@@ -41,11 +73,13 @@ internal sealed class MobileInterfaceLayoutEditor
 		Selected = MobileInterfaceRegion.Hotbar;
 		InventoryView = false;
 		ExternalView = false;
-		SelectedExternalUiId = null;
 		undo.Clear(); redo.Clear();
-		externalUndo.Clear(); externalRedo.Clear();
+		modHistories.Clear();
+		selectedModHistory = null;
+		SelectedModName = SelectedModDisplayName = SelectedExternalUiId = null;
+		selectedModAdapters.Clear();
 		externalSaveAttempted = false;
-		externalOpening = CaptureExternalEdit();
+		openingPanels.Clear();
 		RenderedRegions.Clear();
 		IsOpen = true;
 		ExternalUiLayoutRegistry.SetEditing(true);
@@ -54,21 +88,19 @@ internal sealed class MobileInterfaceLayoutEditor
 	public void Close(bool keepExternalChanges = false)
 	{
 		if (!keepExternalChanges) {
-			RestoreExternalEdit(externalOpening, restoreProfile: false);
-			if (externalSaveAttempted) {
-				foreach (var adapter in ExternalUiLayoutRegistry.Registered) {
-					try { adapter.Save(); }
-					catch (Exception error) { MobileControlsSession.Logger.Warn($"Could not restore {adapter.Name} layout", error); }
-				}
-			}
+			RestorePanels(openingPanels);
+			if (externalSaveAttempted) SaveEditedPanels();
 		}
 		ExternalUiLayoutRegistry.SetEditing(false);
 		IsOpen = false;
 		Draft = null;
 		Opening = null;
 		undo.Clear(); redo.Clear();
-		externalUndo.Clear(); externalRedo.Clear();
-		externalOpening = default;
+		modHistories.Clear();
+		selectedModHistory = null;
+		SelectedModName = SelectedModDisplayName = SelectedExternalUiId = null;
+		selectedModAdapters.Clear();
+		openingPanels.Clear();
 		RenderedRegions.Clear();
 		livePanels.Clear();
 	}
@@ -84,15 +116,21 @@ internal sealed class MobileInterfaceLayoutEditor
 		};
 	}
 
+	private static bool FitRegionHeight(MobileInterfaceRegion region) => region != MobileInterfaceRegion.Hotbar
+		|| MobileJoystickConfig.Instance?.HotbarOrientation == MobileHotbarOrientation.Horizontal;
+
 	public float MaximumScale(MobileInterfaceRegion region, int width, int height)
-		=> MobileInterfaceLayoutProfile.MaximumScaleFor(DefaultBounds(region, width, height), new Rectangle(0, 0, width, height));
+		=> MobileInterfaceLayoutProfile.MaximumScaleFor(DefaultBounds(region, width, height), new Rectangle(0, 0, width, height), FitRegionHeight(region));
 
 	public Rectangle Bounds(MobileInterfaceRegion region, int width, int height)
 	{
+		if (region == MobileInterfaceRegion.Hotbar)
+			return MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height, true, Draft).Bounds;
 		Rectangle defaults = DefaultBounds(region, width, height);
 		if (Draft?.Has(region) != true) return defaults;
+		Rectangle viewport = new(0, 0, width, height);
 		return MobileInterfaceLayoutProfile.Transform(Resolve(region, width, height), defaults, defaults,
-			new Rectangle(0, 0, width, height));
+			viewport, viewport, FitRegionHeight(region));
 	}
 
 
@@ -198,9 +236,7 @@ internal sealed class MobileInterfaceLayoutEditor
 	{
 		if (!CanUndo) return;
 		if (ExternalView) {
-			externalRedo.Add(CaptureExternalEdit());
-			RestoreExternalEdit(externalUndo[^1]);
-			externalUndo.RemoveAt(externalUndo.Count - 1);
+			RestoreHistory(selectedModHistory.Undo, selectedModHistory.Redo);
 			return;
 		}
 		redo.Add(Draft.Clone());
@@ -212,9 +248,7 @@ internal sealed class MobileInterfaceLayoutEditor
 	{
 		if (!CanRedo) return;
 		if (ExternalView) {
-			externalUndo.Add(CaptureExternalEdit());
-			RestoreExternalEdit(externalRedo[^1]);
-			externalRedo.RemoveAt(externalRedo.Count - 1);
+			RestoreHistory(selectedModHistory.Redo, selectedModHistory.Undo);
 			return;
 		}
 		undo.Add(Draft.Clone());
@@ -226,18 +260,32 @@ internal sealed class MobileInterfaceLayoutEditor
 	{
 		Draft.Validate();
 		externalSaveAttempted = true;
-		foreach (ExternalUiLayoutAdapter adapter in ExternalUiLayoutRegistry.Adapters) {
-			try { adapter.Save(); }
-			catch (Exception error) { MobileControlsSession.Logger.Warn($"Could not save {adapter.Name} layout", error); }
-		}
+		SaveEditedPanels();
 		return Draft.Clone();
 	}
 
-	public void CaptureExternalSelection(string id)
-		=> SelectedExternalUiId = ExternalUiLayoutRegistry.Find(id)?.Id;
+	private void SaveEditedPanels()
+	{
+		foreach (string id in openingPanels.Keys) {
+			var adapter = ExternalUiLayoutRegistry.Find(id);
+			if (adapter == null) continue;
+			try { adapter.Save(); }
+			catch (Exception error) { MobileControlsSession.Logger.Warn($"Could not save {adapter.Name} layout", error); }
+		}
+	}
 
-	public ExternalUiLayoutAdapter SelectedExternalUi
-		=> ExternalUiLayoutRegistry.Find(SelectedExternalUiId);
+	public void CaptureExternalSelection(string id)
+	{
+		var adapter = ExternalUiLayoutRegistry.Find(id);
+		SelectedExternalUiId = IsSelectedMod(adapter?.ModName) ? adapter.Id : null;
+	}
+
+	public ExternalUiLayoutAdapter SelectedExternalUi {
+		get {
+			var adapter = ExternalUiLayoutRegistry.Find(SelectedExternalUiId);
+			return IsSelectedMod(adapter?.ModName) ? adapter : null;
+		}
+	}
 
 	public void ResetSelectedExternalUi()
 	{
@@ -249,53 +297,92 @@ internal sealed class MobileInterfaceLayoutEditor
 
 	public void ResetExternalUiDefaults()
 	{
-		if (ExternalUiLayoutRegistry.Adapters.Count == 0) return;
-		PushExternalUndo();
-		foreach (ExternalUiLayoutAdapter adapter in ExternalUiLayoutRegistry.Adapters) adapter.RestoreDefault();
+		if (SelectedModName == null) return;
+		var adapters = SelectedModAdapters;
+		var saved = CaptureExternalEdit(SelectedModName);
+		if (adapters.Count == 0 && saved.Elements.Count == 0 && saved.ModLayout == null) return;
+		PushExternalUndo(saved);
+		foreach (ExternalUiLayoutAdapter adapter in adapters) adapter.RestoreDefault();
+		foreach (var id in saved.Elements.Keys) Draft.ExternalElements?.Remove(id);
+		if (IsSelectedMod(CalamityModName)) Draft.Reset(ModLayoutRegion);
 	}
 
 	internal IReadOnlyList<ExternalUiBounds> PreviewPanels()
 	{
 		MobileExternalUiSystem.CollectBounds(livePanels);
+		livePanels.RemoveAll(panel => !IsSelectedMod(panel.ModName));
 		return livePanels;
 	}
 
-	private ExternalEdit CaptureExternalEdit()
+	private ExternalEdit CaptureExternalEdit(string modName)
 	{
 		var panels = new Dictionary<string, (Vector2 Center, float Scale)>(StringComparer.OrdinalIgnoreCase);
 		foreach (var adapter in ExternalUiLayoutRegistry.Registered) {
+			if (adapter.UsesProfile || !string.Equals(adapter.ModName, modName, StringComparison.OrdinalIgnoreCase)) continue;
 			Rectangle bounds = adapter.Bounds;
 			if (!bounds.IsEmpty) panels[adapter.Id] = (new Vector2(bounds.Center.X, bounds.Center.Y), adapter.Scale);
 		}
-		return new ExternalEdit(Draft?.Has(ModLayoutRegion) == true ? Draft.Get(ModLayoutRegion) : null, panels);
+		var elements = new Dictionary<string, MobileInterfaceRegionLayout>(StringComparer.Ordinal);
+		string prefix = modName + ".";
+		if (Draft.ExternalElements != null) {
+			foreach (var pair in Draft.ExternalElements)
+				if (pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && pair.Value != null)
+					elements.Add(pair.Key, pair.Value.Clone());
+		}
+		var difficulty = string.Equals(modName, CalamityModName, StringComparison.OrdinalIgnoreCase) && Draft.Has(ModLayoutRegion)
+			? Draft.Get(ModLayoutRegion).Clone() : null;
+		return new ExternalEdit(modName, difficulty, elements, panels);
 	}
 
-	private void RestoreExternalEdit(ExternalEdit edit, bool restoreProfile = true)
+	private static void RestorePanels(Dictionary<string, (Vector2 Center, float Scale)> panels)
 	{
-		if (edit.Panels == null) return;
-		foreach (var adapter in ExternalUiLayoutRegistry.Registered) {
-			if (!edit.Panels.TryGetValue(adapter.Id, out var state)) continue;
-			adapter.Resize(state.Scale);
-			adapter.Move(state.Center, clampToScreen: false);
+		foreach (var pair in panels) {
+			var adapter = ExternalUiLayoutRegistry.Find(pair.Key);
+			if (adapter == null || adapter.UsesProfile) continue;
+			adapter.Resize(pair.Value.Scale);
+			adapter.Move(pair.Value.Center, clampToScreen: false);
 		}
-		if (!restoreProfile) return;
-		// Other tabs can change after an external edit. Restore only mod-owned regions here.
-		if (edit.ModLayout != null) Draft.Set(ModLayoutRegion, edit.ModLayout);
-		else Draft.Reset(ModLayoutRegion);
+	}
+
+	private void RestoreExternalEdit(ExternalEdit edit)
+	{
+		RestorePanels(edit.Panels);
+		if (string.Equals(edit.ModName, CalamityModName, StringComparison.OrdinalIgnoreCase)) {
+			if (edit.ModLayout != null) Draft.Set(ModLayoutRegion, edit.ModLayout);
+			else Draft.Reset(ModLayoutRegion);
+		}
+		string prefix = edit.ModName + ".";
+		if (Draft.ExternalElements != null) {
+			foreach (var id in new List<string>(Draft.ExternalElements.Keys))
+				if (id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) Draft.ExternalElements.Remove(id);
+		}
+		foreach (var pair in edit.Elements)
+			(Draft.ExternalElements ??= new(StringComparer.Ordinal))[pair.Key] = pair.Value.Clone();
 	}
 
 	private void RestoreBaseLayout(MobileInterfaceLayoutProfile profile)
 	{
 		if (Draft.Has(ModLayoutRegion)) profile.Set(ModLayoutRegion, Draft.Get(ModLayoutRegion));
 		else profile.Reset(ModLayoutRegion);
+		profile.ExternalElements = Draft.ExternalElements;
 		Draft = profile;
 	}
 
-	private void PushExternalUndo()
+	private void RestoreHistory(List<ExternalEdit> source, List<ExternalEdit> destination)
 	{
-		externalUndo.Add(CaptureExternalEdit());
-		if (externalUndo.Count > HistoryLimit) externalUndo.RemoveAt(0);
-		externalRedo.Clear();
+		destination.Add(CaptureExternalEdit(SelectedModName));
+		RestoreExternalEdit(source[^1]);
+		source.RemoveAt(source.Count - 1);
+	}
+
+	private void PushExternalUndo(ExternalEdit snapshot = null)
+	{
+		if (selectedModHistory == null) return;
+		snapshot ??= CaptureExternalEdit(SelectedModName);
+		foreach (var pair in snapshot.Panels) openingPanels.TryAdd(pair.Key, pair.Value);
+		selectedModHistory.Undo.Add(snapshot);
+		if (selectedModHistory.Undo.Count > HistoryLimit) selectedModHistory.Undo.RemoveAt(0);
+		selectedModHistory.Redo.Clear();
 	}
 
 	private void ClampToViewport(MobileInterfaceRegion region, Rectangle defaults, int width, int height)
@@ -323,7 +410,7 @@ internal sealed class MobileInterfaceLayoutEditor
 		if (region == MobileInterfaceRegion.PauseMenu) {
 			int rows = MobilePauseMenu.Create(Terraria.Social.SocialAPI.Network?.CanInvite() == true, Terraria.Main.LocalPlayer.difficulty == 3).Length;
 			var layout = new MobileMenuLayout(width, height, false, rows, editing: true);
-			return Rectangle.Union(layout.Panel, layout.Title);
+			return layout.VisibleBounds;
 		}
 		if (!MobileMenuPanelGeometry.Design(region).IsEmpty) return MobileMenuPanelGeometry.DefaultBounds(region, width, height);
 		if (Array.IndexOf(MobileTitleLayout.Regions, region) >= 0) return MobileTitleLayout.DefaultBounds(region, width, height);

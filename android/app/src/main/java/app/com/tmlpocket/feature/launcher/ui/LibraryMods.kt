@@ -25,6 +25,10 @@ import org.json.JSONObject
 
 private val terrariaColor = Regex("""\[c/[0-9a-fA-F]{6}:([^\]]*)]""")
 private fun JSONObject.modTitle() = terrariaColor.replace(optString("title")) { it.groupValues[1] }
+private fun JSONObject.updateTarget(modId: String, title: String) = params(
+    "appId" to 1281930, "id" to getString("id"), "expectedMod" to modId,
+    "expectedVersion" to getString("version"), "title" to title,
+)
 
 @Composable
 internal fun LibraryThumbnail(data: String) {
@@ -67,24 +71,37 @@ internal fun LibraryMods(ui: LauncherUi) {
         }
     }
     val candidateKey = remember(candidates) { JSONArray(candidates).toString() }
-    val matches = remember(candidateKey) { mutableStateMapOf<String, JSONObject?>() }
-    val icons = remember(candidateKey) { mutableStateMapOf<String, String>() }
-    var checking by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
+    val instance = ui.state.optString("activeInstance")
+    val queue = LocalStoreDownloads.current
+    var refresh by remember(instance) { mutableIntStateOf(0) }
+    var matches by remember(instance, candidateKey, refresh) { mutableStateOf<Map<String, JSONObject?>>(emptyMap()) }
+    val icons = remember(instance, candidateKey) { mutableStateMapOf<String, String>() }
+    var checking by remember(instance, candidateKey, refresh) { mutableStateOf(candidates.isNotEmpty()) }
+    val updates = remember(matches, mods) {
+        mods.mapNotNull { mod ->
+            val id = mod.getString("id")
+            val match = matches[id]?.takeIf { it.optBoolean("update") } ?: return@mapNotNull null
+            val title = mod.modTitle().ifBlank { id }
+            title to match.updateTarget(id, title)
+        }.distinctBy { it.second.getString("expectedMod") }
+    }
+    val pendingUpdates = updates.filter { queue.matching("workshop.download", it.second) == null }
+    var confirmUpdates by remember(instance, candidateKey, refresh) { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
     var sort by rememberSaveable { mutableStateOf("name") }
     var required by remember { mutableStateOf<JSONObject?>(null) }
     var pendingBulkEnabled by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(candidateKey, refresh) {
+    LaunchedEffect(instance, candidateKey, refresh) {
         if (candidates.isEmpty()) return@LaunchedEffect
-        checking = true
         try {
+            val results = mutableMapOf<String, JSONObject?>()
             candidates.chunked(8).forEach { batch ->
                 val found = ui.request("workshop.checkMods", params("mods" to JSONArray(batch))) as JSONObject
-                batch.forEach { val id = it.getString("id"); matches[id] = found.optJSONObject(id) }
+                batch.forEach { val id = it.getString("id"); results[id] = found.optJSONObject(id) }
             }
+            matches = results
             val count = matches.values.count { it?.optBoolean("update") == true }
             if (refresh > 0 || count > 0) ui.notify(ui.t("检查完成：{updates} 个可更新，{unknown} 个无法确认。")
                 .replace("{updates}", count.toString()).replace("{unknown}", matches.values.count { it == null }.toString()))
@@ -92,7 +109,7 @@ internal fun LibraryMods(ui: LauncherUi) {
         catch (e: Exception) { if (refresh > 0) ui.notify(ui.t(e.localizedMessage.orEmpty())) }
         finally { checking = false }
     }
-    LaunchedEffect(candidateKey) {
+    LaunchedEffect(instance, candidateKey) {
         for (batch in mods.filter { it.libraryString("error").isEmpty() }.chunked(24)) {
             try {
                 val found = ui.request("mods.icons", params("ids" to JSONArray(batch.map { it.getString("id") }))) as JSONObject
@@ -129,7 +146,15 @@ internal fun LibraryMods(ui: LauncherUi) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 LibraryModToolbar(ui, query, { query = it }, filter, { filter = it }, sort, { sort = it },
-                    checking, candidates.isNotEmpty(), { refresh++ }, ready && manageable.isNotEmpty(), { pendingBulkEnabled = it })
+                    updateLabel = when {
+                        checking -> "正在检查"
+                        pendingUpdates.isNotEmpty() -> "一键更新"
+                        updates.isNotEmpty() -> "更新中"
+                        else -> "检查更新"
+                    },
+                    canUpdate = !checking && candidates.isNotEmpty() && (updates.isEmpty() || pendingUpdates.isNotEmpty()),
+                    update = { if (pendingUpdates.isNotEmpty()) confirmUpdates = true else if (updates.isEmpty()) refresh++ },
+                    canManage = ready && manageable.isNotEmpty(), manage = { pendingBulkEnabled = it })
                 if (sorted.isEmpty() && (mods.isEmpty() || filter != "all" || query.isNotBlank())) LibraryEmptyMods(ui, mods.isNotEmpty()) { query = ""; filter = "all" }
             }
         }
@@ -148,8 +173,7 @@ internal fun LibraryMods(ui: LauncherUi) {
             }) {
                 if (error.isNotBlank()) Text(ui.t(error), color = MaterialTheme.colorScheme.error)
                 if (match?.optBoolean("update") == true) {
-                    StoreWorkshopDownload(ui, params("id" to match.getString("id"), "expectedMod" to id,
-                        "expectedVersion" to match.getString("version"), "appId" to 1281930), title)
+                    StoreWorkshopDownload(ui, match.updateTarget(id, title), title)
                 } else if (matches.containsKey(id)) Text(ui.t(if (match == null) "未找到可确认的工坊版本" else "已是最新兼容版本"))
                 LibraryActions {
                     if (error.isEmpty()) LibraryDetails(ui, title) {
@@ -169,6 +193,21 @@ internal fun LibraryMods(ui: LauncherUi) {
                 }
             }
         }
+    }
+    if (confirmUpdates && pendingUpdates.isNotEmpty()) {
+        LauncherAlertDialog(onDismissRequest = { confirmUpdates = false },
+            title = { Text(ui.t("更新全部模组？")) },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(ui.t("将下载并安装以下 {count} 个模组的兼容更新。").replace("{count}", pendingUpdates.size.toString()))
+                pendingUpdates.forEach { (title, target) -> Text("$title · ${target.getString("expectedVersion")}") }
+            } },
+            confirmButton = { Button(onClick = {
+                if (confirmUpdates && instance == ui.state.optString("activeInstance")) {
+                    confirmUpdates = false
+                    queue.enqueueModUpdates(pendingUpdates)
+                }
+            }) { Text(ui.t("确认更新")) } },
+            dismissButton = { TextButton(onClick = { confirmUpdates = false }) { Text(ui.t("取消")) } })
     }
     pendingBulkEnabled?.let { enabled ->
         LauncherAlertDialog(onDismissRequest = { pendingBulkEnabled = null },

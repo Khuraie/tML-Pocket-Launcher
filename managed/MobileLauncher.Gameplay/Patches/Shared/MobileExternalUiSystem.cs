@@ -33,6 +33,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		if (Main.dedServ) return;
 		FindForeignPanelTypes();
 		LoadRecipeBrowser();
+		LoadMagicStorageDragRendering();
 	}
 
 	// All optional mods have created their UI by this stage, regardless of
@@ -47,10 +48,11 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 	{
 		if (Main.ingameOptionsWindow && IsForeignState(self.CurrentState) && MobileMenuSystem.DrawingEditorScene) return;
 		if (SuspendBrowserInput(self)) return;
-		orig(self, time);
+		ApplyObservedBeforeInput(self.CurrentState);
+		MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
 	}
 
-	private static Rectangle PanelBounds(UIElement panel)
+	internal static Rectangle PanelBounds(UIElement panel)
 	{
 		if (panel == null) return Rectangle.Empty;
 		CalculatedStyle bounds = panel.GetOuterDimensions();

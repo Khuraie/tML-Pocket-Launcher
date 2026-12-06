@@ -2,7 +2,11 @@ using System;
 using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input.Touch;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
+using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.ModLoader;
 using Terraria.UI;
@@ -25,6 +29,7 @@ public sealed partial class MobileExternalUiSystem
 	private static Type cachedMagicSlotType, cachedMagicScrollbarType;
 	private static FieldInfo baseCurrentPageField, storagePageSlotZoneField, storagePageTopBarField;
 	private static FieldInfo craftingStorageZoneField, craftingResultZoneField, craftingStationZoneField;
+	private static Func<object, Item> magicSlotStoredItemGet;
 	private static PropertyInfo magicSlotStoredItemProp;
 	private static Func<object, float> scrollbarViewPosGet, scrollbarViewSizeGet, scrollbarMaxViewSizeGet;
 	private static Action<object, float> scrollbarViewPosSet;
@@ -432,6 +437,30 @@ public sealed partial class MobileExternalUiSystem
 		return false;
 	}
 
+	internal static Item ReadVisibleMagicSlot(UIElement slot, bool currentFrameOnly, out Rectangle bounds)
+	{
+		bounds = Rectangle.Empty;
+		if (slot?.Parent == null || Main.mapFullscreen || Main.hideUI) return null;
+		UIElement root = slot;
+		while (root.Parent != null) root = root.Parent;
+		var d = slot.GetDimensions();
+		Vector2 center = new(d.X + d.Width * 0.5f, d.Y + d.Height * 0.5f);
+		for (int pass = 0; pass < (currentFrameOnly ? 1 : 2); pass++) {
+			var panels = pass == 0 ? drawingInterfaces : visibleInterfaces;
+			foreach (var panel in panels) {
+				if (!ReferenceEquals(panel.State, root) || !ReferenceEquals(panel.Interface.CurrentState, root)) continue;
+				// A filtered or scrolled grid can detach, cover, or reuse its slot widgets.
+				for (UIElement hit = root.GetElementAt(center); hit != null; hit = hit.Parent) {
+					if (!ReferenceEquals(hit, slot)) continue;
+					bounds = ScreenBounds(d.X, d.Y, d.Width, d.Height, panel.Scale);
+					return ReadMagicSlotItem(slot);
+				}
+				return null;
+			}
+		}
+		return null;
+	}
+
 	private static Item ReadMagicSlotItem(UIElement slot)
 	{
 		if (slot == null) return null;
@@ -439,8 +468,9 @@ public sealed partial class MobileExternalUiSystem
 		if (cachedMagicSlotType != type) {
 			cachedMagicSlotType = type;
 			magicSlotStoredItemProp = type.GetProperty("StoredItem", Flags);
+			magicSlotStoredItemGet = CompilePropertyGetter<Item>(magicSlotStoredItemProp);
 		}
-		return magicSlotStoredItemProp?.GetValue(slot) as Item;
+		return magicSlotStoredItemGet != null ? magicSlotStoredItemGet(slot) : magicSlotStoredItemProp?.GetValue(slot) as Item;
 	}
 
 	private static UIElement FirstMagicStorageSlot(UIElement parent)
@@ -454,8 +484,31 @@ public sealed partial class MobileExternalUiSystem
 		return null;
 	}
 
+	private static ILHook magicSlotRenderHook;
+
+	private static void LoadMagicStorageDragRendering()
+	{
+		if (!ModLoader.TryGetMod("MagicStorage", out var mod)) return;
+		Type baseSlot = mod.Code.GetType(MagicStorageSlotName)?.BaseType;
+		MethodInfo render = baseSlot?.GetMethod("Render", Flags, null, new[] { typeof(SpriteBatch) }, null);
+		if (render == null || render.IsStatic) return;
+		try {
+			magicSlotRenderHook = new ILHook(render, il => {
+				var cursor = new ILCursor(il);
+				if (!cursor.TryGotoNext(MoveType.After, i => i.MatchCallvirt(baseSlot, "get_StoredItem"))) return;
+				// Replace only the item passed to ItemSlot.Draw. The slot's click and hover handlers see its real item.
+				cursor.Emit(OpCodes.Ldarg_0);
+				cursor.EmitDelegate<Func<Item, UIElement, Item>>(MobileInventorySystem.MagicSlotDisplayItem);
+			});
+		} catch (Exception error) {
+			MobileControlsSession.Logger.Warn("Could not enable Magic Storage drag source rendering.", error);
+		}
+	}
+
 	private static void UnloadMagicStorage()
 	{
+		magicSlotRenderHook?.Dispose();
+		magicSlotRenderHook = null;
 		cachedBaseStorageUiType = null;
 		cachedStoragePageType = null;
 		cachedCraftingStateType = null;
@@ -469,6 +522,7 @@ public sealed partial class MobileExternalUiSystem
 		craftingResultZoneField = null;
 		craftingStationZoneField = null;
 		magicSlotStoredItemProp = null;
+		magicSlotStoredItemGet = null;
 		scrollbarViewPosGet = scrollbarViewSizeGet = scrollbarMaxViewSizeGet = null;
 		scrollbarViewPosSet = null;
 		scrollbarVerticalGet = null;
@@ -478,9 +532,62 @@ public sealed partial class MobileExternalUiSystem
 
 public partial class MobileInventorySystem
 {
+	private UIElement selectedMagicSlot;
+	private int selectedMagicType, selectedMagicPrefix;
+	internal bool HasSelectedMagicSlot => selectedMagicSlot != null;
+
+	internal void ClearSelectedMagicItem() => selectedMagicSlot = null;
+
+	internal Item GetSelectedMagicItem() => ResolveSelectedMagicItem(false, out _);
+
+	private Item ResolveSelectedMagicItem(bool currentFrameOnly, out Rectangle bounds)
+	{
+		bounds = Rectangle.Empty;
+		if (selectedMagicSlot == null) return null;
+		Item current = Active ? MobileExternalUiSystem.ReadVisibleMagicSlot(selectedMagicSlot, currentFrameOnly, out bounds) : null;
+		if (current is { IsAir: false } && current.type == selectedMagicType && current.prefix == selectedMagicPrefix)
+			return current;
+		ClearSelectedMagicItem();
+		return null;
+	}
+
+	private void DrawSelectedMagicSlot()
+	{
+		if (ResolveSelectedMagicItem(true, out Rectangle bounds) != null) Border(bounds, Color.Gold);
+	}
+
+	private void SelectTappedMagicSlot(Vector2 pos)
+	{
+		if (!MobileExternalUiSystem.TryGetMagicStorageDragSlot(pos, out var slot, out var current, out _)
+			|| !ReferenceEquals(slot, magicDragSlot) || current.type != magicDragPreview.type || current.prefix != magicDragPreview.prefix) return;
+		selectedMagicSlot = slot;
+		selectedMagicType = current.type;
+		selectedMagicPrefix = current.prefix;
+		selectedContainerSlot = null;
+	}
+
 	private int magicDragFinger = -1;
 	private UIElement magicDragSlot;
-	private Item magicDragPreview;
+	private Item magicDragPreview, magicDragStored, magicDragRemainder;
+
+	internal static Item MagicSlotDisplayItem(Item current, UIElement slot)
+	{
+		var inventory = Instance;
+		return inventory?.magicDragging == true && ReferenceEquals(slot, inventory.magicDragSlot)
+			&& inventory.MatchesMagicDragItem(current) ? inventory.magicDragRemainder : current;
+	}
+
+	private bool MatchesMagicDragItem(Item current) => current is { IsAir: false }
+		&& ReferenceEquals(current, magicDragStored) && current.type == magicDragPreview.type
+		&& current.prefix == magicDragPreview.prefix && current.stack == magicDragPreview.stack + magicDragRemainder.stack;
+
+	private void ResetMagicDrag()
+	{
+		magicDragFinger = -1;
+		magicDragSlot = null;
+		magicDragStored = magicDragPreview = magicDragRemainder = null;
+		magicDragging = magicDragPendingDrop = false;
+	}
 	private Vector2 magicDragStart, magicDragPos, magicDragReleasePos;
 	private float magicDragScale = 1f;
 	private bool magicDragging, magicDragPendingDrop;
@@ -506,11 +613,8 @@ public partial class MobileInventorySystem
 
 	private void ClearMagicStorageTouch()
 	{
-		magicDragFinger = -1;
-		magicDragSlot = null;
-		magicDragPreview = null;
-		magicDragging = false;
-		magicDragPendingDrop = false;
+		if (!Active) ClearSelectedMagicItem();
+		ResetMagicDrag();
 		magicScrollFinger = -1;
 		magicScrollBar = null;
 	}
@@ -566,16 +670,16 @@ public partial class MobileInventorySystem
 		}
 
 		if (magicScrollFinger >= 0) {
-			magicDragFinger = -1;
-			magicDragSlot = null;
-			magicDragPreview = null;
-			magicDragging = false;
-			magicDragPendingDrop = false;
+			ResetMagicDrag();
 			return;
 		}
 
 		// 2. Drag items OUT of Magic Storage slots (Storage grid & Crafting stations/result) into Mobile Inventory.
 		if (magicDragFinger >= 0) {
+			if (!MatchesMagicDragItem(MobileExternalUiSystem.ReadVisibleMagicSlot(magicDragSlot, false, out _))) {
+				ResetMagicDrag();
+				return;
+			}
 			bool found = false;
 			foreach (var touch in touches) {
 				if (touch.Id != magicDragFinger) continue;
@@ -590,8 +694,8 @@ public partial class MobileInventorySystem
 						magicDragPendingDrop = true;
 						magicDragReleasePos = pos;
 					} else {
-						magicDragSlot = null;
-						magicDragPreview = null;
+						SelectTappedMagicSlot(pos);
+						ResetMagicDrag();
 					}
 					magicDragFinger = -1;
 					magicDragging = false;
@@ -605,8 +709,7 @@ public partial class MobileInventorySystem
 					magicDragPendingDrop = true;
 					magicDragReleasePos = magicDragPos;
 				} else {
-					magicDragSlot = null;
-					magicDragPreview = null;
+					ResetMagicDrag();
 				}
 				magicDragFinger = -1;
 				magicDragging = false;
@@ -619,7 +722,12 @@ public partial class MobileInventorySystem
 				if (!MobileExternalUiSystem.TryGetMagicStorageDragSlot(pos, out UIElement slot, out Item stored, out float scale)) continue;
 				magicDragFinger = touch.Id;
 				magicDragSlot = slot;
+				magicDragStored = stored;
 				magicDragPreview = stored.Clone();
+				magicDragPreview.stack = Math.Min(stored.stack, stored.maxStack);
+				int remaining = stored.stack - magicDragPreview.stack;
+				magicDragRemainder = remaining > 0 ? stored.Clone() : new Item();
+				magicDragRemainder.stack = remaining;
 				magicDragStart = magicDragPos = pos;
 				magicDragScale = scale;
 				magicDragging = false;
@@ -650,10 +758,9 @@ public partial class MobileInventorySystem
 		Vector2 startPos = magicDragStart;
 		Vector2 dropPos = magicDragReleasePos;
 		float scale = magicDragScale;
-		magicDragPendingDrop = false;
-		magicDragSlot = null;
-		magicDragPreview = null;
-		if (slot == null || slot.Parent == null || !Main.mouseItem.IsAir
+		bool sourceValid = MatchesMagicDragItem(MobileExternalUiSystem.ReadVisibleMagicSlot(slot, false, out _));
+		ResetMagicDrag();
+		if (!sourceValid || !Main.mouseItem.IsAir
 			|| Main.LocalPlayer.itemAnimation != 0 || Main.LocalPlayer.itemTime != 0)
 			return;
 		// Cancelled back inside Magic Storage or dropped outside the inventory area.
@@ -680,6 +787,8 @@ public partial class MobileInventorySystem
 				if (target.Accepts(Main.mouseItem)) {
 					NativeTouchClick(() => ItemSlot.LeftClick(target.Items, target.Context, target.Index));
 					if (ReferenceEquals(target.Items, Main.LocalPlayer.inventory) && target.Index < 50) {
+						ClearSelectedMagicItem();
+						selectedContainerSlot = null;
 						selectedSlot = target.Index;
 						Main.LocalPlayer.selectedItem = target.Index;
 					}

@@ -30,7 +30,8 @@ public partial class MobileInventorySystem
 
 	private readonly List<InventoryGestureSlot> gestureSlots = new();
 	private InventoryGestureSlot? dragSource, splitSource;
-	private Item dragItem, splitItem;
+	private Item dragItem, splitItem, dragRemainder;
+	private readonly Item emptyDragSlot = new();
 	private int dragStack, dragAmount, dragType, dragPrefix, splitStack, splitAmount, splitType, splitPrefix;
 	private Vector2 dragStart;
 	private Item touchCursorItem;
@@ -44,7 +45,16 @@ public partial class MobileInventorySystem
 	private bool pendingSelectedUse;
 	private int worldUseFinger = -1;
 	private bool worldUsePressed, usingCursorItem, worldUseRight, worldRightStarted;
-	private bool worldChestTouch, worldChestPending;
+	private bool worldChestTouch, worldChestPending, worldNpcTouch, worldNpcPending;
+	private long npcPressExpires;
+	internal static bool WorldNpcHeld => WorldUseHeld && Instance.worldNpcTouch;
+
+	internal static bool TakeWorldNpcPress()
+	{
+		bool pressed = Instance.worldNpcPending;
+		Instance.worldNpcPending = false;
+		return pressed;
+	}
 	private const int TrackpadWorldContact = int.MaxValue;
 	private const int MouseWorldContact = int.MaxValue - 1;
 	private bool trackpadWasDown;
@@ -69,7 +79,7 @@ public partial class MobileInventorySystem
 	private void ClearWorldUse()
 	{
 		worldUseFinger = -1;
-		worldUsePressed = worldUseRight = worldRightStarted = worldChestTouch = worldChestPending = false;
+		worldUsePressed = worldUseRight = worldRightStarted = worldChestTouch = worldChestPending = worldNpcTouch = worldNpcPending = false;
 	}
 
 	internal static void ConsumeMachineWorldUse()
@@ -81,7 +91,7 @@ public partial class MobileInventorySystem
 		&& display.Owner == null && Main.LocalPlayer.talkNPC < 0 && !MobileChatSystem.IsOpen && !Main.drawingPlayerChat
 		&& !inventoryToolsOpen && !infoPanelOpen && !craftingCategoryOpen && !dragSource.HasValue && !splitSource.HasValue && touchId < 0;
 
-	private bool WorldItemStillSelected(Player player) => worldChestTouch || (usingCursorItem
+	private bool WorldItemStillSelected(Player player) => worldNpcTouch || worldChestTouch || (usingCursorItem
 		? !Main.mouseItem.IsAir && Main.mouseItem.type == cursorUseType
 		: Main.mouseItem.IsAir && player.selectedItem == worldUseSlot && player.inventory[worldUseSlot].type == cursorUseType);
 
@@ -110,7 +120,7 @@ public partial class MobileInventorySystem
 		}
 		// Short taps can finish between paused input polls. Deliver one action to the
 		// next player update, then release. Entering a panel cancels it in Accept.
-		if (!worldUsePressed && !worldChestPending) ClearWorldUse();
+		if (!worldUsePressed && !worldChestPending && !(worldNpcPending && Environment.TickCount64 < npcPressExpires)) ClearWorldUse();
 
 		bool Accept(int id, Vector2 p, bool started) {
 			if (worldUseFinger >= 0 ? id != worldUseFinger : !started) return false;
@@ -122,13 +132,16 @@ public partial class MobileInventorySystem
 			if (worldUseFinger < 0) {
 				usingCursorItem = !Main.mouseItem.IsAir;
 				worldUseSlot = player.selectedItem;
-				worldChestTile = MobileWorldInteraction.ToWorld(p).ToTileCoordinates();
-				worldChestTouch = worldChestPending = MobileWorldInteraction.IsWorldChest(worldChestTile);
+				var world = MobileWorldInteraction.ToWorld(p);
+				worldNpcTouch = worldNpcPending = !usingCursorItem && MobileWorldInteraction.HasChatTarget(world);
+				if (worldNpcPending) npcPressExpires = Environment.TickCount64 + 250;
+				worldChestTile = world.ToTileCoordinates();
+				worldChestTouch = worldChestPending = !worldNpcTouch && MobileWorldInteraction.IsWorldChest(worldChestTile);
 				// Terraria's alternate-use check excludes the mouse item (slot 58).
-				bool right = worldChestTouch || !usingCursorItem && MobileJoystickInput.AimRightClickMode;
-				if (!worldChestTouch && !usingCursorItem && ((uint)worldUseSlot >= 50 || !right && player.inventory[worldUseSlot].IsAir)) return false;
+				bool right = worldNpcTouch || worldChestTouch || !usingCursorItem && MobileJoystickInput.AimRightClickMode;
+				if (!worldNpcTouch && !worldChestTouch && !usingCursorItem && ((uint)worldUseSlot >= 50 || !right && player.inventory[worldUseSlot].IsAir)) return false;
 				worldUseRight = worldRightStarted = right;
-				cursorUseType = worldChestTouch ? 0 : usingCursorItem ? Main.mouseItem.type : player.inventory[worldUseSlot].type;
+				cursorUseType = worldNpcTouch || worldChestTouch ? 0 : usingCursorItem ? Main.mouseItem.type : player.inventory[worldUseSlot].type;
 				worldUseFinger = id;
 				worldUsePressed = true;
 			}
@@ -149,7 +162,7 @@ public partial class MobileInventorySystem
 		MobileWorldInteraction.SetPointer(inventory.cursorUsePosition);
 		player.mouseInterface = Main.blockMouse = false;
 		if (inventory.worldUsePressed) player.delayUseItem = false;
-		player.controlUseTile = inventory.worldUseRight;
+		player.controlUseTile = inventory.worldUseRight && !inventory.worldNpcTouch;
 		player.controlUseItem = !inventory.worldUseRight;
 		if (inventory.worldUseRight) {
 			if (inventory.worldUsePressed) player.releaseUseTile = true;
@@ -166,10 +179,11 @@ public partial class MobileInventorySystem
 
 	private bool CanPauseInventoryUse(On_Main.orig_CanPauseGame orig)
 	{
-		if (MobileChatSystem.IsOpen) return false;
+		if (MobileChatSystem.IsOpen || MobileJoystickInput.ShowNpcControls && MobileJoystickInput.HasAnyControlTouch) return false;
 		// Vanilla blocks every mouse UI while itemAnimation > 0. Finish the
 		// existing attack before autopause freezes that timer indefinitely.
-		if (Active && Main.autoPause && (Main.LocalPlayer.itemAnimation > 0 || Main.LocalPlayer.itemTime > 0)) return false;
+		if ((Active || MobileJoystickInput.ShowNpcControls) && Main.autoPause
+			&& (Main.LocalPlayer.itemAnimation > 0 || Main.LocalPlayer.itemTime > 0)) return false;
 		if (Main.hasFocus && (WorldUseHeld || MobileJoystickInput.InventoryGameplayControls && MobileJoystickInput.HasAnyControlTouch)) return false;
 		if (Active && (pendingSelectedUse || explicitUseActive)) {
 			if (pendingSelectedUse || explicitUseGrace-- > 0 || Main.LocalPlayer.itemAnimation > 0) return false;
@@ -244,8 +258,10 @@ public partial class MobileInventorySystem
 		gestureSlots.Clear();
 		if (!fresh) return;
 		if (dragSource.HasValue && (!ReferenceEquals(dragSource.Value.Item, dragItem) || dragItem.stack != dragStack
-			|| dragItem.type != dragType || dragItem.prefix != dragPrefix))
+			|| dragItem.type != dragType || dragItem.prefix != dragPrefix)) {
 			dragSource = null;
+			dragging = false;
+		}
 		if (splitSource.HasValue && (!ReferenceEquals(splitSource.Value.Item, splitItem) || splitItem.stack != splitStack
 			|| splitItem.type != splitType || splitItem.prefix != splitPrefix))
 			splitSource = null;
@@ -268,6 +284,11 @@ public partial class MobileInventorySystem
 	{
 		if (dragging || !dragSource.HasValue || Vector2.DistanceSquared(position, dragStart) < 64 * layout.Scale * layout.Scale) return;
 		dragging = true;
+		dragRemainder = emptyDragSlot;
+		if (dragAmount > 0 && dragAmount < dragStack) {
+			dragRemainder = dragItem.Clone();
+			dragRemainder.stack = dragStack - dragAmount;
+		}
 		lastTappedSlot = null;
 		CloseRecipeDetails();
 	}
@@ -330,7 +351,10 @@ public partial class MobileInventorySystem
 		if (splitSource.HasValue) {
 			InventoryFrame(SplitPanel, "Tool", Color.White);
 			DrawSplitPreview(layout.SplitInput, splitStack - splitAmount);
-			DrawSplitPreview(layout.SplitOutput, splitAmount);
+			if (dragging && dragAmount > 0) {
+				if (!DrawElement(layout.SplitOutput, Color.White * .86f, "Slot")) InventorySurface(layout.SplitOutput, "Slot", Color.White * .86f);
+			}
+			else DrawSplitPreview(layout.SplitOutput, splitAmount);
 			if (!DrawElement(layout.SplitTrack, Color.White, "SliderTrack")) InventorySurface(SplitTrack, "SliderTrack", Color.White);
 			Rectangle thumb = new(0, 0, Math.Max(1, SplitTrack.Height * 3 / 2), SplitTrack.Height * 2);
 			thumb.X = SplitTrack.X + (int)(SplitTrack.Width * splitAmount / (float)splitStack) - thumb.Width / 2;
@@ -389,7 +413,7 @@ public partial class MobileInventorySystem
 				CloseRecipeDetails();
 				return;
 			}
-			if (TryTransferToMagicStorage(dropPosition)) {
+			if (TryTransferToBigBag(dropPosition) || TryTransferToMagicStorage(dropPosition)) {
 				dragSource = splitSource = null;
 				dragging = false;
 				CloseRecipeDetails();
@@ -498,9 +522,8 @@ public partial class MobileInventorySystem
 		r.X = (int)position.X - r.Width / 2;
 		r.Y = (int)position.Y - ((previewDrag || previewMagicOut) ? r.Height / 2 : r.Height);
 		if (previewMagicOut || previewDrag && touchInput) {
-			// Keep the touched cell visible. Move only the sprite, never the drop point.
-			r.X += position.X < layout.SafeViewport.Center.X ? r.Width : -r.Width;
-			r.Y += r.Height / 2;
+			// Lift the sprite just above the fingertip while keeping the drop point under it.
+			r.Y = (int)position.Y - r.Height;
 			r.X = Math.Clamp(r.X, layout.SafeViewport.Left, Math.Max(layout.SafeViewport.Left, layout.SafeViewport.Right - r.Width));
 			r.Y = Math.Clamp(r.Y, layout.SafeViewport.Top, Math.Max(layout.SafeViewport.Top, layout.SafeViewport.Bottom - r.Height));
 		}

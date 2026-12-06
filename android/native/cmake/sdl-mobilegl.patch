@@ -1,0 +1,10 @@
+--- a/src/video/android/SDL_androidrenderer.c
++++ b/src/video/android/SDL_androidrenderer.c
+@@ -37,6 +37,7 @@
+ 
+ static const SDL_AndroidRendererBackend renderer_backends[] = {
+     { "native", NULL, NULL, false },
++    { "mobilegl", "libMobileGL.so", "libMobileGL.so", true },
+     { "gl4es", "libEGL_gl4es.so", "libGL_gl4es.so", true },
+     { "angle", "libEGL_angle.so", "libGLESv2_angle.so", true },
+     { "mobileglues", "libmobileglues.so", "libmobileglues.so", true },

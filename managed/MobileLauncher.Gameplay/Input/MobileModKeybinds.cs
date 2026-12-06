@@ -14,6 +14,7 @@ internal static class MobileModKeybinds
 {
     private static readonly HashSet<string> current = new(StringComparer.Ordinal);
     private static readonly HashSet<string> previous = new(StringComparer.Ordinal);
+    private static bool handledRecipeQuery;
     private static int cachedKeyCount = -1;
     private static string[] cachedWheelSlots = Array.Empty<string>();
     private static readonly string[] WheelPriorityTerms = {
@@ -98,12 +99,14 @@ internal static class MobileModKeybinds
         return slash < 0 ? key : key[..slash] + ": " + FunctionName(key);
     }
 
+    internal static bool IsModTrigger(string code) => code?.StartsWith("TRIGGER_", StringComparison.Ordinal) == true && code.Contains('/');
+
     internal static string ButtonKey(MobileControlAction action, string key, MobileLauncherControl launcher)
     {
         if (launcher != null) {
             if (launcher.Type != "button") return null;
             string binding = launcher.String("keycode");
-            if (binding.StartsWith("TRIGGER_", StringComparison.Ordinal) && binding.Contains('/')) return binding[8..];
+            if (IsModTrigger(binding)) return binding[8..];
         }
         return action == MobileControlAction.ModKeybind ? key ?? "" : null;
     }
@@ -124,14 +127,32 @@ internal static class MobileModKeybinds
         if (!string.IsNullOrEmpty(key) && PlayerInput.Triggers.Current.KeyStatus.ContainsKey(key)) current.Add(key);
     }
 
+    internal static void Hold(string primary, IReadOnlyList<string> additional)
+    {
+        Hold(primary);
+        if (additional == null) return;
+        for (int i = 0; i < additional.Count; i++) {
+            string key = additional[i];
+            if (key?.Contains('/') == true) Hold(key);
+        }
+    }
+
     internal static bool IsHeld(string key) => !string.IsNullOrEmpty(key) && current.Contains(key);
+
+    internal static bool WasTouchPressed(string key) => current.Contains(key) && !previous.Contains(key);
 
     // Runs before Player.Update/ProcessTriggers, with native keyboard input intact.
     internal static void Apply()
     {
         if (current.Count == 0 && previous.Count == 0) return;
         var triggers = PlayerInput.Triggers;
-        foreach (string key in current) ApplyKey(triggers, key, heldNow: true);
+        const string query = "RecipeBrowser/QueryHoveredItem";
+        if (!current.Contains(query)) handledRecipeQuery = false;
+        else if (!previous.Contains(query)) handledRecipeQuery = MobileExternalUiSystem.QueryHighlightedRecipe();
+        foreach (string key in current) {
+            if (key == query && handledRecipeQuery) continue;
+            ApplyKey(triggers, key, heldNow: true);
+        }
         foreach (string key in previous)
             if (!current.Contains(key)) ApplyKey(triggers, key, heldNow: false);
     }
@@ -148,5 +169,5 @@ internal static class MobileModKeybinds
         triggers.JustReleased.KeyStatus[key] = !down && old;
     }
 
-    internal static void Reset() { current.Clear(); previous.Clear(); cachedKeyCount = -1; cachedWheelSlots = Array.Empty<string>(); }
+    internal static void Reset() { handledRecipeQuery = false; current.Clear(); previous.Clear(); cachedKeyCount = -1; cachedWheelSlots = Array.Empty<string>(); }
 }

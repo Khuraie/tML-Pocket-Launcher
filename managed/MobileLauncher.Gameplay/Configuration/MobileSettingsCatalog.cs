@@ -67,6 +67,8 @@ internal static class MobileSettingsCatalog
 		void Slider(string key, Func<float> get, Action<float> set, float min, float max, bool mod = false, bool percent = true) => items.Add(new MobileSetting {
 			LabelText = () => Text(key), Kind = MobileSettingKind.Slider, Read = get, Write = set, Min = min, Max = max,
 			Display = () => percent ? $"{get() * 100:0}%" : $"{get():0}", ModSetting = mod });
+		void ControlSizeSlider() => Slider("ControlSize", () => c.ControlScale, v => c.ControlScale = MathF.Round(v * 20) / 20,
+			MobileJoystickConfig.MinControlScale, MobileJoystickConfig.MaxControlScale, true);
 		void Choice(string key, Func<string[]> choices, Func<int> get, Action<int> set) => items.Add(new MobileSetting {
 			LabelText = () => Text(key), Kind = MobileSettingKind.Choice, ChoiceTexts = choices,
 			Read = () => get(), Write = v => set((int)v) });
@@ -95,7 +97,7 @@ internal static class MobileSettingsCatalog
 					() => Array.FindIndex(GameLanguages, name => GameCulture.FromCultureName(name).IsActive),
 					v => displayChange(() => LanguageManager.Instance.SetLanguage(GameCulture.FromCultureName(GameLanguages[v]))));
 				if (includeInterfaceLayoutEditor) Action("InterfaceLayoutEditor", MobileMenuSystem.OpenInterfaceLayoutEditor);
-				Slider("UIScale", () => Main.UIScaleWanted, v => Main.UIScale = v, .5f, 2f);
+				Slider("UIScale", () => Main.UIScaleWanted, v => Main.UIScale = MathF.Round(v * 100f) / 100f, .5f, 2f);
 				Slider("UIFontSize", () => c.UIFontScale, v => c.UIFontScale = v, .9f, 1.4f, true);
 				Slider("GameZoom", () => Main.GameZoomTarget, v => Main.GameZoomTarget = v, 1f, 2f);
 				Slider("MinimapScale", () => Main.MapScale, v => Main.MapScale = v, .5f, 1f);
@@ -124,8 +126,11 @@ internal static class MobileSettingsCatalog
 				Toggle("WindSway", () => Main.SettingsEnabled_TilesSwayInWind, v => Main.SettingsEnabled_TilesSwayInWind = v);
 				Choice("Waves", () => new[] { Text("Off"), Text("Low"), Text("Medium"), Text("High") }, () => Main.WaveQuality, v => Main.WaveQuality = v);
 				Toggle("Fullscreen", () => Main.graphics.IsFullScreen, v => { if(Main.graphics.IsFullScreen!=v) displayChange(Main.ToggleFullScreen); });
-				Action("ResolutionClickToCycle", () => displayChange(MobileNativeSettings.CycleResolution));
-				items[^1].Display = () => Main.PendingResolutionWidth+" × "+Main.PendingResolutionHeight;
+				Action("ResolutionClickToCycle", () => Main.QueueMainThreadAction(MobileNativeSettings.CycleResolution));
+				items[^1].Display = () => {
+					var size = MobileNativeSettings.CurrentRenderSize();
+					return $"{size.X} × {size.Y}";
+				};
 				Choice("FrameSkip", () => Enumerable.Range(247,3).Select(i => Lang.menu[i].Value).ToArray(), () => (int)Main.FrameSkipMode,
 					v => { for(int i=0;i<3 && (int)Main.FrameSkipMode!=v;i++) Main.CycleFrameSkipMode(); });
 				break;
@@ -159,11 +164,14 @@ internal static class MobileSettingsCatalog
 					() => (int)c.HotbarOrientation, v => c.HotbarOrientation = (MobileHotbarOrientation)v);
 				Toggle("HideGameControls", () => c.HideGameControls, v => c.HideGameControls = v, true);
 				Toggle("AutoHideControlsForKeyboardMouse", () => c.AutoHideControlsForKeyboardMouse, v => c.AutoHideControlsForKeyboardMouse = v, true);
-				Slider("ControlSize", () => c.ControlScale, v => c.ControlScale = MathF.Round(v*20)/20, .6f, 1.8f, true);
+				ControlSizeSlider();
 				Slider("ControlOpacity", () => c.Opacity, v => c.Opacity = v, .35f, 1, true);
 				Slider("StickDeadzone", () => c.JoystickDeadzone, v => c.JoystickDeadzone = v, .05f, .55f, true);
 				Slider("CursorSensitivity", () => c.CursorSensitivity, v => c.CursorSensitivity = v, .25f, 3f, true);
 				Slider("CursorOpacity", () => c.CursorOpacity, v => c.CursorOpacity = v, .4f, 1f, true);
+				Slider("StatusTextOffsetX", () => c.StatusTextOffsetX, v => c.StatusTextOffsetX = v, -.5f, .5f, true);
+				Slider("StatusTextOffsetY", () => c.StatusTextOffsetY, v => c.StatusTextOffsetY = v, -.705f, .295f, true);
+				Slider("StatusTextScale", () => c.StatusTextScale, v => c.StatusTextScale = v, .5f, 2f, true);
 				Slider("ReticleSize", () => c.AimReticleSize, v => c.AimReticleSize = MathF.Round(v / 2f) * 2f, 12, 80, true, false);
 				Slider("CrosshairSize", () => c.AimCrosshairSize, v => c.AimCrosshairSize = MathF.Round(v / 2f) * 2f, 12, 80, true, false);
 				Slider("AimDistance", () => c.AimDistance, v => c.AimDistance = (int)v, 160, 720, true, false);
@@ -174,7 +182,7 @@ internal static class MobileSettingsCatalog
 				if (MobileCalamityUiSystem.Available) Toggle("LockCalamityMeters", () => MobileCalamityUiSystem.Locked, v => MobileCalamityUiSystem.Locked = v);
 				Toggle("TopShortcuts", () => c.ShowTopButtons, v => c.ShowTopButtons=v, true);
 				Toggle("ModHotkeyWheel", () => c.ShowModHotkeyWheel, v => c.ShowModHotkeyWheel=v, true);
-				Slider("ControlSize", () => c.ControlScale, v => c.ControlScale=MathF.Round(v*20)/20, .6f, 1.8f, true);
+				ControlSizeSlider();
 				Slider("Opacity", () => c.Opacity, v => c.Opacity=v, .35f, 1, true);
 				break;
 			case 9:

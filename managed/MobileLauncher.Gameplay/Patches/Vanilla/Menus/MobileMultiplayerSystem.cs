@@ -5,7 +5,6 @@ using System.Linq;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
-using Microsoft.Xna.Framework.Input.Touch;
 using MonoMod.Cil;
 using MonoMod.RuntimeDetour;
 using Newtonsoft.Json;
@@ -119,27 +118,8 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 	}
 	private void ReadPointer()
 	{
-		MouseState mouse = Mouse.GetState();
-		if (touchId < 0) pointer = new(mouse.X, mouse.Y);
-		down = mouse.LeftButton == ButtonState.Pressed;
-		bool cancelled = false;
-		TouchCollection touches = MobileTouchInput.GetMenuContacts();
-		if (MobileTrackpad.Enabled) { touchId = -1; down = MobileTrackpad.ReadPointer(ref pointer); }
-		if (touchId < 0) foreach (TouchLocation touch in touches)
-			if (touch.State == TouchLocationState.Pressed) { touchId = touch.Id; break; }
-		if (touchId >= 0) {
-			bool found = false; down = false;
-			foreach (TouchLocation touch in touches) {
-				if (touch.Id != touchId) continue;
-				found = true;
-				int width = TouchPanel.DisplayWidth > 0 ? TouchPanel.DisplayWidth : PlayerInput.RealScreenWidth;
-				int height = TouchPanel.DisplayHeight > 0 ? TouchPanel.DisplayHeight : PlayerInput.RealScreenHeight;
-				pointer = new(touch.Position.X * PlayerInput.RealScreenWidth / width, touch.Position.Y * PlayerInput.RealScreenHeight / height);
-				cancelled = touch.State == TouchLocationState.Invalid;
-				down = !cancelled && touch.State != TouchLocationState.Released; break;
-			}
-			cancelled |= !found; if (!down) touchId = -1;
-		}
+		down = MobileTouchInput.ReadUiPointer(ref touchId, ref pointer, out bool cancelled);
+		var mouse = Mouse.GetState();
 		int delta = mouse.ScrollWheelValue - wheel; wheel = mouse.ScrollWheelValue;
 		if (waitForRelease) { if (!down) waitForRelease = false; return; }
 		if (cancelled) { CancelPress(); return; }

@@ -69,7 +69,12 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
         // Send only the visible preset. Other presets may each contain embedded artwork.
         val slot = profile.optInt("ActiveCustomPresetIndex", 0)
         val preset = profile.optJSONArray("CustomPresets")?.optJSONObject(slot)
+        val gameConfig = File(settings.userData, "config.json")
+        val uiScale = runCatching {
+            JSONObject(gameConfig.readText().removePrefix("\uFEFF")).optDouble("UIScale", 1.0)
+        }.getOrDefault(1.0).takeIf { it.isFinite() } ?: 1.0
         return MobileControlsSettings.layoutOf(profile)
+            .put("UIScale", uiScale.coerceIn(.5, 2.0))
             .put("ActiveCustomPresetIndex", 0)
             .put("CustomPresets", JSONArray().apply { if (preset != null) put(preset) })
     }
@@ -163,8 +168,12 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
         if (active != oldId && marker.exists() && uiMarker.exists() && appearanceMarker.exists()) return
         if (active == oldId || !marker.exists() && live.optString("ControlLayout", "1").lowercase() in setOf("1", "advanced")) {
             val styled = ControlLayoutArchive.read(replacement).profile
-            val next = if (active == oldId) styled else MobileControlsSettings.layoutOf(live).apply {
-                styled.keys().forEach { key -> if (key != "InterfaceLayout") put(key, styled.get(key)) }
+            val next = MobileControlsSettings.layoutOf(live).apply {
+                val hasLayout = has("ControlLayout") || has("CustomPresets")
+                styled.keys().forEach { key ->
+                    val selection = key in setOf("ControlLayout", "ActiveCustomPresetIndex", "CustomPresets")
+                    if (!has(key) && key != "InterfaceLayout" && !(selection && hasLayout)) put(key, styled.get(key))
+                }
                 addInterfaceStyle(this, styled)
             }
             settings.applyPack(next, replacementId)

@@ -5,7 +5,6 @@ using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
-using Microsoft.Xna.Framework.Input.Touch;
 using ReLogic.Content;
 using ReLogic.Graphics;
 using Terraria;
@@ -100,25 +99,9 @@ public class MobileSelectionSystem : MobileSystem
 		bool escape = Keyboard.GetState().IsKeyDown(Keys.Escape);
 		if (escape && !escapeDown && !nativeView) { escapeDown = escape; InvokeState("GoBackClick"); return; }
 		escapeDown = escape;
-		bool previous = down, cancelled = false;
+		bool previous = down;
+		down = MobileTouchInput.ReadUiPointer(ref touchId, ref pointer, out bool cancelled);
 		var mouse = Mouse.GetState();
-		if (touchId < 0) pointer = new(mouse.X, mouse.Y);
-		down = mouse.LeftButton == ButtonState.Pressed;
-		TouchCollection touches = MobileTouchInput.GetMenuContacts();
-		if (MobileTrackpad.Enabled) { touchId = -1; down = MobileTrackpad.ReadPointer(ref pointer); }
-		if (touchId < 0) foreach (TouchLocation t in touches) if (t.State == TouchLocationState.Pressed) { touchId = t.Id; break; }
-		if (touchId >= 0) {
-			bool found = false; down = false;
-			foreach (TouchLocation t in touches) {
-				if (t.Id != touchId) continue;
-				found = true;
-				int width = TouchPanel.DisplayWidth > 0 ? TouchPanel.DisplayWidth : PlayerInput.RealScreenWidth;
-				int height = TouchPanel.DisplayHeight > 0 ? TouchPanel.DisplayHeight : PlayerInput.RealScreenHeight;
-				pointer = new(t.Position.X * PlayerInput.RealScreenWidth / width, t.Position.Y * PlayerInput.RealScreenHeight / height);
-				cancelled = t.State == TouchLocationState.Invalid; down = !cancelled && t.State != TouchLocationState.Released; break;
-			}
-			cancelled |= !found; if (!down) touchId = -1;
-		}
 		int delta = mouse.ScrollWheelValue - wheel; wheel = mouse.ScrollWheelValue;
 		if (waitForRelease) { if (!down) waitForRelease = false; return; }
 		if (cancelled) { CancelPress(); return; }

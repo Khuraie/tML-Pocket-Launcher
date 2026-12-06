@@ -704,6 +704,9 @@ UI: {
 	Connect: Connect
 	Consumables: Consumables
 	Container: Container
+	StatusTextOffsetX: Status text horizontal offset
+	StatusTextOffsetY: Status text vertical offset
+	StatusTextScale: Status text size
 	ControlOpacity: Control opacity
 	ControlSize: Control size
 	Controls: Controls
@@ -832,6 +835,34 @@ UI: {
 	LayoutPauseMenu: Pause menu
 	LayoutSettingsMenu: Settings panel
 	LayoutNpcDialog: NPC dialogue
+	MergeDoubleSize: Merge at 2×
+	PropertyX: "Horizontal position"
+	PropertyY: "Vertical position"
+	PropertyWidth: "Width"
+	PropertyHeight: "Height"
+	PropertyLockRatio: "Lock aspect ratio"
+	PropertyRotation: "Rotation"
+	PropertytextureTint: "Texture tint"
+	PropertyGameArtwork: "Game artwork"
+	PropertyShape: "Shape"
+	PropertyCIRCLE: "Circle"
+	PropertyRECTANGLE: "Rectangle"
+	PropertyPOLYGON: "Polygon"
+	PropertyKnob: "Stick knob size"
+	PropertySectors: "Sector"
+	PropertyTextOpacity: "Text opacity"
+	PropertyStroke: "Border width"
+	PropertyCorner: "Corner radius"
+	PropertyVisible: "Visible in game"
+	PropertyToggle: "Tap to toggle"
+	PropertybgColor: "Background color"
+	PropertystrokeColor: "Border color"
+	PropertytextColor: "Text color"
+	PropertyR: "Red"
+	PropertyG: "Green"
+	PropertyB: "Blue"
+	PropertyVertex: "Vertex"
+	PropertyPngError: "Choose a PNG up to 256 × 256 and 128 KiB."
 	MoreControlProperties: More properties
 	InterfaceLayoutEditor: Interface layout editor
 	InvasionProgress: Invasion progress
@@ -892,8 +923,8 @@ UI: {
 	DirectTouchMode: Touchscreen mode
 	TrackpadMode: Mouse mode
 	ShowKeyboard: Show keyboard
-	PreviousHotbarSlot: Previous hotbar slot
-	NextHotbarSlot: Next hotbar slot
+	PreviousHotbarSlot: Scroll wheel up
+	NextHotbarSlot: Scroll wheel down
 	PerformanceDisplay: Performance display
 	PerformanceMean: Avg frame time
 	PerformanceWorst: Slowest frame
@@ -1005,6 +1036,11 @@ UI: {
 	InvArtVisibilityOn: "Visibility On"
 	ModUiConflictLegend: "Red: overlap     Purple: preview only     Blue: editable mod UI"
 	BossChecklistLogButton: Boss Checklist log button
+	InstalledModList: Installed Mods
+	NoInstalledMods: No mods installed
+	ModUiNotLoaded: Not loaded
+	ImproveGamePlayerStatsWindow: Player stats panel
+	ImproveGamePlayerStatsToggle: Player stats clover
 	NoEditableModUi: No editable mod UI
 	NoCompatibleModUI: No compatible mod UI
 	NoMatchingRecipes: No matching recipes
@@ -1070,6 +1106,7 @@ UI: {
 	Simple: Simple
 	Size: Size
 	ModButtonName: Name
+	HideModKeybindLabel: Hide shortcut text
 	MoveEditorBar: Move toolbar
 	EditorBarSize: Toolbar size
 	SizeLabel: Size:

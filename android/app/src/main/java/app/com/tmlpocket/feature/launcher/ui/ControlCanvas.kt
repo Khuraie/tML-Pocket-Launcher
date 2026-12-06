@@ -94,7 +94,8 @@ internal fun ControlCanvas(
                     }
                 }
             val aspect = pxWidth / pxHeight.coerceAtLeast(1f)
-            val controls = remember(profile, aspect) { visibleControls(profile, aspect) }
+            val uiScale = profile.num("UIScale", 1f).coerceIn(.5f, 2f)
+            val controls = remember(profile, aspect, uiScale) { visibleControls(profile, aspect, uiScale) }
             val nodes =
                 if (hud)
                     hudRegions.mapIndexed { index, (id, bounds) ->
@@ -122,7 +123,7 @@ internal fun ControlCanvas(
                         CanvasControl(
                             it.optString("Id"),
                             it.controlName(ui),
-                            controlBounds(it, profile, aspect),
+                            controlBounds(it, profile, aspect, uiScale),
                             it.num("Size", 1f),
                             it,
                         )
@@ -138,7 +139,7 @@ internal fun ControlCanvas(
                 key(node.id) {
                     var pan by remember { mutableStateOf(Offset.Zero) }
                     var zoom by remember { mutableFloatStateOf(1f) }
-                    val bounds = if (thumbnail) {
+                    val bounds = if (thumbnail && profile.index("ControlLayout", listOf("Simple", "Advanced", "Custom"), 1) != 2) {
                         val w = (node.bounds.width * 1.25f).coerceIn(0f, 1f)
                         val h = (node.bounds.height * 1.25f).coerceIn(0f, 1f)
                         ControlBounds(node.bounds.x.coerceIn(w/2, 1-w/2), node.bounds.y.coerceIn(h/2, 1-h/2), w, h)
@@ -188,7 +189,7 @@ internal fun ControlCanvas(
                                                     position(y + pan.y / pxHeight),
                                                     (node.scale * zoom).coerceIn(
                                                         if (hud) .5f else .35f,
-                                                        2f,
+                                                        if (hud) 2f else 3.5f,
                                                     ),
                                                 )
                                             }
@@ -298,6 +299,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
             data?.optBoolean("paintOverTexture") != true && it.isNotBlank()
         }
     val action = c.index("Action", gameActions)
+    val modButton = c.modButtonName() != null || (c.kind == 1 && gameActions[action] == "ModKeybind")
     val texture = c.optString("TextureName").ifBlank { data?.optString("nativeTexture").orEmpty() }
     val source = custom ?: textures?.optString(texture)?.takeIf(String::isNotBlank)
     val role = c.index("JoystickRole", stickRoles)
@@ -351,7 +353,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
                             CircleShape,
                         )
                 )
-            else
+            else if (!modButton)
                 Text(
                     if (action == 39) "‹" else if (action == 40) "›" else label,
                     fontSize = (maxHeight.value / 3).coerceIn(5f, 16f).sp,
@@ -361,6 +363,8 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
                             .copy(alpha = (data?.num("textOpacity", .9f) ?: .9f).coerceIn(0f, 1f)),
                 )
         }
+        if (modButton && !c.optBoolean("HideModKeybindLabel"))
+            Text(label, color = Color.White, fontSize = (maxHeight.value / 3).coerceIn(5f, 16f).sp, maxLines = 2)
         if (data != null)
             Box(
                 Modifier.fillMaxSize()

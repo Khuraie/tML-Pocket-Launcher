@@ -137,12 +137,15 @@ public sealed class MobileControlsSession : IDisposable
 
     private void PostInput(Action next)
     {
-        // Mods may read the current mouse state in their PostUpdateInput callbacks.
-        if (ready) Get<MobileJoystickSystem>().PostUpdateInput();
+        // PlayerInput has sampled hardware. Publish touch edges before mods poll them in PostUpdateInput.
+        if (ready) {
+            Get<MobileAssignedKeybinds>().PostUpdateInput();
+            Get<MobileJoystickSystem>().PostUpdateInput();
+        }
         next();
         if (ready)
             foreach (var system in loaded)
-                if (system is not MobileJoystickSystem) system.PostUpdateInput();
+                if (system is not (MobileJoystickSystem or MobileAssignedKeybinds)) system.PostUpdateInput();
     }
 
     private void ModifyLayers(Action<List<GameInterfaceLayer>> next, List<GameInterfaceLayer> layers)
