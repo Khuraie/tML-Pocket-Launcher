@@ -249,6 +249,8 @@ object TurnipDriver {
         return dir.isDirectory && dir.deleteRecursively()
     }
 
+    private fun pendingToken(): String = "${Build.FINGERPRINT}:vk11"
+
     fun enable(context: Context, selection: String = "turnip"): Boolean {
         if (!compatible || selection == "system") return false
         val isCustom = selection.startsWith(CUSTOM_PREFIX)
@@ -269,7 +271,8 @@ object TurnipDriver {
             requireTurnipName = true
         }
         val pending = pendingMarker(context, selection)
-        if (pending.isFile && runCatching { pending.readText().trim() == Build.FINGERPRINT }.getOrDefault(false)) {
+        val token = pendingToken()
+        if (pending.isFile && runCatching { pending.readText().trim() == token }.getOrDefault(false)) {
             Log.w(TAG, "Vulkan driver '$selection' crashed before first frame on previous launch; falling back to system Vulkan")
             return false
         }
@@ -295,7 +298,7 @@ object TurnipDriver {
             )
             if (ok) {
                 activePendingMarker = pending
-                runCatching { pending.writeText(Build.FINGERPRINT) }
+                runCatching { pending.writeText(token) }
             }
             ok
         } catch (failure: LinkageError) {

@@ -55,11 +55,41 @@ bool checkDevice(PFN_vkGetInstanceProcAddr proc, bool requireTurnipName) {
     destroy(instance, nullptr);
     return found;
 }
+VKAPI_ATTR VkResult VKAPI_CALL createInstanceWrapper(
+    const VkInstanceCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator,
+    VkInstance* pInstance) {
+    auto realCreate = reinterpret_cast<PFN_vkCreateInstance>(
+        turnipProc ? turnipProc(nullptr, "vkCreateInstance") : nullptr);
+    if (!realCreate) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!pCreateInfo) return realCreate(pCreateInfo, pAllocator, pInstance);
+
+    VkInstanceCreateInfo patchedInfo = *pCreateInfo;
+    VkApplicationInfo patchedApp{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    if (pCreateInfo->pApplicationInfo) {
+        patchedApp = *pCreateInfo->pApplicationInfo;
+    }
+    // SDL3 GPU requests Vulkan 1.0; Android 17 WSI calls Vulkan 1.1 vkGetPhysicalDeviceImageFormatProperties2
+    // without a KHR fallback, which is NULL in a 1.0 instance dispatch table.
+    if (patchedApp.apiVersion < VK_API_VERSION_1_1) {
+        __android_log_print(ANDROID_LOG_INFO, tag,
+            "Upgrading Vulkan instance apiVersion 0x%x -> 1.1 for Android WSI compatibility",
+            patchedApp.apiVersion);
+        patchedApp.apiVersion = VK_API_VERSION_1_1;
+        patchedInfo.pApplicationInfo = &patchedApp;
+        return realCreate(&patchedInfo, pAllocator, pInstance);
+    }
+    return realCreate(pCreateInfo, pAllocator, pInstance);
+}
 }
 
 extern "C" __attribute__((visibility("default"))) VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
 vkGetInstanceProcAddr(VkInstance instance, const char* name) {
-    return turnipProc ? turnipProc(instance, name) : nullptr;
+    if (!turnipProc) return nullptr;
+    if (!instance && name && std::strcmp(name, "vkCreateInstance") == 0) {
+        return reinterpret_cast<PFN_vkVoidFunction>(createInstanceWrapper);
+    }
+    return turnipProc(instance, name);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
