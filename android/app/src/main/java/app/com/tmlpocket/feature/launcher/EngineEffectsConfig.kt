@@ -16,6 +16,8 @@ object EngineEffectsConfig {
     const val MAX_DUST_BUDGET = 6000
     const val MIN_LIGHTING_BUDGET = 1
     const val MAX_LIGHTING_BUDGET = 4
+    const val MIN_RT_CADENCE = 0
+    const val MAX_RT_CADENCE = 4
     private const val DEVICE_CACHE_PREFS = "launcher-device-cache"
     private const val GPU_RENDERER_KEY = "gpu_renderer"
 
@@ -175,6 +177,7 @@ object EngineEffectsConfig {
             .put("OffscreenGoreCulling", true)
             .put("MaxActiveDustBudget", 600)
             .put("LightingUpdateBudget", 2)
+            .put("RenderTargetCadence", 3)
             .put("TileBatching", true)
             .put("SpriteBatchFastPath", false)
             .put("HotLoopPooling", true)
@@ -192,6 +195,7 @@ object EngineEffectsConfig {
             .put("OffscreenGoreCulling", true)
             .put("MaxActiveDustBudget", 3500)
             .put("LightingUpdateBudget", 1)
+            .put("RenderTargetCadence", 2)
             .put("TileBatching", true)
             .put("SpriteBatchFastPath", false)
             .put("HotLoopPooling", true)
@@ -209,6 +213,7 @@ object EngineEffectsConfig {
             .put("OffscreenGoreCulling", false)
             .put("MaxActiveDustBudget", 6000)
             .put("LightingUpdateBudget", 1)
+            .put("RenderTargetCadence", 2)
             .put("TileBatching", true)
             .put("SpriteBatchFastPath", false)
             .put("HotLoopPooling", true)
@@ -226,6 +231,7 @@ object EngineEffectsConfig {
             .put("OffscreenGoreCulling", true)
             .put("MaxActiveDustBudget", 2000)
             .put("LightingUpdateBudget", 1)
+            .put("RenderTargetCadence", 3)
             .put("TileBatching", true)
             .put("SpriteBatchFastPath", false)
             .put("HotLoopPooling", true)
@@ -260,6 +266,7 @@ object EngineEffectsConfig {
     private fun matchesPreset(actual: JSONObject, expected: JSONObject): Boolean =
         actual.optInt("MaxActiveDustBudget") == expected.optInt("MaxActiveDustBudget") &&
             actual.optInt("LightingUpdateBudget") == expected.optInt("LightingUpdateBudget") &&
+            actual.optInt("RenderTargetCadence", expected.optInt("RenderTargetCadence")) == expected.optInt("RenderTargetCadence") &&
             actual.optBoolean("LowEndCullMargins") == expected.optBoolean("LowEndCullMargins") &&
             normalizeThermalMode(actual.opt("ThermalStepDownMode"), "off") == expected.optString("ThermalStepDownMode") &&
             actual.optBoolean("OffscreenDustCulling") == expected.optBoolean("OffscreenDustCulling") &&
@@ -320,6 +327,10 @@ object EngineEffectsConfig {
             else fallback.optInt("LightingUpdateBudget")
         val light = lightRaw.coerceIn(MIN_LIGHTING_BUDGET, MAX_LIGHTING_BUDGET)
 
+        val rtRaw = if (source.has("RenderTargetCadence")) source.optInt("RenderTargetCadence", fallback.optInt("RenderTargetCadence", 2))
+            else fallback.optInt("RenderTargetCadence", 2)
+        val rtCadence = rtRaw.coerceIn(MIN_RT_CADENCE, MAX_RT_CADENCE)
+
         val fallbackThermal = normalizeThermalMode(fallback.opt("ThermalStepDownMode"), "on")
         val thermalMode = when {
             source.has("ThermalStepDownMode") -> normalizeThermalMode(source.opt("ThermalStepDownMode"), fallbackThermal)
@@ -333,6 +344,7 @@ object EngineEffectsConfig {
             .put("OffscreenGoreCulling", boolVal("OffscreenGoreCulling"))
             .put("MaxActiveDustBudget", dust)
             .put("LightingUpdateBudget", light)
+            .put("RenderTargetCadence", rtCadence)
             .put("TileBatching", boolVal("TileBatching"))
             .put("SpriteBatchFastPath", false)
             .put("HotLoopPooling", boolVal("HotLoopPooling"))
@@ -353,6 +365,7 @@ object EngineEffectsConfig {
             .put("OffscreenGoreCulling", config.optBoolean("OffscreenGoreCulling", true))
             .put("MaxActiveDustBudget", config.optInt("MaxActiveDustBudget", 2000).coerceIn(MIN_DUST_BUDGET, MAX_DUST_BUDGET))
             .put("LightingUpdateBudget", config.optInt("LightingUpdateBudget", 1).coerceIn(MIN_LIGHTING_BUDGET, MAX_LIGHTING_BUDGET))
+            .put("RenderTargetCadence", config.optInt("RenderTargetCadence", 2).coerceIn(MIN_RT_CADENCE, MAX_RT_CADENCE))
             .put("TileBatching", config.optBoolean("TileBatching", true))
             .put("SpriteBatchFastPath", false)
             .put("HotLoopPooling", config.optBoolean("HotLoopPooling", true))
