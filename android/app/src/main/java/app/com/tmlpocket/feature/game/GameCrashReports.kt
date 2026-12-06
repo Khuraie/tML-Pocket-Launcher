@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.Context
 import android.net.Uri
 import app.com.tmlpocket.feature.installation.GameStorage
+import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
+import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.patches.PatchRepository
 import android.os.Build
 import android.os.Process
 import android.util.AtomicFile
@@ -56,11 +59,57 @@ internal object GameCrashReports {
         stopCapture()
         val session = UUID.randomUUID().toString()
         val folder = directory(context, session).apply { mkdirs() }
-        write(File(folder, "session.json"), JSONObject()
+        val sessionJson = JSONObject()
             .put("started", System.currentTimeMillis()).put("version", version)
             .put("launcher", "${app.com.tmlpocket.BuildConfig.VERSION_NAME} (${app.com.tmlpocket.BuildConfig.VERSION_CODE})")
             .put("device", "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            .put("renderer", renderer).toString())
+            .put("renderer", renderer)
+        runCatching {
+            val memInfo = ActivityManager.MemoryInfo()
+            context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memInfo)
+            val totalRamMiB = memInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L)
+            val availRamMiB = memInfo.availMem.coerceAtLeast(0L) / (1024L * 1024L)
+            val soc = EngineEffectsConfig.currentSocName()
+            val gpu = EngineEffectsConfig.readCachedGpuRenderer(context)
+            val cpuCores = Runtime.getRuntime().availableProcessors()
+            val is64Bit = Process.is64Bit()
+            val recommendedTier = EngineEffectsConfig.recommendTier(soc, gpu, cpuCores, totalRamMiB, is64Bit)
+            val prefs = LauncherSettings(context).read()
+            val mobilePerfEnabled = "mobile-perf" in PatchRepository(File(context.filesDir, "patches")).enabledBuiltinIds()
+            val effects = EngineEffectsConfig.read(GameStorage(context).userData(), recommendedTier)
+            val resolution = when {
+                prefs.optBoolean("customResolutionEnabled") ->
+                    "${prefs.optInt("customResolutionWidth")}x${prefs.optInt("customResolutionHeight")}"
+                prefs.optBoolean("fixed1080p") -> "2400x1080"
+                else -> "${prefs.optInt("renderResolutionPercent", 100)}%"
+            }
+            sessionJson.put(
+                "specs",
+                JSONObject()
+                    .put("soc", soc)
+                    .put("gpu", gpu)
+                    .put("cpuCores", cpuCores)
+                    .put("is64Bit", is64Bit)
+                    .put("totalRamMiB", totalRamMiB)
+                    .put("availableRamMiB", availRamMiB)
+                    .put("recommendedEngineTier", recommendedTier),
+            )
+            sessionJson.put(
+                "settings",
+                JSONObject()
+                    .put("performanceProfile", prefs.optString("performanceProfile", "balanced"))
+                    .put("adpfEnabled", prefs.optBoolean("adpfEnabled", true))
+                    .put("swappyEnabled", prefs.optBoolean("swappyEnabled", true))
+                    .put("resolution", resolution)
+                    .put("highRefreshRate", prefs.optBoolean("highRefreshRate", false))
+                    .put("astc", prefs.optBoolean("textureMemorySaving", false))
+                    .put("managedMemoryMode", prefs.optString("managedMemoryMode", "default"))
+                    .put("managedHeapLimitMiB", prefs.optInt("managedHeapLimitMiB", 0))
+                    .put("mobilePerfEnabled", mobilePerfEnabled)
+                    .put("engineEffectsTier", effects.optString("tier", recommendedTier)),
+            )
+        }
+        write(File(folder, "session.json"), sessionJson.toString())
         write(File(root(context), "current"), session)
         // Bound retained data. Never touch game worlds, players or other log directories.
         root(context).listFiles()?.filter { it.isDirectory && it.name != session }

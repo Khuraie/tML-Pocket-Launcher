@@ -683,11 +683,24 @@ private fun RuntimeSettings(ui: LauncherUi) {
         SettingsHeading(ui.t("游戏与运行"))
         SettingsRow(ui, "设备与内存信息", deviceSummary) {
             LauncherButton(onClick = {
+                val mobilePerfOn = ui.state.optJSONArray("patches").objects()
+                    .any { it.optString("id") == "mobile-perf" && it.optBoolean("enabled") }
+                val recTier = deviceInfo?.optString("recommendedEngineTier").orEmpty().ifBlank { "mid" }
+                val effectsTier = ui.state.optJSONObject("engineEffects")?.optString("tier").orEmpty().ifBlank { recTier }
+                val resText = when {
+                    p.optBoolean("customResolutionEnabled") ->
+                        "${p.optInt("customResolutionWidth")}x${p.optInt("customResolutionHeight")}"
+                    p.optBoolean("fixed1080p") -> "2400x1080"
+                    else -> "${p.optInt("renderResolutionPercent", 100)}%"
+                }
                 val report = buildString {
                     appendLine("Device: $deviceLine")
                     if (totalRamMiB > 0) appendLine("RAM: ${formatMiB(totalRamMiB)} total (${formatMiB(availRamMiB)} free)")
-                    appendLine("Mods: ${enabledMods.size} enabled" + if (heavyNames.isNotEmpty()) " (heavy: ${heavyNames.joinToString(", ")})" else "")
+                    appendLine("Profile: ${p.optString("performanceProfile", "balanced")} | ADPF: ${if (p.optBoolean("adpfEnabled", true)) "on" else "off"} | Swappy: ${if (p.optBoolean("swappyEnabled", true)) "on" else "off"}")
+                    appendLine("Renderer: ${p.optString("rendererPlugin", "native")} | Res: $resText | ASTC: ${if (p.optBoolean("textureMemorySaving", false)) "on" else "off"} | HighHz: ${if (p.optBoolean("highRefreshRate", false)) "on" else "off"}")
+                    appendLine("Game Effects: ${if (mobilePerfOn) "on ($effectsTier)" else "off"} (recommended: $recTier)")
                     appendLine("GC mode: $currentMemoryMode | Heap limit: ${if (savedHeapMiB > 0) "${savedHeapMiB} MiB" else "auto (${autoHeapMiB} MiB)"}")
+                    appendLine("Mods: ${enabledMods.size} enabled" + if (heavyNames.isNotEmpty()) " (heavy: ${heavyNames.joinToString(", ")})" else "")
                 }.trim()
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(ClipData.newPlainText("device-specs", report))
