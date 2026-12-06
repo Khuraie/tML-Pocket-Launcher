@@ -128,7 +128,7 @@ internal class LauncherController(private val context: Context) {
     init {
         detailsWorker.execute {
             if (closed) return@execute
-            val gpu = EngineEffectsConfig.probeGpuRenderer()
+            val gpu = EngineEffectsConfig.probeGpuRenderer(context)
             if (gpu.isNotEmpty() && !closed) {
                 val userData = runCatching { gameStorage.userData() }.getOrNull()
                 val recommended = recommendedEngineTier(readMemoryInfo())

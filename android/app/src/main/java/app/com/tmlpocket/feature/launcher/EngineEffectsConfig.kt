@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher
 
+import android.content.Context
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES20
@@ -15,6 +16,8 @@ object EngineEffectsConfig {
     const val MAX_DUST_BUDGET = 6000
     const val MIN_LIGHTING_BUDGET = 1
     const val MAX_LIGHTING_BUDGET = 4
+    private const val DEVICE_CACHE_PREFS = "launcher-device-cache"
+    private const val GPU_RENDERER_KEY = "gpu_renderer"
 
     val TIERS = listOf("low", "mid", "high", "flagship")
     val THERMAL_MODES = setOf("on", "light", "off")
@@ -26,11 +29,32 @@ object EngineEffectsConfig {
     @Volatile
     private var gpuProbed = false
 
-    fun probeGpuRenderer(): String {
+    fun readCachedGpuRenderer(context: Context): String {
+        val current = cachedGpuRenderer
+        if (current.isNotEmpty()) return current
+        val persisted = runCatching {
+            context.getSharedPreferences(DEVICE_CACHE_PREFS, Context.MODE_PRIVATE)
+                .getString(GPU_RENDERER_KEY, "")
+                .orEmpty()
+                .trim()
+        }.getOrDefault("")
+        if (persisted.isNotEmpty()) cachedGpuRenderer = persisted
+        return persisted
+    }
+
+    fun probeGpuRenderer(context: Context? = null): String {
         if (gpuProbed) return cachedGpuRenderer
         val detected = runCatching { queryEglRenderer() }.getOrDefault("").trim()
         cachedGpuRenderer = detected
         gpuProbed = true
+        if (detected.isNotEmpty() && context != null) {
+            runCatching {
+                context.getSharedPreferences(DEVICE_CACHE_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(GPU_RENDERER_KEY, detected)
+                    .apply()
+            }
+        }
         return detected
     }
 
@@ -71,7 +95,7 @@ object EngineEffectsConfig {
             }
             if (surface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, surface) }
             if (context != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, context) }
-            runCatching { EGL14.eglTerminate(display) }
+            // Never call eglTerminate on EGL_DEFAULT_DISPLAY: it is process-wide shared with HWUI/Compose.
         }
     }
 
@@ -111,7 +135,7 @@ object EngineEffectsConfig {
         }
 
         val isHighChip =
-            Regex("adreno[^0-9]*(650|660|710|720|725|730|732|735)").containsMatchIn(id) ||
+            Regex("adreno[^0-9]*(650|660|720|725|730|732|735|825)").containsMatchIn(id) ||
                 Regex("mali[- ]*g(610|615|710|715|720|78)").containsMatchIn(id) ||
                 Regex("xclipse[- ]*920").containsMatchIn(id) ||
                 Regex("(sm8250|sm8350|sm8450|sm8475|sm7475|sm7550|sm7675|sm8635|mt6895|mt6897|mt6983)").containsMatchIn(id) ||

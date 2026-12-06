@@ -66,7 +66,7 @@ object GameRuntime {
             runCatching { context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memInfo) }
             val recommendedTier = EngineEffectsConfig.recommendTier(
                 soc = EngineEffectsConfig.currentSocName(),
-                gpu = EngineEffectsConfig.cachedGpuRenderer,
+                gpu = EngineEffectsConfig.readCachedGpuRenderer(context),
                 cpuCores = Runtime.getRuntime().availableProcessors(),
                 totalRamMiB = memInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L),
                 is64Bit = android.os.Process.is64Bit(),

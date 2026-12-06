@@ -118,14 +118,18 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
         .map { it.optString("title").ifBlank { it.optString("id") } }
         .distinct()
 
-    fun toggleSuite(enabled: Boolean) {
-        ui.action("patches.toggle", params("id" to "mobile-perf", "enabled" to enabled))
-    }
-
     fun saveTier(tier: String) {
         dragDust = null
         pendingDust = null
         ui.action("engineEffects.save", params("tier" to tier))
+    }
+
+    fun toggleSuite(enabled: Boolean) {
+        if (enabled && !savedEffects.optBoolean("exists")) {
+            saveTier(recommendedTier)
+        } else {
+            ui.action("patches.toggle", params("id" to "mobile-perf", "enabled" to enabled))
+        }
     }
 
     fun savePatch(vararg pairs: Pair<String, Any>) {
