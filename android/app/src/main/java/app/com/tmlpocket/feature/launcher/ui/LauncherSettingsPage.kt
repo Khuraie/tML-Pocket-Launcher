@@ -95,6 +95,7 @@ private val settingDescriptions = mapOf(
     ".NET 堆内存上限" to "限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。",
     "ADPF 性能提示" to "向系统电源管理器报告帧耗时与游戏状态。部分新机型若出现帧率随时间衰减，可关闭此项以恢复系统默认调度。下次启动生效。",
     "Swappy 帧步调控制" to "使用 Android Game SDK 控制垂直同步与呈现节奏。若帧率异常偏低或卡顿，可关闭此项以直出渲染。下次启动生效。",
+    "Discord 游戏状态" to "游玩时通过本机 Discord 应用显示正在游玩的模组状态。下次启动游戏时生效。",
     "纹理备份存到磁盘（实验）" to "将原版及模组纹理的无损备份写入临时缓存，减少常驻内存。读取原像素时会产生额外磁盘访问。",
     "文本输入" to "游戏内使用 Android 系统键盘。",
     "游戏与用户数据" to "资源、存档与模组分开保存。",
@@ -372,6 +373,9 @@ private fun RuntimeSettings(ui: LauncherUi) {
         if (status != "unsupported") SettingsRow(ui,"停止限制子进程",when(status) {
             "unrestricted" -> "已停止限制。"; "restricted" -> "系统仍在限制子进程。"; else -> "请在系统设置中确认开关状态。"
         }) { LauncherButton(onClick = { ui.action("system.developerOptions") }) { Text(ui.t("打开开发者选项")) } }
+        if (ui.state.optBoolean("discordPresenceAvailable")) {
+            SettingToggle(ui, "discordPresence", "Discord 游戏状态", true)
+        }
         SettingsRow(ui,"启动参数") { LauncherButton(onClick = { editArgs = true }) { Text(ui.t("编辑参数")) } }
     }
     if (editHeapLimit) {

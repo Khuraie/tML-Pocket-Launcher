@@ -2529,6 +2529,8 @@
   "查看目录、存档备份、仅 Wi-Fi 下载与缓存清理": "Ver pastas, salvar backups, downloads só de Wi-Fi e limpeza de cache",
   "版本检查更新、诊断日志、社区链接与开源许可": "Atualizações, registros de diagnóstico, links comunitários e licenças de código aberto",
   "检测到内存不足（OOM）": "Sem memória (OOM) detectada",
+  "游戏进程报告了内存分配失败，但这不代表它被 Android 回收。建议减少已启用的模组后重试。": "O processo do jogo relatou uma falha de alocação de memória, o que não significa que o Android o encerrou por falta de RAM. Tente desativar alguns mods e tentar novamente.",
+  "Android 报告游戏进程因系统内存不足退出。最近记录的进程内存采样约为 {sampleMib} MiB，不是退出时的峰值。": "O Android informou que o jogo foi encerrado por falta de memória do sistema. A última amostra registrada foi de ~{sampleMib} MiB (não é necessariamente o pico na saída).",
   "游戏进程在占用约 {peakMib} MiB 时被系统回收。已开启低内存优化，建议关闭部分大型模组或后台应用。": "O Android fechou o jogo em ~{peakMib} MiB RAM. As opções de low-RAM já estão ligadas — tente desativar mods pesados ou fechar aplicativos de fundo.",
   "游戏进程在占用约 {peakMib} MiB 时被系统回收。开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。": "Android fechou o jogo em ~{peakMib} MiB RAM. Ligar a compressão de textura ASTC e GC agressivo reduz muito falhas de memória.",
   "游戏进程在占用约 {peakMib} MiB 时被系统回收。当前渲染器不支持 ASTC，切回 OpenGL ES 3 并开启纹理压缩与激进内存回收可大幅降低闪退。": "O Android fechou o jogo em ~{peakMib} MiB RAM. O renderizador atual não suporta ASTC — voltar para OpenGL ES 3 com compressão de textura e GC agressivo reduz muito as falhas de memória.",

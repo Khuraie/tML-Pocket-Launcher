@@ -204,7 +204,7 @@ class LauncherSettings(private val context: Context) {
             global.remove("customResolutionWidth")
             global.remove("customResolutionHeight")
         }
-        storage.edit().putString("preferences", global.toString()).apply()
+        storage.edit().putString("preferences", global.toString()).commit()
         return result
     }
 

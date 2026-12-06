@@ -67,16 +67,21 @@ private fun diagnose(ui: LauncherUi, report: String): Advice? {
     val renderer = match("""渲染器:\s*([^\s；;]+)""")?.groupValues?.get(1) ?: prefs.optString("rendererPlugin", "native")
     fun memory(type: String) = match("""进程 $type:\s*(\d+)\s*MiB""")?.groupValues?.get(1)?.toLongOrNull() ?: 0
     val peak = maxOf(memory("RSS"), memory("PSS"))
-    if (match("系统内存不足|REASON_LOW_MEMORY|OutOfMemoryException|OutOfMemoryError") != null ||
-        (peak >= 1800 && match("""信号:\s*SIGKILL""") != null)) {
+    val systemLowMemory = Regex("""^(?:系统内存不足|REASON_LOW_MEMORY)(?=[；;\s]|$)""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)).containsMatchIn(report)
+    val allocationFailure = Regex("""\b(?:OutOfMemoryException|OutOfMemoryError)\b""", RegexOption.IGNORE_CASE).containsMatchIn(report)
+    if (systemLowMemory || allocationFailure) {
         val activeRenderer = prefs.optString("rendererPlugin", "native").ifBlank { "native" }
         val astcSupported = activeRenderer in setOf("native", "vulkan")
         val optimized = astcSupported && prefs.optBoolean("textureMemorySaving") && prefs.optString("managedMemoryMode") == "aggressive"
-        val prefix = if (peak > 0) "游戏进程在占用约 {peakMib} MiB 时被系统回收。" else "游戏进程因系统内存不足退出。"
-        val suffix = if (optimized) "已开启低内存优化，建议关闭部分大型模组或后台应用。"
-            else if (astcSupported) "开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。"
-            else "当前渲染器不支持 ASTC，切回 OpenGL ES 3 并开启纹理压缩与激进内存回收可大幅降低闪退。"
-        return Advice("检测到内存不足（OOM）", ui.t(prefix + suffix).replace("{peakMib}", peak.toString()), if (optimized) Remedy.Mods else Remedy.Memory)
+        val summary = when {
+            !systemLowMemory -> ui.t("游戏进程报告了内存分配失败，但这不代表它被 Android 回收。建议减少已启用的模组后重试。")
+            peak > 0 -> ui.t("Android 报告游戏进程因系统内存不足退出。最近记录的进程内存采样约为 {sampleMib} MiB，不是退出时的峰值。")
+                .replace("{sampleMib}", peak.toString())
+            optimized -> ui.t("游戏进程因系统内存不足退出。已开启低内存优化，建议关闭部分大型模组或后台应用。")
+            astcSupported -> ui.t("游戏进程因系统内存不足退出。开启纹理压缩（ASTC）和激进内存回收可大幅降低闪退。")
+            else -> ui.t("游戏进程因系统内存不足退出。当前渲染器不支持 ASTC，切回 OpenGL ES 3 并开启纹理压缩与激进内存回收可大幅降低闪退。")
+        }
+        return Advice("检测到内存不足（OOM）", summary, if (optimized) Remedy.Mods else Remedy.Memory)
     }
     if (match("无法创建运行时暂存目录|无法创建启动器暂存目录|ENOSPC|No space left on device") != null)
         return Advice("检测到存储空间或运行时解压异常", ui.t("请确保手机内部存储至少有 2 GB 可用空间，然后重启启动器重试。"))

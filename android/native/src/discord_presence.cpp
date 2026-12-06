@@ -1,6 +1,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -24,11 +25,13 @@ using LogCallback = void (*)(DString message, int severity, void* userData);
 
 constexpr int kActivityPlaying = 0;
 constexpr int kPlatformAndroid = 16;
-constexpr int kSeverityError = 4;
+constexpr int kSeverityWarning = 3;
 
 struct Api {
     void (*runCallbacks)();
     void (*clientInit)(Handle*);
+    void (*clientDisconnect)(Handle*);
+    void (*clientDrop)(Handle*);
     void (*clientSetApplicationId)(Handle*, uint64_t);
     void (*clientAddLogCallback)(Handle*, LogCallback, FreeFn, void*, int);
     void (*clientUpdateRichPresence)(Handle*, Handle*, ResultCallback, FreeFn, void*);
@@ -57,6 +60,8 @@ struct Api {
 Api g_api{};
 Handle g_client{};
 bool g_ready = false;
+// 0 = idle/pending, 1 = last update succeeded, -1 = last update failed.
+std::atomic<int> g_last_update_state{0};
 
 template <typename T>
 bool resolve(void* lib, const char* name, T& out, bool required = true) {
@@ -82,6 +87,8 @@ bool load_api() {
 
     auto& a = g_api;
     resolve(lib, "Discord_Activity_SetDetails", a.activitySetDetails, false);
+    resolve(lib, "Discord_Client_Disconnect", a.clientDisconnect, false);
+    resolve(lib, "Discord_Client_Drop", a.clientDrop, false);
     return resolve(lib, "Discord_RunCallbacks", a.runCallbacks)
         && resolve(lib, "Discord_Client_Init", a.clientInit)
         && resolve(lib, "Discord_Client_SetApplicationId", a.clientSetApplicationId)
@@ -134,9 +141,11 @@ void on_sdk_log(DString message, int severity, void*) {
 
 void on_presence_result(Handle* result, void*) {
     if (g_api.resultSuccessful(result)) {
+        g_last_update_state.store(1, std::memory_order_release);
         mobile_launcher::log_info("discord: presence updated");
         return;
     }
+    g_last_update_state.store(-1, std::memory_order_release);
     DString error{};
     g_api.resultError(result, &error);
     char buf[384];
@@ -159,8 +168,9 @@ Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeStart(
     jlong application_id) {
     if (g_ready) return JNI_TRUE;
     if (!load_api()) return JNI_FALSE;
+    g_last_update_state.store(0, std::memory_order_release);
     g_api.clientInit(&g_client);
-    g_api.clientAddLogCallback(&g_client, on_sdk_log, nullptr, nullptr, kSeverityError);
+    g_api.clientAddLogCallback(&g_client, on_sdk_log, nullptr, nullptr, kSeverityWarning);
     g_api.clientSetApplicationId(&g_client, static_cast<uint64_t>(application_id));
     g_ready = true;
     mobile_launcher::log_info("discord: client ready");
@@ -178,6 +188,7 @@ Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeUpdate(
     jstring j_image_text,
     jlong start_ms) {
     if (!g_ready) return;
+    g_last_update_state.store(0, std::memory_order_release);
 
     std::string name = to_utf8(env, j_name);
     std::string details = to_utf8(env, j_details);
@@ -193,11 +204,12 @@ Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeUpdate(
     g_api.activitySetType(&activity, kActivityPlaying);
     g_api.activitySetSupportedPlatforms(&activity, kPlatformAndroid);
 
-    if (!details.empty() && g_api.activitySetDetails) {
+    // Discord Social SDK validates Details/State/LargeText as 2..128 characters when set.
+    if (details.size() >= 2 && g_api.activitySetDetails) {
         DString details_view = as_dstring(details);
         g_api.activitySetDetails(&activity, &details_view);
     }
-    if (!state.empty()) {
+    if (state.size() >= 2) {
         DString state_view = as_dstring(state);
         g_api.activitySetState(&activity, &state_view);
     }
@@ -207,7 +219,7 @@ Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeUpdate(
         DString image_view = as_dstring(image);
         g_api.assetsSetLargeImage(&assets, &image_view);
     }
-    if (!image_text.empty()) {
+    if (image_text.size() >= 2) {
         DString text_view = as_dstring(image_text);
         g_api.assetsSetLargeText(&assets, &text_view);
     }
@@ -232,4 +244,19 @@ Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeClear(JNIEnv*, jobject
 extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeRunCallbacks(JNIEnv*, jobject) {
     if (g_ready) g_api.runCallbacks();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeConsumeUpdateResult(JNIEnv*, jobject) {
+    return g_last_update_state.exchange(0, std::memory_order_acq_rel);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeStop(JNIEnv*, jobject) {
+    if (!g_ready) return;
+    if (g_api.clientDisconnect) g_api.clientDisconnect(&g_client);
+    if (g_api.clientDrop) g_api.clientDrop(&g_client);
+    g_client = Handle{};
+    g_ready = false;
+    g_last_update_state.store(0, std::memory_order_release);
 }

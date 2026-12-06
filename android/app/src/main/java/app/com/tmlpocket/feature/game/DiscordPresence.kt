@@ -12,6 +12,7 @@ import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.LegacyTouchMod
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 
@@ -24,6 +25,10 @@ object DiscordPresence {
     private const val APP_NAME = "tML Pocket Launcher"
     private const val CALLBACK_INTERVAL_MS = 500L
     private const val LIVE_UPDATE_MIN_INTERVAL_MS = 4000L
+    private const val HIDE_GRACE_MS = 30_000L
+    private const val INITIAL_RETRY_MS = 1000L
+    private const val MAX_RETRY_MS = 15_000L
+    private const val MAX_RETRIES = 6
     private const val NAMED_MODS = 2
     private const val MAX_NAME_LENGTH = 40
     private const val MAX_FIELD_LENGTH = 128
@@ -35,6 +40,11 @@ object DiscordPresence {
     private var thread: HandlerThread? = null
     @Volatile private var handler: Handler? = null
     private var stopping = false
+
+    // Worker-thread-only state (accessed strictly on the active `handler` looper).
+    private var nativeStarted = false
+    private var callbacksRunning = false
+    private var callbackRunnable: Runnable? = null
     private var defaultDetails = ""
     private var defaultState = ""
     private var details = ""
@@ -44,98 +54,128 @@ object DiscordPresence {
     private var pendingDetails: String? = null
     private var pendingState: String? = null
     private var pendingLiveRunnable: Runnable? = null
-    @Volatile private var hidden = false
+    private var pendingHideRunnable: Runnable? = null
+    private var pendingRetryRunnable: Runnable? = null
+    private var retryAttempt = 0
+    private var hidden = false
+    private var clearedWhileHidden = false
 
     fun start(activity: Activity, tmlVersion: String?) {
         if (BuildConfig.DISCORD_APP_ID == 0L) return
-        synchronized(lifecycleLock) {
+        val appContext = activity.applicationContext
+        val activityRef = WeakReference(activity)
+        val versionLabel = tmlVersion?.trim().orEmpty()
+        val initialDetails = if (versionLabel.isNotEmpty()) "tModLoader $versionLabel" else "tModLoader"
+
+        val h = synchronized(lifecycleLock) {
             if (handler != null || stopping) return
             if (!LauncherSettings(activity).read().optBoolean("discordPresence", true)) return
+            val worker = HandlerThread("tMLPocketDiscord").also { it.start() }
+            val created = Handler(worker.looper)
+            thread = worker
+            handler = created
+            created
+        }
 
-            val initClass = runCatching {
-                Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
-            }.getOrNull() ?: run {
-                Log.i(TAG, "Discord Social SDK AAR is not bundled in this build")
-                return
-            }
-            val linked = runCatching {
-                initClass.getMethod("setEngineActivity", Activity::class.java).invoke(null, activity)
-            }
-            if (linked.isFailure) {
-                Log.w(TAG, "Discord Social SDK init failed", linked.exceptionOrNull())
-                return
-            }
-
-            val appContext = activity.applicationContext
-            val versionLabel = tmlVersion?.trim().orEmpty()
-            defaultDetails = if (versionLabel.isNotEmpty()) "tModLoader $versionLabel" else "tModLoader"
+        h.post {
+            if (handler !== h) return@post
+            nativeStarted = false
+            callbacksRunning = false
+            callbackRunnable = null
+            defaultDetails = initialDetails
+            defaultState = formatModsLine(readEnabledMods(appContext))
             details = defaultDetails
+            state = defaultState
             startedAt = System.currentTimeMillis()
             lastLiveUpdateElapsedMs = 0L
             pendingDetails = null
             pendingState = null
             pendingLiveRunnable = null
+            pendingHideRunnable = null
+            pendingRetryRunnable = null
+            retryAttempt = 0
             hidden = false
+            clearedWhileHidden = false
 
-            val worker = HandlerThread("tMLPocketDiscord").also { it.start() }
-            val h = Handler(worker.looper)
-            thread = worker
-            handler = h
+            // Load the ~8.35 MiB Social SDK native library off the main UI thread.
+            val initClass = runCatching {
+                Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
+            }.getOrNull() ?: run {
+                Log.i(TAG, "Discord Social SDK AAR is not bundled in this build")
+                stop()
+                return@post
+            }
 
-            h.post {
-                if (handler !== h) return@post
-                if (!nativeStart(BuildConfig.DISCORD_APP_ID)) {
+            Handler(Looper.getMainLooper()).post {
+                val act = activityRef.get()
+                if (handler !== h || act == null || act.isFinishing || act.isDestroyed) return@post
+                val linked = runCatching {
+                    initClass.getMethod("setEngineActivity", Activity::class.java).invoke(null, act)
+                }
+                if (linked.isFailure) {
+                    Log.w(TAG, "Discord Social SDK init failed", linked.exceptionOrNull())
                     stop()
                     return@post
                 }
-                if (handler !== h) return@post
-                defaultState = formatModsLine(readEnabledMods(appContext))
-                state = defaultState
-                if (!hidden) {
-                    nativeUpdate(
-                        APP_NAME,
-                        details,
-                        state,
-                        BuildConfig.DISCORD_LARGE_IMAGE,
-                        APP_NAME,
-                        startedAt,
-                    )
-                }
-                h.post(object : Runnable {
-                    override fun run() {
-                        if (handler !== h) return
-                        nativeRunCallbacks()
-                        if (handler === h) h.postDelayed(this, CALLBACK_INTERVAL_MS)
+                h.post {
+                    if (handler !== h) return@post
+                    if (!nativeStart(BuildConfig.DISCORD_APP_ID)) {
+                        stop()
+                        return@post
                     }
-                })
+                    nativeStarted = true
+                    if (!hidden) {
+                        pushCurrentPresence(h)
+                        startCallbacks(h)
+                    }
+                }
             }
         }
     }
 
     fun show() {
         val h = handler ?: return
-        if (!hidden) return
-        hidden = false
         h.post {
             if (handler !== h) return@post
-            nativeUpdate(
-                APP_NAME,
-                details,
-                state,
-                BuildConfig.DISCORD_LARGE_IMAGE,
-                APP_NAME,
-                startedAt,
-            )
+            pendingHideRunnable?.let { h.removeCallbacks(it) }
+            pendingHideRunnable = null
+            val wasCleared = clearedWhileHidden
+            val hadFailedAttempt = retryAttempt > 0
+            hidden = false
+            clearedWhileHidden = false
+            if (!nativeStarted) return@post
+            startCallbacks(h)
+            if (wasCleared || hadFailedAttempt) {
+                retryAttempt = 0
+                pushCurrentPresence(h)
+            }
         }
     }
 
     fun hide() {
         val h = handler ?: return
-        if (hidden) return
-        hidden = true
         h.post {
-            if (handler !== h) return@post
-            nativeClear()
+            if (handler !== h || hidden) return@post
+            hidden = true
+            cancelRetry(h)
+            if (!nativeStarted) return@post
+            // Delay clearing presence so brief app switches (e.g. opening Discord) don't wipe status.
+            if (pendingHideRunnable == null) {
+                val clearTask = Runnable {
+                    if (handler !== h || !hidden) return@Runnable
+                    pendingHideRunnable = null
+                    if (!nativeStarted) return@Runnable
+                    clearedWhileHidden = true
+                    nativeClear()
+                    repeat(2) {
+                        nativeRunCallbacks()
+                        SystemClock.sleep(FLUSH_STEP_MS)
+                    }
+                    stopCallbacks(h)
+                }
+                pendingHideRunnable = clearTask
+                h.postDelayed(clearTask, HIDE_GRACE_MS)
+            }
         }
     }
 
@@ -163,7 +203,7 @@ object DiscordPresence {
                         val flushedState = pendingState ?: return@Runnable
                         pendingDetails = null
                         pendingState = null
-                        applyLiveUpdate(flushedDetails, flushedState, false, SystemClock.elapsedRealtime())
+                        applyLiveUpdate(h, flushedDetails, flushedState, false, SystemClock.elapsedRealtime())
                     }
                     pendingLiveRunnable = flush
                     h.postDelayed(flush, remainingMs)
@@ -174,26 +214,75 @@ object DiscordPresence {
             pendingLiveRunnable = null
             pendingDetails = null
             pendingState = null
-            applyLiveUpdate(nextDetails, nextState, resetTimestamp, now)
+            applyLiveUpdate(h, nextDetails, nextState, resetTimestamp, now)
         }
     }
 
-    private fun applyLiveUpdate(nextDetails: String, nextState: String, resetTimestamp: Boolean, now: Long) {
+    private fun applyLiveUpdate(h: Handler, nextDetails: String, nextState: String, resetTimestamp: Boolean, now: Long) {
         if (!resetTimestamp && nextDetails == details && nextState == state) return
         details = nextDetails
         state = nextState
         if (resetTimestamp) startedAt = System.currentTimeMillis()
         lastLiveUpdateElapsedMs = now
-        if (!hidden) {
-            nativeUpdate(
-                APP_NAME,
-                details,
-                state,
-                BuildConfig.DISCORD_LARGE_IMAGE,
-                APP_NAME,
-                startedAt,
-            )
+        retryAttempt = 0
+        cancelRetry(h)
+        if (nativeStarted && !hidden) {
+            pushCurrentPresence(h)
         }
+    }
+
+    private fun pushCurrentPresence(h: Handler) {
+        cancelRetry(h)
+        nativeUpdate(
+            APP_NAME,
+            details,
+            state,
+            BuildConfig.DISCORD_LARGE_IMAGE,
+            APP_NAME,
+            startedAt,
+        )
+    }
+
+    private fun startCallbacks(h: Handler) {
+        if (callbacksRunning || !nativeStarted) return
+        callbacksRunning = true
+        val tick = object : Runnable {
+            override fun run() {
+                if (handler !== h || !callbacksRunning || !nativeStarted) return
+                nativeRunCallbacks()
+                when (nativeConsumeUpdateResult()) {
+                    1 -> {
+                        retryAttempt = 0
+                        cancelRetry(h)
+                    }
+                    -1 -> if (!hidden && retryAttempt < MAX_RETRIES && pendingRetryRunnable == null) {
+                        val delayMs = (INITIAL_RETRY_MS shl retryAttempt.coerceAtMost(4)).coerceAtMost(MAX_RETRY_MS)
+                        retryAttempt++
+                        val retry = Runnable {
+                            if (handler !== h) return@Runnable
+                            pendingRetryRunnable = null
+                            if (nativeStarted && !hidden) pushCurrentPresence(h)
+                        }
+                        pendingRetryRunnable = retry
+                        h.postDelayed(retry, delayMs)
+                    }
+                }
+                if (handler === h && callbacksRunning) h.postDelayed(this, CALLBACK_INTERVAL_MS)
+            }
+        }
+        callbackRunnable = tick
+        h.post(tick)
+    }
+
+    private fun stopCallbacks(h: Handler) {
+        callbacksRunning = false
+        callbackRunnable?.let { h.removeCallbacks(it) }
+        callbackRunnable = null
+    }
+
+    private fun cancelRetry(h: Handler) {
+        pendingRetryRunnable?.let { h.removeCallbacks(it) }
+        pendingRetryRunnable = null
     }
 
     fun stop(then: () -> Unit = {}) {
@@ -211,13 +300,21 @@ object DiscordPresence {
         val finish = Runnable { if (done.compareAndSet(false, true)) then() }
         val posted = h.post {
             try {
+                callbacksRunning = false
+                callbackRunnable = null
                 pendingLiveRunnable = null
+                pendingHideRunnable = null
+                pendingRetryRunnable = null
                 pendingDetails = null
                 pendingState = null
-                nativeClear()
-                repeat(FLUSH_ROUNDS) {
-                    nativeRunCallbacks()
-                    SystemClock.sleep(FLUSH_STEP_MS)
+                if (nativeStarted) {
+                    nativeClear()
+                    repeat(FLUSH_ROUNDS) {
+                        nativeRunCallbacks()
+                        SystemClock.sleep(FLUSH_STEP_MS)
+                    }
+                    nativeStop()
+                    nativeStarted = false
                 }
             } finally {
                 synchronized(lifecycleLock) { stopping = false }
@@ -269,4 +366,6 @@ object DiscordPresence {
     )
     private external fun nativeClear()
     private external fun nativeRunCallbacks()
+    private external fun nativeConsumeUpdateResult(): Int
+    private external fun nativeStop()
 }
