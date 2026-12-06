@@ -98,6 +98,7 @@ internal object GameCrashReports {
                 "settings",
                 JSONObject()
                     .put("performanceProfile", prefs.optString("performanceProfile", "balanced"))
+                    .put("gameFrameRateCap", prefs.optInt("gameFrameRateCap", 60))
                     .put("adpfEnabled", prefs.optBoolean("adpfEnabled", true))
                     .put("swappyEnabled", prefs.optBoolean("swappyEnabled", true))
                     .put("resolution", resolution)

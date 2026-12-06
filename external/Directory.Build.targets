@@ -3,14 +3,15 @@
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MobileLauncher.Patches'">
     <FrameCapSourceDirectory>$(IntermediateOutputPath)frame-cap/</FrameCapSourceDirectory>
     <FrameCapPatch>$(MSBuildThisFileDirectory)game-frame-rate.patch</FrameCapPatch>
+    <NeedsGameFrameRateCapPatch Condition="!$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/PatchSession.cs').Contains('TML_GAME_FRAME_RATE_CAP'))">true</NeedsGameFrameRateCapPatch>
   </PropertyGroup>
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'MobileLauncher.Patches'">
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'MobileLauncher.Patches' and '$(NeedsGameFrameRateCapPatch)' == 'true'">
     <FrameCapSource Include="FrameRate/Patcher.cs;PatchSession.cs;Performance/AdpfPatch.cs" />
     <Compile Remove="@(FrameCapSource)" />
     <Compile Include="@(FrameCapSource->'$(FrameCapSourceDirectory)%(Identity)')" />
   </ItemGroup>
   <Target Name="ApplyGameFrameRateCapPatch" BeforeTargets="CoreCompile"
-          Condition="'$(MSBuildProjectName)' == 'MobileLauncher.Patches'"
+          Condition="'$(MSBuildProjectName)' == 'MobileLauncher.Patches' and '$(NeedsGameFrameRateCapPatch)' == 'true'"
           Inputs="@(FrameCapSource);$(FrameCapPatch);$(MSBuildThisFileFullPath)"
           Outputs="$(FrameCapSourceDirectory)applied.stamp;@(FrameCapSource->'$(FrameCapSourceDirectory)%(Identity)')">
     <Copy SourceFiles="@(FrameCapSource)"
