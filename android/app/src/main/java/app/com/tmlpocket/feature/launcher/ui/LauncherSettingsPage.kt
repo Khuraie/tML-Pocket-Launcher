@@ -321,14 +321,14 @@ private fun RendererSettings(ui: LauncherUi) {
             parsedH in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT &&
             parsedW >= parsedH
         var saving by remember { mutableStateOf(false) }
-        val presets = listOf(1280 to 720, 1600 to 900, 1920 to 1080, 2400 to 1080, 2560 to 1440)
+        val presets = listOf(640 to 480, 854 to 480, 960 to 540, 1280 to 720, 1600 to 900, 1920 to 1080)
         LauncherAlertDialog(
             onDismissRequest = { if (!saving) editCustomResolution = false },
             title = { Text(ui.t("自定义分辨率")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        ui.t("宽度 800–3840，高度 720–2160（横屏，宽度 ≥ 高度）。下次启动生效。"),
+                        ui.t("宽度 640–3840，高度 480–2160（横屏，宽度 ≥ 高度）。下次启动生效。"),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -364,7 +364,7 @@ private fun RendererSettings(ui: LauncherUi) {
                     }
                     if (!valid) {
                         Text(
-                            ui.t("请输入有效的横屏分辨率（800×720 到 3840×2160，且宽度 ≥ 高度）。"),
+                            ui.t("请输入有效的横屏分辨率（640×480 到 3840×2160，且宽度 ≥ 高度）。"),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.error,
                         )

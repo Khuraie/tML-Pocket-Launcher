@@ -182,13 +182,13 @@ export function NativeRenderingSettings() {
   const preferences = nativeState?.preferences;
   const savedCustomWidth =
     preferences?.customResolutionWidth &&
-    preferences.customResolutionWidth >= 800 &&
+    preferences.customResolutionWidth >= 640 &&
     preferences.customResolutionWidth <= 3840
       ? preferences.customResolutionWidth
       : 1920;
   const savedCustomHeight =
     preferences?.customResolutionHeight &&
-    preferences.customResolutionHeight >= 720 &&
+    preferences.customResolutionHeight >= 480 &&
     preferences.customResolutionHeight <= 2160
       ? preferences.customResolutionHeight
       : 1080;
@@ -205,11 +205,19 @@ export function NativeRenderingSettings() {
   const customResolutionValid =
     Number.isInteger(parsedCustomWidth) &&
     Number.isInteger(parsedCustomHeight) &&
-    parsedCustomWidth >= 800 &&
+    parsedCustomWidth >= 640 &&
     parsedCustomWidth <= 3840 &&
-    parsedCustomHeight >= 720 &&
+    parsedCustomHeight >= 480 &&
     parsedCustomHeight <= 2160 &&
     parsedCustomWidth >= parsedCustomHeight;
+  const customResolutionPresets: readonly [number, number][] = [
+    [640, 480],
+    [854, 480],
+    [960, 540],
+    [1280, 720],
+    [1600, 900],
+    [1920, 1080],
+  ];
   const resolutionValue = showCustomInputs
     ? 'custom'
     : preferences?.fixed1080p
@@ -292,44 +300,59 @@ export function NativeRenderingSettings() {
         {showCustomInputs && (
           <SettingRow
             title={t('自定义分辨率')}
-            description={t('宽度 800–3840，高度 720–2160（横屏，宽度 ≥ 高度）。下次启动生效。')}
+            description={t('宽度 640–3840，高度 480–2160（横屏，宽度 ≥ 高度）。下次启动生效。')}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <input
-                type="number"
-                aria-label={t('宽度')}
-                min={800}
-                max={3840}
-                value={customWidthInput}
-                onChange={(event) => setCustomWidthInput(event.target.value)}
-                style={{ width: '88px' }}
-              />
-              <span>×</span>
-              <input
-                type="number"
-                aria-label={t('高度')}
-                min={720}
-                max={2160}
-                value={customHeightInput}
-                onChange={(event) => setCustomHeightInput(event.target.value)}
-                style={{ width: '88px' }}
-              />
-              <Button
-                variant="primary"
-                disabled={!customResolutionValid}
-                onClick={() => {
-                  if (!customResolutionValid) return;
-                  setEditingCustomResolution(false);
-                  save({
-                    customResolutionEnabled: true,
-                    customResolutionWidth: parsedCustomWidth,
-                    customResolutionHeight: parsedCustomHeight,
-                    fixed1080p: false,
-                  });
-                }}
-              >
-                {t('保存')}
-              </Button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <input
+                  type="number"
+                  aria-label={t('宽度')}
+                  min={640}
+                  max={3840}
+                  value={customWidthInput}
+                  onChange={(event) => setCustomWidthInput(event.target.value)}
+                  style={{ width: '88px' }}
+                />
+                <span>×</span>
+                <input
+                  type="number"
+                  aria-label={t('高度')}
+                  min={480}
+                  max={2160}
+                  value={customHeightInput}
+                  onChange={(event) => setCustomHeightInput(event.target.value)}
+                  style={{ width: '88px' }}
+                />
+                <Button
+                  variant="primary"
+                  disabled={!customResolutionValid}
+                  onClick={() => {
+                    if (!customResolutionValid) return;
+                    setEditingCustomResolution(false);
+                    save({
+                      customResolutionEnabled: true,
+                      customResolutionWidth: parsedCustomWidth,
+                      customResolutionHeight: parsedCustomHeight,
+                      fixed1080p: false,
+                    });
+                  }}
+                >
+                  {t('保存')}
+                </Button>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {customResolutionPresets.map(([pw, ph]) => (
+                  <Button
+                    key={`${pw}x${ph}`}
+                    onClick={() => {
+                      setCustomWidthInput(String(pw));
+                      setCustomHeightInput(String(ph));
+                    }}
+                  >
+                    {`${pw}×${ph}`}
+                  </Button>
+                ))}
+              </div>
             </div>
           </SettingRow>
         )}

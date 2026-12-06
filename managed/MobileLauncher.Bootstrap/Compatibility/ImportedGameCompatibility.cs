@@ -182,6 +182,10 @@ public sealed class ImportedGameCompatibility : IDisposable
 
             var getScreenW = CreateStaticIntGetter(screenWidthField);
             var getScreenH = CreateStaticIntGetter(screenHeightField);
+            var getMinW = CreateStaticIntGetter(minWidthField);
+            var setMinW = CreateStaticIntSetter(minWidthField);
+            var getMinH = CreateStaticIntGetter(minHeightField);
+            var setMinH = CreateStaticIntSetter(minHeightField);
             var getMaxW = CreateStaticIntGetter(maxWidthField);
             var setMaxW = CreateStaticIntSetter(maxWidthField);
             var getMaxH = CreateStaticIntGetter(maxHeightField);
@@ -228,6 +232,18 @@ public sealed class ImportedGameCompatibility : IDisposable
 
             void EnsureMainLimits(int targetW, int targetH)
             {
+                int currentMinW = getMinW?.Invoke() ?? 0;
+                if (setMinW is not null && currentMinW > 0 && targetW < currentMinW)
+                {
+                    setMinW(targetW);
+                }
+
+                int currentMinH = getMinH?.Invoke() ?? 0;
+                if (setMinH is not null && currentMinH > 0 && targetH < currentMinH)
+                {
+                    setMinH(targetH);
+                }
+
                 int currentMaxW = getMaxW?.Invoke() ?? 0;
                 int effectiveMaxW = currentMaxW;
                 if (setMaxW is not null && targetW > currentMaxW)
@@ -709,7 +725,7 @@ public sealed class ImportedGameCompatibility : IDisposable
 
     private static Action<int>? CreateStaticIntSetter(FieldInfo? field)
     {
-        if (field is null || field.FieldType != typeof(int) || !field.IsStatic) return null;
+        if (field is null || field.FieldType != typeof(int) || !field.IsStatic || field.IsLiteral) return null;
         try
         {
             var dm = new DynamicMethod($"Set_{field.DeclaringType?.Name}_{field.Name}", typeof(void), new[] { typeof(int) }, typeof(ImportedGameCompatibility), skipVisibility: true);

@@ -4,6 +4,8 @@ public static class AndroidDisplayResolution
 {
     public const int DefaultMinWidth = 800;
     public const int DefaultMinHeight = 720;
+    public const int MinCustomWidth = 640;
+    public const int MinCustomHeight = 480;
     public const int MaxCustomWidth = 3840;
     public const int MaxCustomHeight = 2160;
     public const int Fixed1080pWidth = 2400;
@@ -57,7 +59,7 @@ public static class AndroidDisplayResolution
     {
         if (customWidth > 0 && customHeight > 0)
         {
-            (targetWidth, targetHeight) = ClampCustom(customWidth, customHeight, minWidth, minHeight);
+            (targetWidth, targetHeight) = ClampCustom(customWidth, customHeight, MinCustomWidth, MinCustomHeight);
             return true;
         }
 
