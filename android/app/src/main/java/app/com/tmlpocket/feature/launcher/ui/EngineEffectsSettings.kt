@@ -32,13 +32,43 @@ private data class EffectTierOption(
     val name: String,
     val tag: String,
     val summary: String,
+    val guide: String,
+    val pairChips: List<String>,
 )
 
 private val effectTierOptions = listOf(
-    EffectTierOption("low", "低配", "最流畅", "粒子更少，画面更流畅"),
-    EffectTierOption("mid", "中配", "均衡", "画面与流畅度兼顾"),
-    EffectTierOption("high", "高配", "好看", "粒子更多，发热轻度保护"),
-    EffectTierOption("flagship", "旗舰", "最高画质", "粒子与特效拉满"),
+    EffectTierOption(
+        id = "low",
+        name = "低配",
+        tag = "最流畅",
+        summary = "粒子更少，画面更流畅",
+        guide = "适合旧手机或大型模组包，减少多余火花与特效，让 Boss 战保持流畅。",
+        pairChips = listOf("60 FPS", "75% 分辨率", "节省纹理内存：开"),
+    ),
+    EffectTierOption(
+        id = "mid",
+        name = "中配",
+        tag = "均衡",
+        summary = "画面与流畅度兼顾",
+        guide = "最适合日常游玩，画面接近原版，同时明显减少大型模组战斗卡顿。",
+        pairChips = listOf("60 FPS", "均衡 / 高性能", "自动内存"),
+    ),
+    EffectTierOption(
+        id = "high",
+        name = "高配",
+        tag = "好看",
+        summary = "粒子更多，发热轻度保护",
+        guide = "适合性能较强的手机，保留丰富特效，仅在手机发烫时轻度削减。",
+        pairChips = listOf("60 FPS", "高性能模式", "100% 分辨率"),
+    ),
+    EffectTierOption(
+        id = "flagship",
+        name = "旗舰",
+        tag = "最高画质",
+        summary = "粒子与特效拉满",
+        guide = "适合旗舰游戏手机，保留完整原版粒子，同时享有世界图层缓存提速。",
+        pairChips = listOf("60–120 FPS", "高 / 极限性能", "100% 分辨率"),
+    ),
 )
 
 private fun tierTitle(id: String): String =
@@ -88,6 +118,8 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
         .coerceIn(EngineEffectsConfig.MIN_DUST_BUDGET, EngineEffectsConfig.MAX_DUST_BUDGET)
     val lightingBudget = savedEffects.optInt("LightingUpdateBudget", 1)
         .coerceIn(EngineEffectsConfig.MIN_LIGHTING_BUDGET, EngineEffectsConfig.MAX_LIGHTING_BUDGET)
+    val rtCadence = savedEffects.optInt("RenderTargetCadence", 2)
+        .coerceIn(EngineEffectsConfig.MIN_RT_CADENCE, EngineEffectsConfig.MAX_RT_CADENCE)
     val lowEndMargins = savedEffects.optBoolean("LowEndCullMargins", false)
     val thermalMode = EngineEffectsConfig.normalizeThermalMode(
         if (savedEffects.has("ThermalStepDownMode")) savedEffects.opt("ThermalStepDownMode")
@@ -359,11 +391,64 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                 )
             }
 
+            if (mobilePerfEnabled) {
+                val guideTier = effectTierOptions.find { it.id == activeTier }
+                    ?: effectTierOptions.find { it.id == recommendedTier }
+                    ?: effectTierOptions[1]
+                val guideText = if (activeTier == "custom") {
+                    ui.t("当前为自定义设置。点击上方「{tier}」可随时一键恢复最稳妥的推荐配置。")
+                        .replace("{tier}", ui.t(tierTitle(recommendedTier)))
+                } else {
+                    ui.t(guideTier.guide)
+                }
+                Column(boxStyle, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        guideText,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = colors.onSurface,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            ui.t("建议搭配："),
+                            Modifier.align(Alignment.CenterVertically),
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                        guideTier.pairChips.forEach { chip ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = colors.surface,
+                                border = BorderStroke(1.dp, colors.outline),
+                            ) {
+                                Text(
+                                    ui.t(chip),
+                                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             val lightingLabel = when (lightingBudget) {
                 1 -> "最顺滑"
                 2 -> "较快"
                 3 -> "更快"
                 else -> "最快"
+            }
+            val rtLabel = when (rtCadence) {
+                0 -> "关"
+                1 -> "仅空图层"
+                2 -> "2x 均衡"
+                3 -> "3x 更快"
+                else -> "4x 极限"
             }
             val thermalLabel = when (thermalMode) {
                 "on" -> "开启"
@@ -377,7 +462,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    "${ui.t("粒子")} $effectiveDust · ${ui.t("光照")} ${ui.t(lightingLabel)} · ${ui.t("温控")} ${ui.t(thermalLabel)}",
+                    "${ui.t("粒子")} $effectiveDust · ${ui.t("光照")} ${ui.t(lightingLabel)} · ${ui.t("图层缓存")} ${ui.t(rtLabel)} · ${ui.t("温控")} ${ui.t(thermalLabel)}",
                     Modifier.align(Alignment.CenterVertically),
                     fontSize = 11.sp,
                     color = colors.onSurfaceVariant,
@@ -521,6 +606,29 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         warnColor = warnColor,
                         onSelect = { id ->
                             id.toIntOrNull()?.let { savePatch("LightingUpdateBudget" to it) }
+                        },
+                    )
+
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
+                    // 4. Smart World Layer Cache (RenderTargetCadence 0..4)
+                    EffectChoiceGroup(
+                        title = ui.t("智能世界图层缓存"),
+                        subtitle = ui.t("跳过重绘空白或未变化的方块、背景墙与水面图层；所有手机大幅提速且无画面损失。"),
+                        options = listOf(
+                            "0" to ui.t("关"),
+                            "1" to ui.t("仅空图层"),
+                            "2" to ui.t("2x 均衡"),
+                            "3" to ui.t("3x 更快"),
+                            "4" to ui.t("4x 极限"),
+                        ),
+                        selectedId = rtCadence.toString(),
+                        warning = if (rtCadence == 0) {
+                            ui.t("⚠ 关闭图层缓存会显著降低大型模组中的帧率。")
+                        } else null,
+                        warnColor = warnColor,
+                        onSelect = { id ->
+                            id.toIntOrNull()?.let { savePatch("RenderTargetCadence" to it) }
                         },
                     )
 
