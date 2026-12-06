@@ -1,6 +1,5 @@
 package app.com.tmlpocket.feature.game
 
-import android.content.Context
 import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
@@ -12,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -48,7 +48,8 @@ internal class GameToolsOverlay(private val activity: GameActivity) : FrameLayou
     private val settings = LauncherSettings(activity)
     private val strings = settings.localizedContext()
     private val appearance = settings.read()
-    private val preferences = activity.getSharedPreferences("game-tools", Context.MODE_PRIVATE)
+    private val preferences = activity.gameToolsPreferences
+    private var autoShowKeyboard by mutableStateOf(activity.isAutoShowGameKeyboardEnabled)
     private var horizontal = preferences.getFloat("x", 1f)
     private var vertical = preferences.getFloat("y", .25f)
     private var edge by
@@ -60,6 +61,7 @@ internal class GameToolsOverlay(private val activity: GameActivity) : FrameLayou
     private var sharing by mutableStateOf(false)
     private var simulateMouse by mutableStateOf(preferences.getBoolean("simulateMouse", false))
     private var showFps by mutableStateOf(preferences.getBoolean("fps", false))
+    private var hideFpsInInventory by mutableStateOf(preferences.getBoolean("hideFpsInInventory", false))
     private var visibleToUser by mutableStateOf(false)
     private val control = ComposeView(context)
     private val fps =
@@ -67,6 +69,16 @@ internal class GameToolsOverlay(private val activity: GameActivity) : FrameLayou
             @Composable
             override fun Content() {
                 if (!showFps || tucked || !visibleToUser) return
+                if (hideFpsInInventory) {
+                    var inventoryOpen by remember { mutableStateOf(AndroidBridge.isInventoryOpen()) }
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            inventoryOpen = AndroidBridge.isInventoryOpen()
+                            delay(50)
+                        }
+                    }
+                    if (inventoryOpen) return
+                }
                 var value by remember { mutableStateOf("") }
                 LaunchedEffect(Unit) {
                     while (true) {
@@ -269,6 +281,25 @@ internal class GameToolsOverlay(private val activity: GameActivity) : FrameLayou
                             )
                             Switch(simulateMouse, onCheckedChange = null)
                         }
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .toggleable(
+                                    value = autoShowKeyboard,
+                                    role = Role.Switch,
+                                    onValueChange = { enabled ->
+                                        autoShowKeyboard = enabled
+                                        activity.setAutoShowGameKeyboardEnabled(enabled)
+                                    },
+                                )
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                strings.getString(R.string.game_tools_auto_show_keyboard),
+                                Modifier.weight(1f),
+                            )
+                            Switch(autoShowKeyboard, onCheckedChange = null)
+                        }
                         MenuAction(R.string.game_tools_keyboard) {
                             AndroidBridge.postKeyboardRequest()
                         }
@@ -280,6 +311,7 @@ internal class GameToolsOverlay(private val activity: GameActivity) : FrameLayou
                             preferences.edit().putBoolean("fps", showFps).apply()
                             sizeControls()
                         }
+                        InventoryFpsSwitch()
                         MenuAction(R.string.game_tools_share, enabled = !sharing) {
                             shareDiagnostics()
                         }
@@ -293,6 +325,29 @@ internal class GameToolsOverlay(private val activity: GameActivity) : FrameLayou
                     }
                 }
             }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Composable
+    private fun InventoryFpsSwitch() {
+        val label = when (strings.resources.configuration.locale.language) {
+            "zh" -> "打开背包时隐藏悬浮 FPS"
+            else -> "Hide floating FPS while inventory is open"
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, Modifier.weight(1f))
+            Switch(
+                checked = hideFpsInInventory,
+                onCheckedChange = { enabled ->
+                    hideFpsInInventory = enabled
+                    preferences.edit().putBoolean("hideFpsInInventory", enabled).apply()
+                },
+                modifier = Modifier.semantics { contentDescription = label },
+            )
         }
     }
 

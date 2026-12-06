@@ -161,6 +161,10 @@ internal object GameCrashReports {
         runCatching { write(File(directory(context, session), "normal-exit"), "returned") }
     }
 
+    fun userExit(context: Context, session: String) {
+        runCatching { write(File(directory(context, session), "user-exit"), "exited") }
+    }
+
     fun handled(context: Context, session: String) {
         write(File(directory(context, session), "handled"), "shown")
     }
@@ -209,8 +213,9 @@ internal object GameCrashReports {
             ApplicationExitInfo.REASON_PACKAGE_UPDATED -> true
             else -> false
         }
-        if (exception.isBlank() && !systemCrash &&
-            (expectedStop || File(folder, "normal-exit").exists())) {
+        val userExited = File(folder, "user-exit").exists()
+        if (userExited || (exception.isBlank() && !systemCrash &&
+            (expectedStop || File(folder, "normal-exit").exists()))) {
             handled(context, session)
             if (capturedSession == session) stopCapture()
             return CollectResult.NoPendingSession
@@ -394,7 +399,7 @@ internal object GameCrashReports {
     }
 
     private fun writeSessionLogs(zip: ZipOutputStream, folder: File) {
-        for (name in listOf("report.log", "session.json", "process.json", "stage", "first-frame", "normal-exit",
+        for (name in listOf("report.log", "session.json", "process.json", "stage", "first-frame", "normal-exit", "user-exit",
             "exception.log", "game-process.log.1", "game-process.log", "logcat-previous.log", "logcat.log", "system-exit-trace.bin")) {
             // An active session can append or rotate its logs during export.
             val input = try { File(folder, name).inputStream() } catch (_: java.io.FileNotFoundException) { continue }

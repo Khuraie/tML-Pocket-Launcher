@@ -27,13 +27,12 @@ import org.json.JSONObject
 internal const val projectSite = "https://github.com/FireworkSky/tML-Pocket-Launcher"
 
 @Composable
-internal fun SettingsPage(page: String, ui: LauncherUi) {
+internal fun SettingsPage(page: String, ui: LauncherUi, scrollWithRail: Boolean = false) {
     val section = ui.settingSection
     if (page == "settings" && section == "补丁") {
         LibraryPage("patches",ui)
         return
     }
-    val scrollWithRail = page == "settings" && LocalConfiguration.current.screenWidthDp < 600
     Column(if (scrollWithRail) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (page) {
@@ -105,15 +104,32 @@ private val settingDescriptions = mapOf(
     "MobileJoystick" to "随启动器加载的游戏补丁，提供双摇杆、触屏背包、菜单与地图。",
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsRow(ui: LauncherUi, title: String, detail: String = settingDescriptions[title].orEmpty(), minHeight: androidx.compose.ui.unit.Dp = if (LocalConfiguration.current.screenWidthDp <= 480) 84.dp else 88.dp, content: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = minHeight).padding(horizontal = if (LocalConfiguration.current.screenWidthDp <= 480) 18.dp else 22.dp,vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(ui.t(title),fontSize = 13.sp,lineHeight = 19.sp)
-            if (detail.isNotEmpty()) Text(ui.t(detail),Modifier.padding(top = 4.dp),fontSize = 11.sp,lineHeight = 16.sp,color = MaterialTheme.colorScheme.onSurfaceVariant)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val narrow = maxWidth <= 480.dp
+        val rowModifier = Modifier.fillMaxWidth().heightIn(min = minHeight)
+            .padding(horizontal = if (narrow) 18.dp else 22.dp, vertical = 10.dp)
+        val label: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier) {
+                Text(ui.t(title), fontSize = 13.sp, lineHeight = 19.sp)
+                if (detail.isNotEmpty()) Text(ui.t(detail), Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        content()
+        if (narrow) {
+            Column(rowModifier, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+                label(Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    content()
+                }
+            }
+        } else {
+            Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                label(Modifier.weight(1f))
+                content()
+            }
+        }
     }
 }
 
@@ -162,9 +178,9 @@ private fun AppearanceSettings(ui: LauncherUi) {
 }
 
 @Composable
-private fun ThemeModeRow(ui: LauncherUi) {
+private fun ThemeModeRow(ui: LauncherUi) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val options = listOf("light" to "浅色","dark" to "深色","system" to "跟随系统")
-    val compact = LocalConfiguration.current.screenWidthDp <= 480
+    val compact = maxWidth <= 480.dp
     val button: @Composable (Pair<String,String>,Modifier) -> Unit = { (id,label),modifier ->
         LauncherButton(onClick = { ui.save("theme",id) },selected = id == ui.preferences.optString("theme","system"),modifier = modifier) {
             when (id) {

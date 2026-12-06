@@ -220,7 +220,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                                 "home" -> HomeDashboard(ui,homeTab,portrait)
                                 "games","instances","versions","installed-versions","mods","textures","packs","mod-projects","backups","files","patches" -> LibraryPage(route,ui)
                                 "steam","gog","workshop","workshop-resources","downloads" -> StorePage(route,ui)
-                                "settings" -> SettingsWorkspace(ui) { SettingsPage("settings",ui) }
+                                "settings" -> SettingsWorkspace(ui) { compact -> SettingsPage("settings", ui, scrollWithRail = compact) }
                                 "controls" -> ControlsPage(ui)
                                 else -> SettingsPage(route,ui)
                             }

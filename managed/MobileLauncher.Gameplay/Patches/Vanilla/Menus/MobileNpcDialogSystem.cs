@@ -173,7 +173,21 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 	{
 		var bounds = new Rectangle(panel.X + (int)(12 * scale), panel.Y + (int)(12 * scale), (int)(96 * scale), (int)(96 * scale));
 		Nine("PauseButton", bounds, Color.White * .7f);
-		MobileInteractionArtwork.DrawNpc(Main.spriteBatch, npc, bounds.Center.ToVector2(), 86 * scale, Color.White);
+		Vector2 center = bounds.Center.ToVector2();
+		float size = 86 * scale;
+		if (MobileInteractionArtwork.DrawNpc(Main.spriteBatch, npc, center, size, Color.White)) return;
+
+		int type = npc.type;
+		Rectangle frame = npc.frame;
+		if ((uint)type >= (uint)TextureAssets.Npc.Length || frame.Width <= 0 || frame.Height <= 0) return;
+		if (TextureAssets.Npc[type]?.IsLoaded != true) Main.instance.LoadNPC(type);
+		var asset = TextureAssets.Npc[type];
+		if (asset?.IsLoaded != true) return;
+		Texture2D texture = asset.Value;
+		if (!texture.Bounds.Contains(frame)) return;
+		SpriteEffects flip = npc.spriteDirection == 1 ? SpriteEffects.FlipHorizontally : SpriteEffects.None;
+		Main.spriteBatch.Draw(texture, center, frame, Color.White, 0f, frame.Size() * .5f,
+			size / Math.Max(frame.Width, frame.Height), flip, 0f);
 	}
 
 	private void DrawText(string text, Rectangle bounds)

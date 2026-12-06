@@ -43,7 +43,16 @@ internal class LauncherUi(
     fun applySnapshot(snapshot: JSONObject) {
         state = snapshot
         if (launching && !handoff && !snapshot.isNull("launchStage") && snapshot.optBoolean("busy")) {
-            launchStage = if (snapshot.optString("launchStage") == "controls") 1 else if (snapshot.optString("launchStage") == "handoff") 2 else 0
+            val stageName = snapshot.optString("launchStage")
+            launchStage = if (stageName == "controls") 1 else if (stageName == "handoff") 2 else 0
+            val stagePercent = when (stageName) {
+                "resources" -> 15
+                "ownership" -> 20
+                "controls" -> 28
+                "handoff" -> 35
+                else -> 12
+            }
+            launchProgressPercent = maxOf(launchProgressPercent, stagePercent)
             launchDetail = snapshot.optString("launchMessage").ifBlank { snapshot.optString("message") }
         }
         val message = snapshot.optString("message")
@@ -68,11 +77,13 @@ internal class LauncherUi(
             if (handoff && value.isNotBlank()) launchStage = 3
         }
     var launchStage by mutableIntStateOf(0)
+    var launchProgressPercent by mutableIntStateOf(0)
     var handoff by mutableStateOf(false)
     var launchError by mutableStateOf("")
     var lastLaunch = JSONObject()
     fun finishLaunch() {
         launching = false
+        launchProgressPercent = 0
         missingPe = false
         handoff = false
         launchError = ""
@@ -151,6 +162,7 @@ internal class LauncherUi(
             launchHistory.clear()
             launchError = ""
             launchStage = 0
+            launchProgressPercent = 5
             handoff = false
             missingPe = false
             launchDetail = "正在检查游戏资源…"
@@ -165,6 +177,7 @@ internal class LauncherUi(
                     launching = false
                 } else {
                     launchStage = 2
+                    launchProgressPercent = maxOf(launchProgressPercent, 35)
                     launchDetail = "正在进入游戏…"
                     handoff = true
                 }

@@ -292,7 +292,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 	private static (Point origin, int columns) currentBuffGrid;
 	private static void DrawHudBuffs(On_Main.orig_DrawInterface_Resources_Buffs orig, Main self)
 	{
-		if (!HudLayoutEnabled) { orig(self); return; }
+		if (!HudLayoutEnabled && !MobileMinimapSystem.UseMobileFullscreen) { orig(self); return; }
 		drawingHudBuffs = true;
 		try {
 			currentBuffGrid = BuffGrid(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);

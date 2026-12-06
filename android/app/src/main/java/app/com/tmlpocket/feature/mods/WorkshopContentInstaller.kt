@@ -35,11 +35,11 @@ class WorkshopContentInstaller(
             if (expectedMod != null) {
                 require(metadata.name == expectedMod && (expectedVersion == null || metadata.version == expectedVersion)) { "下载的模组与请求不一致" }
                 require(minimumVersion == null || ModRepository.versionAtLeast(metadata.version, minimumVersion)) { "工坊模组版本低于依赖要求" }
-                require(
-                    if (expectedVersion != null) sameLoaderBranch(metadata.loaderVersion, loaderVersion)
-                    else loaderVersion == null || versionKey(metadata.loaderVersion) <= versionKey(loaderVersion)
-                ) { "模组与当前 tModLoader 版本不兼容" }
             }
+            require(
+                if (expectedVersion != null) sameLoaderBranch(metadata.loaderVersion, loaderVersion)
+                else loaderVersion == null || versionKey(metadata.loaderVersion) <= versionKey(loaderVersion)
+            ) { "模组与当前 tModLoader 版本不兼容" }
             require(metadata.name != LegacyTouchMod.ID) { "MobileJoystick 已作为启动器游戏补丁提供" }
             val staged = File(userData, ".${metadata.name}-${UUID.randomUUID()}.tmod")
             try {
@@ -73,7 +73,9 @@ class WorkshopContentInstaller(
                 sameLoaderBranch(it.first.loaderVersion, loaderVersion) }?.second
                 ?: error("工坊包中没有本次检查对应的兼容版本，请重新检查更新")
         }
-        return (ordered.firstOrNull { active != null && versionKey(it.first.loaderVersion) <= active } ?: ordered.first()).second
+        if (active == null) return ordered.first().second
+        return ordered.firstOrNull { versionKey(it.first.loaderVersion) <= active }?.second
+            ?: error("工坊包中没有适用于当前 tModLoader 的模组版本")
     }
 
     private fun sameLoaderBranch(candidate: String, active: String?): Boolean {
@@ -90,7 +92,7 @@ class WorkshopContentInstaller(
         }
         val built = parsed(candidate) ?: return false
         val target = parsed(active) ?: return false
-        return stream(target) != 0 && stream(built) == stream(target) && built / 100_000_000 <= target / 100_000_000
+        return stream(target) != 0 && stream(built) == stream(target) && built <= target
     }
 
     private fun versionKey(value: String): Long =

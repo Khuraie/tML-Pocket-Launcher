@@ -38,6 +38,7 @@
     <string name="game_tools_restore">Show floating game tools</string>
     <string name="game_tools_simulate_mouse">Simulate a real mouse</string>
     <string name="game_tools_keyboard">Open keyboard</string>
+    <string name="game_tools_auto_show_keyboard">Automatically show keyboard</string>
     <string name="game_tools_edit_controls">Edit control layout</string>
     <string name="game_tools_edit_inventory">Edit inventory UI</string>
     <string name="game_tools_edit_hud">Edit gameplay HUD</string>

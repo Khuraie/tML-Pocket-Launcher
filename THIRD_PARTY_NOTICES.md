@@ -33,6 +33,7 @@ Preserve upstream copyright, license and notice files when distributing this pro
 | Terraria icon | Windows Steam release, `Terraria.exe` icon resource; `ui/launcher/public/terraria.png` | Terraria identification in the launcher UI; artwork by Re-Logic |
 | LZ4 1.10.0 | [LZ4](https://github.com/lz4/lz4) | UnityFS block decompression in the optional Android converter; BSD-2-Clause |
 | vgmstream, libogg, libvorbis | [vgmstream](https://github.com/vgmstream/vgmstream), [Xiph.Org](https://www.xiph.org/) | FSB5 Vorbis decoding in the optional Android converter |
+| tModLoader | [tModLoader/tModLoader](https://github.com/tModLoader/tModLoader), Copyright 2019 tModLoader Team | Runtime-patched user-imported game loader (MIT license ships in `assets/licenses/tmodloader-license.txt`) |
 
 The Animate UI launcher workspace consumes the official `@animate-ui/react` package.
 Its copyright and full MIT + Commons Clause notice accompany the built Web assets

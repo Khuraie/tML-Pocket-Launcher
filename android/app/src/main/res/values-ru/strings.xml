@@ -38,6 +38,7 @@
     <string name="game_tools_restore">Показать плавающую панель инструментов</string>
     <string name="game_tools_simulate_mouse">Эмулировать мышь</string>
     <string name="game_tools_keyboard">Открыть клавиатуру</string>
+    <string name="game_tools_auto_show_keyboard">Автоматически открывать клавиатуру</string>
     <string name="game_tools_edit_controls">Изменить раскладку управления</string>
     <string name="game_tools_edit_inventory">Изменить интерфейс инвентаря</string>
     <string name="game_tools_edit_hud">Изменить игровой интерфейс</string>

@@ -9,7 +9,7 @@ using Terraria.UI;
 
 namespace MobileJoystick;
 
-internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null);
+internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null, bool HideOnButtonOverlap = false);
 
 public sealed partial class MobileExternalUiSystem
 {
@@ -29,6 +29,8 @@ public sealed partial class MobileExternalUiSystem
 				CollectTerrariaChildren(result, panel.State, panel.LayerName, panel.Scale, screen);
 		CollectImproveBounds(result, screen);
 		CollectSilkyBounds(result, screen);
+		if (MobileChatSystem.TryGetClosedHistoryBounds(screen, out var history))
+			result.Add(new ExternalUiBounds("Closed chat history", history, HideOnButtonOverlap: true));
 	}
 
 	private static void CollectTerrariaChildren(List<ExternalUiBounds> result, UIElement root, string name,

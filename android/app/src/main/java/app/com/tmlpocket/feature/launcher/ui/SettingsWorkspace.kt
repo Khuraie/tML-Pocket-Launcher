@@ -55,10 +55,11 @@ private val categories = linkedMapOf("性能与运行" to R.drawable.launcher_ch
     "存储" to R.drawable.launcher_folder,"关于" to R.drawable.launcher_info)
 
 @Composable
-internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable () -> Unit) {
+internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> Unit) =
+    BoxWithConstraints(Modifier.fillMaxSize()) {
     var query by rememberSaveable { mutableStateOf("") }
-    val width = LocalConfiguration.current.screenWidthDp
-    val compact = width < 600
+    val width = maxWidth
+    val compact = width < 600.dp
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
     val keyword = query.trim()
@@ -98,7 +99,7 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable () -> Unit) {
         }
     }
     val pane = @Composable {
-        if(keyword.isEmpty()) key(ui.settingSection) { content() }
+        if(keyword.isEmpty()) key(ui.settingSection) { content(compact) }
         else Column(if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             val results=hits.filter { hit -> listOf(hit.title,hit.description,ui.t(hit.title),ui.t(hit.description),hit.keywords).any { it.contains(keyword,true) } }
             SettingsPanel {
@@ -124,8 +125,8 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable () -> Unit) {
             rail(Modifier.fillMaxWidth())
             Box(if (sharedScroll) Modifier.fillMaxWidth() else Modifier.weight(1f)) { pane() }
         }
-    } else Row(horizontalArrangement=Arrangement.spacedBy(if(width<=840) 10.dp else 14.dp)) {
-        rail(Modifier.width(if(width<=840) 164.dp else 184.dp));Box(Modifier.weight(1f)){ pane() }
+    } else Row(horizontalArrangement=Arrangement.spacedBy(if(width<=840.dp) 10.dp else 14.dp)) {
+        rail(Modifier.width(if(width<=840.dp) 164.dp else 184.dp));Box(Modifier.weight(1f)){ pane() }
     }
 }
 

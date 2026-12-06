@@ -14,15 +14,17 @@ internal static class MobileMouseButtons
 	private static Buttons active, previous;
 	private static Buttons heldControlButtons;
 	private static bool maskTouchLeft;
+	private static bool worldRightSnapshot;
 
 	internal static IDisposable Install()
 		=> new Hook(typeof(Mouse).GetMethod(nameof(Mouse.GetState), Type.EmptyTypes),
 			(Func<Func<MouseState>, MouseState>)ReadMouse);
 
-	internal static void BeginFrame() { previous = active; active = Buttons.None; maskTouchLeft = false; }
-	internal static void Reset() { active = previous = heldControlButtons = Buttons.None; maskTouchLeft = false; }
+	internal static void BeginFrame() { previous = active; active = Buttons.None; maskTouchLeft = worldRightSnapshot = false; }
+	internal static void Reset() { active = previous = heldControlButtons = Buttons.None; maskTouchLeft = worldRightSnapshot = false; }
 
-	private static MouseState ReadMouse(Func<MouseState> original) => Merge(original(), active);
+	private static Buttons SnapshotButtons => active | (worldRightSnapshot ? Buttons.Right : Buttons.None);
+	private static MouseState ReadMouse(Func<MouseState> original) => Merge(original(), SnapshotButtons);
 
 	internal static MouseState Merge(MouseState state, Buttons buttons)
 	{
@@ -47,10 +49,13 @@ internal static class MobileMouseButtons
 		active = heldControlButtons | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
 		// SDL can keep reporting its primary touch as a left click while another HUD finger remains.
 		maskTouchLeft = MobileTrackpad.EmulatesTouchMouse && MobileJoystickInput.CanUseWorldItem
-			&& (MobileJoystickInput.HasAnyControlTouch || previous != Buttons.None)
+			&& (MobileJoystickInput.HasAnyControlTouch || MobileJoystickInput.SuppressReleasedAimMouse || previous != Buttons.None)
 			&& !PlayerInput.Triggers.Current.MouseLeft;
-		if ((active | previous) == Buttons.None && !maskTouchLeft) return;
-		PlayerInput.MouseInfo = Merge(PlayerInput.MouseInfo, active);
+		// World interaction already publishes the logical right-click edges, including repeats.
+		// Mirror the hold only in the mouse snapshots so those edges are not recomputed.
+		worldRightSnapshot = MobileWorldInteraction.RightControlHeld;
+		if ((SnapshotButtons | previous) == Buttons.None && !maskTouchLeft) return;
+		PlayerInput.MouseInfo = Merge(PlayerInput.MouseInfo, SnapshotButtons);
 		if (((active | previous) & Buttons.Left) != 0)
 			MergeTrigger("MouseLeft", "Mouse1", Buttons.Left, ref Main.mouseLeft, ref Main.mouseLeftRelease);
 		if (((active | previous) & Buttons.Right) != 0)

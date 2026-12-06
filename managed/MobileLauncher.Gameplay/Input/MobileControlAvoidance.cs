@@ -17,8 +17,10 @@ internal static class MobileControlAvoidance
 		// The actual contact is checked against interactive panels separately.
 		// A panel near a button's rim should leave its exposed portion usable.
 		Rectangle bounds = Bounds(button);
-		foreach (var panel in panels)
+		foreach (var panel in panels) {
+			if (panel.HideOnButtonOverlap && Overlaps(button, panel.Bounds)) return true;
 			if (panel.Bounds.Contains(bounds) || panel.Bounds.Contains(button.Center.ToPoint())) return true;
+		}
 		return false;
 	}
 

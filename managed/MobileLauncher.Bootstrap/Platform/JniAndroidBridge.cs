@@ -113,6 +113,8 @@ public sealed class JniAndroidBridge : IAndroidBridge
     public void HideStartupStatus() =>
         ThrowOnFailure(NativeMethods.HideStartupStatus(), "hide startup status");
 
+    public void NotifyUserExit() => _ = NativeMethods.NotifyUserExit();
+
     public void ReportFrameRate(int fps) => NativeMethods.ReportFrameRate(fps);
 
     public void SetGameState(bool isLoading, AndroidGameStateMode mode = AndroidGameStateMode.GameplayInterruptible) =>
@@ -334,6 +336,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_hide_startup_status")]
         public static extern int HideStartupStatus();
+
+        [DllImport("main", EntryPoint = "tml_pocket_bridge_notify_user_exit")]
+        public static extern int NotifyUserExit();
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_report_frame_rate")]
         public static extern void ReportFrameRate(int fps);

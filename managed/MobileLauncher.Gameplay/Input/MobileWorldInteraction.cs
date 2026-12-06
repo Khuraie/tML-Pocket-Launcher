@@ -109,21 +109,29 @@ internal static partial class MobileWorldInteraction
 			machineFinger = contactId = NoContact;
 			tilePending = directToolPress = rightOnlyContact = worldAltUse = false;
 			bool heldAimFinger = false;
-			foreach (var touch in MobileJoystickInput.ActiveContacts) {
-				if (touch.Id == aimOnlyFinger) heldAimFinger |= !touch.IsReleased;
-				if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.ContactBelongsToControl(touch)
-					|| MobileInventorySystem.OwnsContact(touch.Id) || MobileInventorySystem.BlocksControl(touch.Position)
-					|| MobileChatSystem.BlocksControl(touch.Position) || OverUi(touch.Position)) continue;
+			// Stick deltas are applied first. An accepted world drag owns the final aim until it ends.
+			if (aimOnlyFinger != NoContact) foreach (var touch in MobileJoystickInput.ActiveContacts) {
+				if (touch.Id != aimOnlyFinger || touch.IsReleased) continue;
 				MobileJoystickInput.ParkAimOnlyCursor(touch.Position);
-				aimOnlyFinger = touch.Id;
 				heldAimFinger = true;
 				break;
 			}
-			if (!heldAimFinger) aimOnlyFinger = NoContact;
+			if (!heldAimFinger) {
+				aimOnlyFinger = NoContact;
+				foreach (var touch in MobileJoystickInput.ActiveContacts) {
+					if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.ContactBelongsToControl(touch)
+						|| MobileInventorySystem.OwnsContact(touch.Id) || MobileInventorySystem.BlocksControl(touch.Position)
+						|| MobileChatSystem.BlocksControl(touch.Position) || OverUi(touch.Position)) continue;
+					MobileJoystickInput.ParkAimOnlyCursor(touch.Position);
+					aimOnlyFinger = touch.Id;
+					heldAimFinger = true;
+					break;
+				}
+			}
 			aimOnlyTouchHeld = heldAimFinger || MobileJoystickInput.AimOnlyStickHeld;
 			if (!MobileJoystickInput.HasExternalUiTouch) {
 				Vector2 cursor = MobileJoystickInput.AimOnlyCursor;
-				MobileJoystickInput.ParkAimOnlyCursor(cursor);
+				MobileJoystickInput.KeepAimOnlyCursorParked();
 				SetPointer(cursor);
 			}
 		}

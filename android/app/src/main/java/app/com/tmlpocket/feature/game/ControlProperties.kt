@@ -199,8 +199,31 @@ internal fun ControlProperties(
         ControlToggle(ui.t("游戏中可见"), data.optBoolean("isVisible", true)) {
             launcher("isVisible" to it)
         }
-        if (kind == 1) ControlToggle(ui.t("点按切换按下状态"), data.optBoolean("isToggle", false)) {
-            launcher("isToggle" to it)
+        if (kind == 1) {
+            LibraryChoice(
+                ui.t("背包中可见性"),
+                when (c.opt("ShowInInventory")) {
+                    true -> "show"
+                    false -> "hide"
+                    else -> "default"
+                },
+                listOf(
+                    "default" to ui.t("使用预设默认值"),
+                    "show" to ui.t("显示"),
+                    "hide" to ui.t("隐藏"),
+                ),
+            ) { choice ->
+                when (choice) {
+                    "show" -> change("ShowInInventory" to true)
+                    "hide" -> change("ShowInInventory" to false)
+                    "default" -> update(c.merged("ShowInInventory" to JSONObject.NULL).apply {
+                        remove("ShowInInventory")
+                    })
+                }
+            }
+            ControlToggle(ui.t("点按切换按下状态"), data.optBoolean("isToggle", false)) {
+                launcher("isToggle" to it)
+            }
         }
     }
     if (kind == 0) {

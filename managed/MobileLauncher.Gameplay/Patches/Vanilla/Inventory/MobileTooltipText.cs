@@ -13,16 +13,26 @@ internal static class MobileTooltipText
 	{
 		if (string.IsNullOrEmpty(text)) return text ?? "";
 		var result = new StringBuilder();
-		float x = 0;
-		foreach (string token in Tokens(text)) {
+		var line = new StringBuilder();
+		float limit = Math.Max(1, width);
+		// Normalize before tokenizing: StringInfo treats CRLF as one text element.
+		foreach (string token in Tokens(text.Replace("\r\n", "\n", StringComparison.Ordinal))) {
 			if (token == "\r") continue;
-			if (token == "\n") { result.Append('\n'); x = 0; continue; }
-			float size = measure(token);
-			if (x > 0 && x + size > Math.Max(1, width)) { result.Append('\n'); x = 0; }
-			result.Append(token);
-			x += size;
+			if (token == "\n") {
+				result.Append(line).Append('\n');
+				line.Clear();
+				continue;
+			}
+			int previousLength = line.Length;
+			line.Append(token);
+			// Measure the full candidate line to include spacing between text elements.
+			if (previousLength != 0 && measure(line.ToString()) > limit) {
+				line.Length = previousLength;
+				result.Append(line).Append('\n');
+				line.Clear().Append(token);
+			}
 		}
-		return result.ToString();
+		return result.Append(line).ToString();
 	}
 
 	private static IEnumerable<string> Tokens(string text)

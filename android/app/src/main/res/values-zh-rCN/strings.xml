@@ -39,6 +39,7 @@
     <string name="game_tools_restore">展开悬浮球</string>
     <string name="game_tools_simulate_mouse">模拟真实鼠标</string>
     <string name="game_tools_keyboard">弹出键盘</string>
+    <string name="game_tools_auto_show_keyboard">自动弹出键盘</string>
     <string name="game_tools_edit_controls">编辑控件布局</string>
     <string name="game_tools_edit_inventory">编辑背包界面</string>
     <string name="game_tools_edit_hud">编辑游戏 HUD</string>

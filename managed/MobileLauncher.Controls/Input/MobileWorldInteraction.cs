@@ -304,12 +304,14 @@ internal static class MobileWorldInteraction
 			if (MobileJoystickInput.AimRightClickHeld) MobileJoystickPlayer.ApplyTouchAim();
 			else if (MobileJoystickInput.HasTouchAimPosition) SetPointer(MobileJoystickInput.TouchAimPosition);
 		}
-		player.controlUseItem = false;
+		bool useWithRightAim = !OwnsWorldPress && !GuardLeft && MobileJoystickInput.AimRightClickHeld
+			&& MobileJoystickInput.IsActionDown(MobileControlAction.UseItem);
+		player.controlUseItem = useWithRightAim;
 		player.controlUseTile = !OwnsWorldPress || tilePending || worldAltUse;
 		if (DirectRight) SuppressLeftTrigger();
 		if (rightPressed) {
 			player.releaseUseTile = true;
-			if (DirectRight || MobileJoystickInput.AimRightClickHeld) player.releaseUseItem = true;
+			if (!useWithRightAim && (DirectRight || MobileJoystickInput.AimRightClickHeld)) player.releaseUseItem = true;
 		}
 		player.mouseInterface = false;
 		Main.blockMouse = false;

@@ -82,7 +82,7 @@ internal static class MobileTouchInput
         Reset();
     }
 
-    internal static void Reset()
+    internal static void Reset(bool preserveContactIdentities = false)
     {
         lock (Sync) {
             tapMouseEnabled = false;
@@ -94,7 +94,13 @@ internal static class MobileTouchInput
         deferredInvalidEdges.Clear();
         scratchPresses.Clear(); scratchReleases.Clear(); scratchInvalidEdges.Clear();
         scratchContacts.Clear(); scratchResult.Clear(); scratchPresent.Clear(); scratchStaleIds.Clear();
-        contactIds.Clear(); nextContactId = 0; UsingTouch = false;
+        // The joystick keeps its previous contact sample across focus loss.
+        // Keep held contacts stable and do not recycle their IDs for new presses.
+        if (!preserveContactIdentities) {
+            contactIds.Clear();
+            nextContactId = 0;
+        }
+        UsingTouch = false;
         SetKeyboardMouseActive(false);
         mouseBaselineReady = false;
         lastHardwareMouseSeq = -1;
@@ -186,12 +192,22 @@ internal static class MobileTouchInput
             // SDL can reuse the same finger ID immediately after a short tap. Give each
             // real down edge a distinct logical contact even on adjacent state samples.
             contactIds.Remove(press.Key);
-            // A sampled finger can already be outside the source slot after a fast drag.
-            // Route inventory presses from the recorded down edge and releases from their own edge.
-            bool startsOnHud = MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(Normalized(press.Value));
-            var position = !Main.playerInventory && !startsOnHud && !MobileTrackpad.Enabled && scratchContacts.TryGetValue(press.Key, out var touch) && touch.State is TouchLocationState.Pressed or TouchLocationState.Moved
-                ? touch.Position : press.Value;
-            scratchContacts[press.Key] = new(press.Key, TouchLocationState.Pressed, position);
+            if (Main.playerInventory) {
+                scratchContacts[press.Key] = new(press.Key, TouchLocationState.Pressed, press.Value);
+            } else {
+                // Controls need the original hit-test position, and telescope
+                // gestures measure drag slop from that same down edge.
+                bool startsOnHud = MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(Normalized(press.Value));
+                var position = press.Value;
+                if (!startsOnHud && !MobileTrackpad.Enabled && !StargazingTouch.Active
+                    && scratchContacts.TryGetValue(press.Key, out var touch)
+                    && touch.State is TouchLocationState.Pressed or TouchLocationState.Moved
+                    && touch.Position != press.Value
+                    && !MobileJoystickInput.StartsOnDirectControl(new TouchLocation(press.Key, TouchLocationState.Pressed, press.Value))) {
+                    position = touch.Position;
+                }
+                scratchContacts[press.Key] = new(press.Key, TouchLocationState.Pressed, position);
+            }
             if (scratchReleases.TryGetValue(press.Key, out var end)) {
                 deferredReleases[press.Key] = end;
                 if (scratchInvalidEdges.Contains(press.Key)) deferredInvalidEdges.Add(press.Key);
@@ -334,7 +350,7 @@ internal static class MobileTouchInput
     {
         cancelled = !Main.hasFocus;
         if (cancelled) { id = -1; return false; }
-        if (MobileTrackpad.Enabled && !MobileMenuSystem.UsesDirectEditorTouch) {
+        if (MobileTrackpad.Enabled && !MobileMenuSystem.UsesDirectEditorTouch && !MobileTitleEditor.Active) {
             id = -1;
             suppressMouseUntilRelease = false;
             return MobileTrackpad.ReadPointer(ref position);

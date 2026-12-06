@@ -201,8 +201,17 @@ class MainActivity : ComponentActivity() {
 
     private fun launchProgressReceiver() = object : ResultReceiver(Handler(Looper.getMainLooper())) {
         override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-            if (returningFromGame && resultCode == GameActivity.RESULT_FIRST_FRAME) ui.finishLaunch()
-            if (returningFromGame) resultData?.getString("detail")?.let { ui.launchDetail = it }
+            if (returningFromGame && resultCode == GameActivity.RESULT_FIRST_FRAME) {
+                ui.launchProgressPercent = 100
+                ui.finishLaunch()
+            }
+            if (returningFromGame) {
+                resultData?.getString("detail")?.let { ui.launchDetail = it }
+                val progress = resultData?.getInt("progress", -1) ?: -1
+                if (progress in 0..100) {
+                    ui.launchProgressPercent = maxOf(ui.launchProgressPercent, progress)
+                }
+            }
         }
     }
 

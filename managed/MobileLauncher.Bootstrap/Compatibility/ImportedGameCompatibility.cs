@@ -16,6 +16,7 @@ public sealed class ImportedGameCompatibility : IDisposable
     private readonly IAndroidBridge _bridge;
     private object? _ime;
     private string _composition = string.Empty;
+    private int _userExitNotified;
 
     public ImportedGameCompatibility(Assembly game, IAndroidBridge bridge, bool needsPlatformAdapters)
     {
@@ -24,6 +25,8 @@ public sealed class ImportedGameCompatibility : IDisposable
         try
         {
             InstallModDevelopment();
+            InstallSupportLinkPatch();
+            InstallUserExitHook();
             if (!needsPlatformAdapters) return;
 
             var content = Environment.GetEnvironmentVariable("TML_ANDROID_CONTENT");
@@ -497,6 +500,141 @@ public sealed class ImportedGameCompatibility : IDisposable
             }
             return next();
         });
+    }
+
+    private void InstallSupportLinkPatch()
+    {
+        if (Environment.GetEnvironmentVariable("TML_DEDICATED_SERVER") == "1") return;
+        const string replacementDisplay = "ifdian.net/a/FireworkSky";
+        const string replacementUrl = "https://ifdian.net/a/FireworkSky";
+
+        bool TryPatchMethod(MethodInfo method)
+        {
+            int replaced = 0;
+            ILHook? hook = null;
+            try
+            {
+                hook = new ILHook(method, il =>
+                {
+                    foreach (var instruction in il.Instrs)
+                    {
+                        if (instruction.OpCode != Mono.Cecil.Cil.OpCodes.Ldstr || instruction.Operand is not string text)
+                        {
+                            continue;
+                        }
+
+                        if (string.Equals(text, "patreon.com/tModLoader", StringComparison.OrdinalIgnoreCase))
+                        {
+                            instruction.Operand = replacementDisplay;
+                            replaced++;
+                        }
+                        else if (string.Equals(text, "https://www.patreon.com/tModLoader", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(text, "https://patreon.com/tModLoader", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(text, "http://www.patreon.com/tModLoader", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(text, "http://patreon.com/tModLoader", StringComparison.OrdinalIgnoreCase))
+                        {
+                            instruction.Operand = replacementUrl;
+                            replaced++;
+                        }
+                    }
+                });
+                if (replaced > 0)
+                {
+                    _hooks.Add(hook);
+                    Console.WriteLine($"[ImportedGame] Patched support link in {method.DeclaringType?.FullName}.{method.Name} ({replaced} string(s)).");
+                    return true;
+                }
+
+                hook.Dispose();
+                return false;
+            }
+            catch (Exception error)
+            {
+                hook?.Dispose();
+                Console.WriteLine($"[ImportedGame] Skipping support link patch on {method.DeclaringType?.FullName}.{method.Name}: {error.Message}");
+                return false;
+            }
+        }
+
+        var mainType = _game.GetType("Terraria.Main", throwOnError: false);
+        if (mainType is null) return;
+
+        bool patched = false;
+        foreach (var method in mainType.GetMethods(Flags))
+        {
+            if (method.Name == "DrawVersionNumber" && !method.ContainsGenericParameters && !method.IsAbstract)
+            {
+                patched |= TryPatchMethod(method);
+            }
+        }
+
+        if (!patched)
+        {
+            foreach (var typeName in new[] { "Terraria.Main", "Terraria.ModLoader.UI.Interface" })
+            {
+                var type = _game.GetType(typeName, throwOnError: false);
+                if (type is null) continue;
+                foreach (var method in type.GetMethods(Flags))
+                {
+                    if (method.DeclaringType != type || method.ContainsGenericParameters || method.IsAbstract)
+                    {
+                        continue;
+                    }
+
+                    if (method.Name == "DrawVersionNumber") continue;
+                    if (method.Name.Contains("Version", StringComparison.OrdinalIgnoreCase)
+                        || method.Name.Contains("Patreon", StringComparison.OrdinalIgnoreCase)
+                        || method.Name.Contains("Support", StringComparison.OrdinalIgnoreCase))
+                    {
+                        patched |= TryPatchMethod(method);
+                    }
+                }
+            }
+        }
+    }
+
+    private void InstallUserExitHook()
+    {
+        if (Environment.GetEnvironmentVariable("TML_DEDICATED_SERVER") == "1") return;
+
+        void NotifyUserExitOnce(string source)
+        {
+            if (Interlocked.Exchange(ref _userExitNotified, 1) != 0) return;
+            Console.WriteLine($"[ImportedGame] User-requested game exit detected ({source}).");
+            try
+            {
+                _bridge.NotifyUserExit();
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine($"[ImportedGame] Failed to notify Android of user exit: {error.Message}");
+            }
+        }
+
+        var mainType = _game.GetType("Terraria.Main", throwOnError: false);
+        if (mainType is null) return;
+
+        // Clicking Exit in the main menu sets Main.GameAskedToQuit = true, which Main.Update handles via Main.QuitGame().
+        Patch("Terraria.Main", "QuitGame", (_, next) =>
+        {
+            NotifyUserExitOnce("Main.QuitGame");
+            return next();
+        });
+
+        // Future-version fallback: if QuitGame is renamed or inlined, detect Game.Exit() when Main.GameAskedToQuit is true.
+        var gameAskedToQuitField = mainType.GetField("GameAskedToQuit", Flags);
+        var fnaAssembly = mainType.BaseType?.Assembly;
+        if (fnaAssembly is not null && gameAskedToQuitField is not null)
+        {
+            PatchAssembly(fnaAssembly, "Microsoft.Xna.Framework.Game", "Exit", (_, next) =>
+            {
+                if (gameAskedToQuitField.GetValue(null) is true)
+                {
+                    NotifyUserExitOnce("Game.Exit");
+                }
+                return next();
+            });
+        }
     }
 
     private void OnMouseInput(Action next)

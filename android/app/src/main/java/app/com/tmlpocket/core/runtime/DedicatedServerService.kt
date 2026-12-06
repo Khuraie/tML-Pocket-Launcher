@@ -49,7 +49,12 @@ class DedicatedServerService : Service() {
                 owner.linkToDeath({ NativeCoreClr.nativeSetEnv("TML_SERVER_OWNER_EXITED", "1") }, 0)
                 reply?.send(Process.myPid(), null)
                 Log.i(TAG, "Launching dedicated server in process ${Process.myPid()}")
-                NativeCoreClr.nativeLaunch(requireNotNull(Os.getenv("TML_SERVER_HOST")), args, requireNotNull(Os.getenv("DOTNET_ROOT")))
+                val launchResult = NativeCoreClr.nativeLaunch(requireNotNull(Os.getenv("TML_SERVER_HOST")), args, requireNotNull(Os.getenv("DOTNET_ROOT")))
+                if (launchResult != 0) {
+                    val detail = NativeCoreClr.nativeLastError().ifBlank { "no native diagnostic available" }
+                    Log.e(TAG, "Dedicated server runtime failed ($launchResult): $detail")
+                }
+                launchResult
             }.getOrElse {
                 Log.e(TAG, "Dedicated server failed", it)
                 reply?.send(-1, null)

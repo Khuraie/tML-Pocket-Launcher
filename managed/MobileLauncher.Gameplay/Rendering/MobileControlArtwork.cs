@@ -83,7 +83,10 @@ internal static class MobileControlArtwork
 	internal static void DrawPotionItemIcon(SpriteBatch batch, MobileControlAction action, Vector2 center, float size, Color color)
 	{
 		Item available = action is MobileControlAction.Heal or MobileControlAction.Mana ? GetActionItem(action) : null;
-		DrawItemTypeIcon(batch, available is { IsAir: false } ? available.type : PotionItemType(action), center, size, color);
+		if (available is { IsAir: false })
+			MobileJoystickSystem.DrawItemIcon(batch, available, center, size, color);
+		else
+			DrawItemTypeIcon(batch, PotionItemType(action), center, size, color);
 	}
 
 	internal static void DrawQuickPotions(SpriteBatch batch, Vector2 center, float radius, Color color)

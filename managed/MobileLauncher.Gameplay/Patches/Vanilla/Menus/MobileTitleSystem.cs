@@ -105,7 +105,7 @@ public class MobileTitleSystem : MobileSystem
 			try { orig(main, time); }
 			finally { Main.mouseLeft = pressed; }
 		} else orig(main, time);
-		if (UiTextureAssets.Available && fromTitle && Main.gameMenu && Main.menuMode == 11
+		if (!MobileMenuSystem.PreferOriginalSettings && UiTextureAssets.Available && fromTitle && Main.gameMenu && Main.menuMode == 11
 			&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad)
 			MobileTitleSettingsSystem.Open();
 		if (MobileTitleSettingsSystem.Active) {

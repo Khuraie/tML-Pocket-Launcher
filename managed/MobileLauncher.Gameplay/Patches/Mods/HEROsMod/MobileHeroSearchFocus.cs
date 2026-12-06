@@ -14,6 +14,7 @@ public sealed partial class MobileExternalUiSystem
     private static EventInfo heroClick;
     private static object heroField;
     private static uint heroRetry;
+    private static int heroFocusChecksRemaining;
 
     private static void LoadHeroSearchFocus(Mod hero)
     {
@@ -29,13 +30,41 @@ public sealed partial class MobileExternalUiSystem
 
     private static void UpdateHeroSearchFocus()
     {
-        if (heroField != null || heroRoot == null || Main.gameMenu || heroRetry++ % 15 != 0) return;
-        var field = FindHeroSearch(heroRoot.GetValue(null));
+        if (heroRoot == null) return;
+        if (Main.gameMenu) {
+            SetHeroSearchField(null);
+            heroRetry = 0;
+            return;
+        }
+
+        // Check the current field before acting on a queued click, even between discovery passes.
+        if (heroRetry++ % 15 == 0 || heroFocusChecksRemaining > 0)
+            SetHeroSearchField(FindHeroSearch(heroRoot.GetValue(null)));
+
+        if (heroFocusChecksRemaining == 0) return;
+        if (!CanRequestHeroKeyboard()) {
+            heroFocusChecksRemaining = 0;
+            return;
+        }
+        heroFocusChecksRemaining--;
+        if (heroFocused.GetValue(heroField) is not true) return;
+        heroFocusChecksRemaining = 0;
+        MobileTextInputSystem.FocusNativeField(default);
+    }
+
+    private static void SetHeroSearchField(object field)
+    {
+        if (ReferenceEquals(field, heroField)) return;
+        heroFocusChecksRemaining = 0;
+        if (heroField != null) heroClick.RemoveEventHandler(heroField, (EventHandler)HeroSearchClicked);
+        heroField = field;
         if (field == null) return;
         heroClick.AddEventHandler(field, (EventHandler)HeroSearchClicked);
-        heroField = field;
         MobileControlsSession.Logger.Info("HERO item search click handler attached");
     }
+
+    private static bool CanRequestHeroKeyboard() => !Main.gameMenu && Main.hasFocus
+        && MobileTextInputSystem.AutoImeEnabled && MobileJoystickConfig.Instance?.EnableMobileControls == true;
 
     private static object FindHeroSearch(object view)
     {
@@ -48,14 +77,13 @@ public sealed partial class MobileExternalUiSystem
 
     private static void HeroSearchClicked(object sender, EventArgs args)
     {
-        if (!ReferenceEquals(sender, heroField) || heroFocused.GetValue(sender) is not true || !Main.hasFocus || !MobileTextInputSystem.AutoImeEnabled || MobileJoystickConfig.Instance?.EnableMobileControls != true) return;
-        MobileTextInputSystem.FocusNativeField(default);
+        if (heroField != null && ReferenceEquals(sender, heroField) && CanRequestHeroKeyboard())
+            heroFocusChecksRemaining = 3;
     }
 
     private static void UnbindHeroSearch()
     {
-        if (heroField != null) heroClick.RemoveEventHandler(heroField, (EventHandler)HeroSearchClicked);
-        heroField = null;
+        SetHeroSearchField(null);
         heroRoot = heroChildren = heroSearch = null;
         heroClick = null;
         heroFocused = null;

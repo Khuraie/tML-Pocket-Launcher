@@ -93,7 +93,7 @@ public partial class MobileJoystickSystem : MobileSystem
 
 	public override void PostUpdateInput()
 	{
-		if (!Main.hasFocus) MobileTouchInput.Reset();
+		if (!Main.hasFocus) MobileTouchInput.Reset(preserveContactIdentities: true);
 		MobileJoystickInput.Update();
 		if (MobileInventorySystem.Enabled)
 			MobileControlsSession.Get<MobileInventorySystem>().ReadPointer();

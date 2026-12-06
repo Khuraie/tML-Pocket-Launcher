@@ -193,6 +193,7 @@ object AssetBootstrap {
             tmlAssembly = File(installed.tmlRoot, "tModLoader.dll").absolutePath,
             contentDirectory = installed.contentRoot.absolutePath,
             terrariaDirectory = installed.terrariaRoot.absolutePath,
+            terrariaSource = installed.terrariaSource,
             controlArtDirectory = controlArt?.absolutePath.orEmpty(),
             layoutArtDirectory = installer.layoutControlArt(LauncherSettings(context).read().optString("controlTextureSource"))?.absolutePath.orEmpty(),
             userDataDirectory = userData.absolutePath,

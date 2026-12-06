@@ -70,6 +70,8 @@ object AndroidBridge {
     internal fun recentFrameRate(): Int =
         if (SystemClock.elapsedRealtime() - sampledAt <= 2500) frameRate else 0
 
+    @JvmStatic external fun isInventoryOpen(): Boolean
+
     @JvmStatic
     @Synchronized
     fun recentProcessPssKiB(): Int {
@@ -422,6 +424,19 @@ object AndroidBridge {
             }
             (activity as? GameActivity)?.hideStartupStatus()
         }
+        return 0
+    }
+
+    @JvmStatic
+    fun notifyUserExit(): Int {
+        val activity = currentActivity() as? GameActivity
+        if (activity == null) {
+            android.util.Log.w(STATUS_TAG, "notifyUserExit ignored: no GameActivity")
+            return -1
+        }
+        android.util.Log.i(STATUS_TAG, "notifyUserExit")
+        // Write the marker synchronously on the calling game thread before native teardown runs.
+        activity.recordUserExit()
         return 0
     }
 

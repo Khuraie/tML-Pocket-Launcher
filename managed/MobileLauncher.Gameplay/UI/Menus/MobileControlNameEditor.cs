@@ -29,7 +29,8 @@ public partial class MobileMenuSystem
     {
         var row = PropertyAt(panel, 10, 58, 420, 42);
         var field = PropertyAt(panel, 134, 58, 278, 42);
-        DrawPropertyRow(batch, panel, 58, 42, T("ModButtonName"));
+        DrawEditorSurface(batch, row, true);
+        Label(batch, T("ModButtonName"), PropertyAt(panel, 22, 58, 102, 42), .68f);
         string fallback = MobileModKeybinds.FunctionName(key);
         bool editing = namingControl == control;
         string value = editing ? editingName : control.Name;

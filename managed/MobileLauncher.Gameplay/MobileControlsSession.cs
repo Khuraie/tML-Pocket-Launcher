@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using log4net;
@@ -39,6 +40,10 @@ public sealed class MobileControlsSession : IDisposable
     private readonly List<MobileSystem> loaded = new();
     private readonly List<IDisposable> hooks = new();
     private volatile bool ready;
+    private readonly bool publishAndroidInventory = OperatingSystem.IsAndroid() ||
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANDROID_ROOT"));
+    private bool inventoryWorldActive;
+    private bool publishedInventoryOpen;
     internal static readonly ILog Logger = LogManager.GetLogger("MobileControls");
 
     internal static T Get<T>() where T : MobileSystem => (T)current.instances[typeof(T)];
@@ -73,7 +78,8 @@ public sealed class MobileControlsSession : IDisposable
         Hook(typeof(SystemLoader), "ModifyInterfaceLayers",
             (Action<Action<List<GameInterfaceLayer>>, List<GameInterfaceLayer>>)ModifyLayers, typeof(List<GameInterfaceLayer>));
         Hook(typeof(SystemLoader), "ModifyScreenPosition", (Action<Action>)(next => After(next, system => system.ModifyScreenPosition())));
-        Hook(typeof(SystemLoader), "OnWorldUnload", (Action<Action>)(next => After(next, system => system.OnWorldUnload())));
+        Hook(typeof(SystemLoader), "OnWorldLoad", (Action<Action>)WorldLoaded);
+        Hook(typeof(SystemLoader), "OnWorldUnload", (Action<Action>)WorldUnloading);
         Hook(typeof(PlayerLoader), "SetControls", (Action<Action<Player>, Player>)SetControls, typeof(Player));
         Hook(typeof(NPCLoader), "PreDraw", (DrawNpcHook)PreDraw, typeof(NPC), typeof(SpriteBatch), typeof(Vector2), typeof(Color));
     }
@@ -129,14 +135,51 @@ public sealed class MobileControlsSession : IDisposable
         return result;
     }
 
-    private void PostInput(Action next) => After(next, system => system.PostUpdateInput());
+    private void PostInput(Action next)
+    {
+        // Mods may read the current mouse state in their PostUpdateInput callbacks.
+        if (ready) Get<MobileJoystickSystem>().PostUpdateInput();
+        next();
+        if (ready)
+            foreach (var system in loaded)
+                if (system is not MobileJoystickSystem) system.PostUpdateInput();
+    }
 
     private void ModifyLayers(Action<List<GameInterfaceLayer>> next, List<GameInterfaceLayer> layers)
     {
         next(layers);
-        if (ready)
-            foreach (var system in loaded) system.ModifyInterfaceLayers(layers);
+        if (!ready) return;
+        foreach (var system in loaded) system.ModifyInterfaceLayers(layers);
+        PublishInventoryOpen(inventoryWorldActive && !Main.gameMenu && Main.playerInventory);
     }
+
+    private void WorldLoaded(Action next)
+    {
+        next();
+        if (ready) inventoryWorldActive = true;
+    }
+
+    private void WorldUnloading(Action next)
+    {
+        ClearInventoryState();
+        After(next, system => system.OnWorldUnload());
+    }
+
+    private void ClearInventoryState()
+    {
+        inventoryWorldActive = false;
+        PublishInventoryOpen(false);
+    }
+
+    private void PublishInventoryOpen(bool open)
+    {
+        if (!publishAndroidInventory || open == publishedInventoryOpen) return;
+        SetInventoryOpen(open ? 1 : 0);
+        publishedInventoryOpen = open;
+    }
+
+    [DllImport("main", EntryPoint = "tml_pocket_bridge_set_inventory_open")]
+    private static extern void SetInventoryOpen(int open);
 
     private void After(Action next, Action<MobileSystem> run)
     {
@@ -171,6 +214,7 @@ public sealed class MobileControlsSession : IDisposable
 
     private void Release()
     {
+        ClearInventoryState();
         for (int index = loaded.Count - 1; index >= 0; index--)
         {
             try { loaded[index].Unload(); }

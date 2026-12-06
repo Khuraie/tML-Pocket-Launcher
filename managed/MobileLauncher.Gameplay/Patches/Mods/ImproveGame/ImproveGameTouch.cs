@@ -13,6 +13,13 @@ public sealed partial class MobileExternalUiSystem
     private static Hook improveTouchHook;
     private static int improveFinger = -1;
     private static Vector2 improvePointer;
+    private static bool suppressImproveMouseTail;
+
+    private static void ResetImproveTouchPointer()
+    {
+        improveFinger = -1;
+        suppressImproveMouseTail = false;
+    }
 
     private static void LoadImproveTouch(Assembly assembly)
     {
@@ -26,21 +33,33 @@ public sealed partial class MobileExternalUiSystem
     {
         if (!Main.hasFocus || Main.gameMenu || Main.mapFullscreen || Main.ingameOptionsWindow || Main.inFancyUI
             || MobileChatSystem.IsOpen || MobileTrackpad.Enabled || PlayerInput.UsingGamepad
-            || MobileJoystickConfig.Instance is not { EnableMobileControls: true, EnableTouchInput: true }
-            || !TryReadImprovePointer(out bool down)) {
-            improveFinger = -1;
+            || MobileJoystickConfig.Instance is not { EnableMobileControls: true, EnableTouchInput: true }) {
+            ResetImproveTouchPointer();
             next(time);
             return;
         }
 
-        // ImproveGame samples these three fields and computes its own edges. Give its
-        // dispatcher one pointer for the gesture, even if the press opens another panel.
+        bool hasPointer = TryReadImprovePointer(out bool down);
+        if (hasPointer) {
+            suppressImproveMouseTail = true;
+        } else {
+            // The direct release can reach ImproveGame before the generic mouse
+            // path consumes it. Do not turn the remaining hold into a new press.
+            if (!MobileTouchInput.UsingTouch || !Main.mouseLeft) suppressImproveMouseTail = false;
+            if (!suppressImproveMouseTail) {
+                next(time);
+                return;
+            }
+        }
+
         int x = Main.mouseX, y = Main.mouseY;
         bool left = Main.mouseLeft;
         try {
-            Main.mouseX = (int)improvePointer.X;
-            Main.mouseY = (int)improvePointer.Y;
-            Main.mouseLeft = down;
+            if (hasPointer) {
+                Main.mouseX = (int)improvePointer.X;
+                Main.mouseY = (int)improvePointer.Y;
+            }
+            Main.mouseLeft = hasPointer && down;
             next(time);
         }
         finally {

@@ -103,8 +103,8 @@ public partial class MobileInventorySystem
 			DrawGuideMode();
 			if (!guideSession) return;
 		}
-		if (!itemDetailsSource.HasValue) ReadRecipeDetailsPointer();
 		if (!MobileInventoryNative.CanCraft) {
+			if (!itemDetailsSource.HasValue) ReadRecipeDetailsPointer();
 			Text(T("CraftingIsProvidedByTheNativeInterface"), layout.CraftAt(54, 204, 250, 44), .7f);
 			return;
 		}
@@ -121,6 +121,10 @@ public partial class MobileInventorySystem
 			}
 		}
 		RefreshCraftingRecipes();
+		if (!itemDetailsSource.HasValue) {
+			YieldDetailsToCraftRecipe();
+			ReadRecipeDetailsPointer();
+		}
 		for (int cell = 0; cell < CraftPageSize; cell++) {
 			var element = layout.Recipe(cell);
 			Rectangle r = element;
@@ -175,6 +179,18 @@ public partial class MobileInventorySystem
 			InventoryButtonSurface(r, "Tool", Color.White);
 			if (!DrawElement(r, Color.White, "Category" + i)) DrawCraftCategoryGlyph(i, r, Color.White);
 			Tooltip(r, CraftCategoryName(i));
+		}
+	}
+
+	private void YieldDetailsToCraftRecipe()
+	{
+		// Only a new press on a populated recipe cell can bypass the panel.
+		if (!recipeDetailsOpen || recipeDetailsDragging || !pointerPressed || used
+			|| craftingCategoryOpen || !Hover(recipeDetailsBounds)) return;
+		for (int cell = 0; cell < CraftPageSize && recipeStart + cell < craftingRecipes.Count; cell++) {
+			if (!Hover(layout.Recipe(cell))) continue;
+			CloseRecipeDetails();
+			return;
 		}
 	}
 

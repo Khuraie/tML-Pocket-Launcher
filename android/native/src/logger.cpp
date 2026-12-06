@@ -102,6 +102,7 @@ void mobile_launcher::append_game_log(const char* source, const char* message) {
         rename(game_log_path.c_str(), (game_log_path + ".1").c_str());
         game_log = fopen(game_log_path.c_str(), "we");
         if (!game_log) return;
+        setvbuf(game_log, nullptr, _IOLBF, 0);
         game_log_bytes = 0;
         game_log_last_flush_ms = 0;
     }
@@ -128,6 +129,8 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeStartGameLog(JNIEnv* en
         if (game_log) fclose(game_log);
         game_log_path = chars;
         game_log = fopen(chars, "ae");
+        // Keep completed records readable if the game exits without closing the stream.
+        if (game_log) setvbuf(game_log, nullptr, _IOLBF, 0);
         game_log_bytes = game_log ? ftell(game_log) : 0;
         if (game_log_bytes < 0) game_log_bytes = 0;
         game_log_last_flush_ms = 0;

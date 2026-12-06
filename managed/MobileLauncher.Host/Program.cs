@@ -51,7 +51,7 @@ try
         throw new InvalidOperationException("The imported tModLoader or Terraria package is incomplete.");
     }
 
-    bridge.SetStartupStatus("正在进入游戏", "正在加载 tModLoader，等待游戏画面…", -1);
+    bridge.SetStartupStatus("Loading", "Starting tModLoader...", 76);
     return new MobileLauncher.Bootstrap.GameBootstrap(bridge).LaunchManagedGame(assemblyPath, args);
 }
 catch (Exception exception)

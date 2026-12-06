@@ -23,20 +23,25 @@ internal sealed class StargazingTouch : MobileSystem
 	private static Vector2 origin, last;
 	private static bool dragging, releaseTap;
 
-	internal static bool Active => isActive != null && !Main.gameMenu && Main.hasFocus
-		&& MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true } && isActive();
+	internal static bool SceneActive => isActive != null && !Main.gameMenu && Main.hasFocus && isActive();
+
+	internal static bool Active => getOffset != null && setOffset != null
+		&& MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true } && SceneActive;
 
 	public override void PostSetupContent()
 	{
 		if (!ModLoader.TryGetMod("NoxusBoss", out var mod)) return;
 		var scene = mod.Code.GetType("NoxusBoss.Core.World.GameScenes.Stargazing.StargazingScene");
-		var active = scene?.GetProperty("IsActive");
-		var offset = scene?.GetProperty("ViewOffset");
-		if (active?.PropertyType != typeof(bool) || active.GetMethod?.IsStatic != true ||
-			offset?.PropertyType != typeof(Vector2) || offset.GetMethod?.IsStatic != true || offset.SetMethod?.IsStatic != true) return;
+		if (scene == null) return;
+		const BindingFlags sceneProperties = BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy;
+		var active = scene.GetProperty("IsActive", sceneProperties);
+		if (active?.PropertyType != typeof(bool) || active.GetMethod?.IsStatic != true) return;
+		isActive = active.GetMethod.CreateDelegate<Func<bool>>();
+
+		var offset = scene.GetProperty("ViewOffset", sceneProperties);
+		if (offset?.PropertyType != typeof(Vector2) || offset.GetMethod?.IsStatic != true || offset.SetMethod?.IsStatic != true) return;
 		getOffset = offset.GetMethod.CreateDelegate<Func<Vector2>>();
 		setOffset = offset.SetMethod.CreateDelegate<Action<Vector2>>();
-		isActive = active.GetMethod.CreateDelegate<Func<bool>>();
 		var movement = scene.GetMethod("HandleInputMovement", BindingFlags.NonPublic | BindingFlags.Static, null, Type.EmptyTypes, null);
 		if (movement?.ReturnType != typeof(void)) return;
 		try { movementHook = new Hook(movement, (Action<Action>)ReadTelescopeMovement); }
@@ -110,6 +115,16 @@ internal sealed class StargazingTouch : MobileSystem
 		// and keep the button released throughout a pan.
 		(Vector2, bool)? result = releaseTap ? (last, false) : null;
 		releaseTap = false;
+		// A cancelled or replaced contact may disappear without a release sample.
+		if (finger >= 0) {
+			bool ownerPresent = false;
+			foreach (var touch in touches) {
+				if (touch.Id != finger) continue;
+				ownerPresent = true;
+				break;
+			}
+			if (!ownerPresent) finger = -1;
+		}
 		foreach (var touch in touches) {
 			if (touch.Id == stickFinger) continue;
 			if (finger < 0 && touch.State == TouchLocationState.Pressed) {

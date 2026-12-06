@@ -38,6 +38,7 @@
     <string name="game_tools_restore">Mostrar herramientas flotantes</string>
     <string name="game_tools_simulate_mouse">Simular un ratón físico</string>
     <string name="game_tools_keyboard">Abrir teclado</string>
+    <string name="game_tools_auto_show_keyboard">Mostrar el teclado automáticamente</string>
     <string name="game_tools_edit_controls">Editar la disposición de los controles</string>
     <string name="game_tools_edit_inventory">Editar la interfaz del inventario</string>
     <string name="game_tools_edit_hud">Editar el HUD del juego</string>

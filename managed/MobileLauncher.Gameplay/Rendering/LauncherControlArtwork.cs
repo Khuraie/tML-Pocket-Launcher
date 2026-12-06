@@ -122,19 +122,27 @@ internal static class LauncherControlArtwork
 			else NativeControlTheme.Legacy(batch, "ItemButtonFrame", button.Center, button.Radius * 2f, pressed ? Color.White : color);
 		}
 		string label = string.IsNullOrWhiteSpace(button.Name) ? MobileModKeybinds.FunctionName(key) : button.Name.Trim();
-		DrawFittedModLabel(batch, label, button.Center, size, pressed ? Color.White : color);
+		DrawFittedModLabel(batch, label, button.Center, size, pressed ? Color.White : color, button.Launcher?.Number("rotation") ?? 0f);
 		return true;
 	}
 
-	private static void DrawFittedModLabel(SpriteBatch batch, string text, Vector2 center, Vector2 size, Color color)
+	private static void DrawFittedModLabel(SpriteBatch batch, string text, Vector2 center, Vector2 size, Color color, float rotation)
 	{
 		if (string.IsNullOrEmpty(text)) return;
 		var font = FontAssets.MouseText.Value;
-		var key = new ModLabelKey(text, (int)MathF.Round(size.X), (int)MathF.Round(size.Y));
+		if (rotation != 0f) {
+			// Text stays upright. Fit its screen-aligned box in the button's local axes.
+			float radians = MathHelper.ToRadians(rotation);
+			float c = MathF.Abs(MathF.Cos(radians)), s = MathF.Abs(MathF.Sin(radians));
+			Vector2 upright = s > c ? new Vector2(size.Y, size.X) : size;
+			Vector2 local = new(c * upright.X + s * upright.Y, s * upright.X + c * upright.Y);
+			size = upright * Math.Min(size.X / local.X, size.Y / local.Y);
+		}
+		var key = new ModLabelKey(text, (int)MathF.Floor(size.X), (int)MathF.Floor(size.Y));
 		if (!modLabelCache.TryGetValue(key, out FittedModLabel cached)) {
 			// Keep even a two-line label inside the inscribed square of a round key.
 			// Reserve a pixel on each side for the text outline.
-			Vector2 area = Vector2.Max(Vector2.One, size * .70f - new Vector2(2f));
+			Vector2 area = Vector2.Max(Vector2.One, new Vector2(key.Width, key.Height) * .70f - new Vector2(2f));
 			float Fit(Vector2 measure) => Math.Min(area.X / Math.Max(1, measure.X), area.Y / Math.Max(1, measure.Y));
 			Vector2 measure = font.MeasureString(text);
 			float scale = Fit(measure);
@@ -221,7 +229,7 @@ internal static class LauncherControlArtwork
 				if (sectors != null && i < sectors.Count) Label(batch, sectors[i].Value<string>("label") ?? (i + 1).ToString(), position, dimensions * .7f, color);
 				if (data.Flag("showDividers", true)) {
 					float angle = (i + .5f) * MathHelper.TwoPi / count + MathHelper.ToRadians(rotation) - MathHelper.PiOver2;
-					batch.Draw(TextureAssets.MagicPixel.Value, center, null, ColorValue(data.Data, "dividerColor", 0x66FFFFFF), angle, Vector2.Zero,
+					batch.Draw(TextureAssets.MagicPixel.Value, center, new Rectangle(0, 0, 1, 1), ColorValue(data.Data, "dividerColor", 0x66FFFFFF), angle, Vector2.Zero,
 						new Vector2(Math.Min(expanded.X, expanded.Y) / 2, 1), SpriteEffects.None, 0);
 				}
 			}

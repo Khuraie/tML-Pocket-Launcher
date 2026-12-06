@@ -17,6 +17,7 @@ internal static partial class MobileJoystickInput
 	private static long mapPressStarted;
 	private static bool mapPressCanClick;
 	private static bool mapGestureWasOpen;
+	private static (int, int, int, int, int, int) mapGestureDimensions;
 	private static float mapPinchDistance;
 	private static Vector2 mapPinchCenter;
 	private static int mapPinchFirst = int.MinValue, mapPinchSecond = int.MinValue;
@@ -123,8 +124,15 @@ internal static partial class MobileJoystickInput
 	{
 		pendingMapTap = null;
 		if (!Main.mapFullscreen || !Main.hasFocus || MobileChatSystem.IsOpen) { ResetFullscreenMapGesture(); return; }
-		// The opening toolbar contact must be lifted before it can drag the map.
-		if (!mapGestureWasOpen) { mapGestureWasOpen = true; mapContact = int.MinValue; return; }
+		var dimensions = (TouchPanel.DisplayWidth, TouchPanel.DisplayHeight,
+			PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, Main.screenWidth, Main.screenHeight);
+		// Do not compare drag or pinch samples taken in different coordinate spaces.
+		if (!mapGestureWasOpen || dimensions != mapGestureDimensions) {
+			ResetFullscreenMapGesture();
+			mapGestureWasOpen = true;
+			mapGestureDimensions = dimensions;
+			return;
+		}
 		MobileTouchContact? first = null, second = null;
 		int activeContacts = 0;
 		IReadOnlyList<MobileTouchContact> touches = MobileTrackpad.Enabled ? MobileTrackpad.PinchContacts : Contacts;

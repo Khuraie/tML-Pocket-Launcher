@@ -43,6 +43,7 @@ struct BridgeMethods {
     jmethodID report_java_hint_work_duration = nullptr;
     jmethodID recent_process_pss_kib = nullptr;
     jmethodID hide_startup_status = nullptr;
+    jmethodID notify_user_exit = nullptr;
     jmethodID has_permission = nullptr;
     jmethodID request_permission = nullptr;
     jmethodID show_text_prompt = nullptr;
@@ -61,6 +62,8 @@ constexpr std::size_t kMaxEditorCommands = 128;
 constexpr int kMaxEditorCommandBytes = 4095;
 std::deque<std::string> g_editor_commands;
 std::atomic_bool g_touch_mouse_enabled{false};
+// World-scoped state published by the managed game thread, not Activity state.
+std::atomic_bool g_inventory_open{false};
 std::atomic_bool g_back_requested{false};
 std::atomic_bool g_keyboard_requested{false};
 // Requests made by the launcher survive the title and player/world selection screens.
@@ -297,6 +300,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
             g_bridge_methods.report_java_hint_work_duration = resolve_static_method(env, local_class, "reportJavaHintWorkDuration", "(IJJ)I");
             g_bridge_methods.recent_process_pss_kib = resolve_static_method(env, local_class, "recentProcessPssKiB", "()I");
             g_bridge_methods.hide_startup_status = resolve_static_method(env, local_class, "hideStartupStatus", "()I");
+            g_bridge_methods.notify_user_exit = resolve_static_method(env, local_class, "notifyUserExit", "()I");
             g_bridge_methods.has_permission = resolve_static_method(env, local_class, "hasPermission", "(Ljava/lang/String;)Z");
             g_bridge_methods.request_permission = resolve_static_method(env, local_class, "requestPermission", "(Ljava/lang/String;I)I");
             g_bridge_methods.show_text_prompt = resolve_static_method(env, local_class, "showTextPrompt", "(Ljava/lang/String;II)I");
@@ -545,6 +549,15 @@ extern "C" void tml_pocket_bridge_report_frame_rate(int fps) {
     mobile_launcher_detach_current_thread();
 }
 
+extern "C" void tml_pocket_bridge_set_inventory_open(int open) {
+    g_inventory_open.store(open != 0, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_com_tmlpocket_core_platform_AndroidBridge_isInventoryOpen(JNIEnv*, jclass) {
+    return g_inventory_open.load(std::memory_order_relaxed) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" int tml_pocket_bridge_set_game_state(int is_loading, int mode) {
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return -1;
@@ -626,6 +639,14 @@ extern "C" int tml_pocket_bridge_hide_startup_status() {
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return -1;
     const int result = call_int(env, &BridgeMethods::hide_startup_status, "hideStartupStatus", "()I", nullptr);
+    mobile_launcher_detach_current_thread();
+    return result;
+}
+
+extern "C" int tml_pocket_bridge_notify_user_exit() {
+    JNIEnv* env = mobile_launcher_get_env();
+    if (env == nullptr) return -1;
+    const int result = call_int(env, &BridgeMethods::notify_user_exit, "notifyUserExit", "()I", nullptr);
     mobile_launcher_detach_current_thread();
     return result;
 }

@@ -66,22 +66,26 @@ public sealed partial class MobileExternalUiSystem
 		root.Recalculate();
 	}
 
-	internal static UIElement FisherSlotAt(Vector2 position)
+	internal static UIElement FisherSlotAt(Vector2 position, out Vector2 uiPosition)
 	{
+		uiPosition = default;
 		if (fisherSlotType == null) return null;
 		var panel = drawingImprovePanels.Find(IsFisher);
 		if (panel.Root == null) panel = visibleImprovePanels.Find(IsFisher);
 		if (panel.Root == null) return null;
-		for (var element = panel.Root.GetElementAt(position / panel.Scale); element != null; element = element.Parent)
+		uiPosition = position / panel.Scale;
+		for (var element = panel.Root.GetElementAt(uiPosition); element != null; element = element.Parent)
 			if (element.GetType() == fisherSlotType) return element;
 		return null;
 	}
+
+	internal static UIElement FisherSlotAt(Vector2 position) => FisherSlotAt(position, out _);
 
 	private static void UnloadImproveGame()
 	{
 		improveTouchHook?.Dispose();
 		improveTouchHook = null;
-		improveFinger = -1;
+		ResetImproveTouchPointer();
 		masterHintVisible = null;
 		setMasterHintVisible = null;
 		masterPinned = masterOpened = null;

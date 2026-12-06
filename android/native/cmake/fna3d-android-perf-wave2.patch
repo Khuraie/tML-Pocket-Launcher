@@ -334,9 +334,9 @@
      DO_LOOKUP(GL_ARB_ES2_compatibility, PFNGLSHADERBINARYPROC, glShaderBinary);
      DO_LOOKUP(GL_ARB_gl_spirv, PFNGLSPECIALIZESHADERARBPROC, glSpecializeShaderARB);
 +
-+    ctx->glGetProgramBinary = (TML_PFNGLGETPROGRAMBINARYPROC) lookup("glGetProgramBinary", d);
-+    ctx->glProgramBinary = (TML_PFNGLPROGRAMBINARYPROC) lookup("glProgramBinary", d);
-+    ctx->glProgramParameteri = (TML_PFNGLPROGRAMPARAMETERIPROC) lookup("glProgramParameteri", d);
++    ctx->glGetProgramBinary = lookup ? (TML_PFNGLGETPROGRAMBINARYPROC) lookup("glGetProgramBinary", d) : NULL;
++    ctx->glProgramBinary = lookup ? (TML_PFNGLPROGRAMBINARYPROC) lookup("glProgramBinary", d) : NULL;
++    ctx->glProgramParameteri = lookup ? (TML_PFNGLPROGRAMPARAMETERIPROC) lookup("glProgramParameteri", d) : NULL;
  
      #undef DO_LOOKUP
  } // lookup_entry_points

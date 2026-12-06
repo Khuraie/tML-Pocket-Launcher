@@ -69,7 +69,7 @@ public partial class MobileJoystickSystem : MobileSystem
 
 	public override void PostUpdateInput()
 	{
-		if (!Main.hasFocus) MobileTouchInput.Reset();
+		if (!Main.hasFocus) MobileTouchInput.Reset(preserveContactIdentities: true);
 		MobileJoystickInput.Update();
 		if (MobileInventorySystem.Enabled)
 			MobileControlsSession.Get<MobileInventorySystem>().ReadPointer();
@@ -455,7 +455,7 @@ public partial class MobileJoystickSystem : MobileSystem
 	internal static void DrawItemIcon(SpriteBatch spriteBatch, Item item, Vector2 center, float maxSize, Color color)
 	{
 		if (item is { IsAir: false })
-			MobileControlArtwork.DrawItemTypeIcon(spriteBatch, item.type, center, maxSize, color);
+			MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, 1f, maxSize, color);
 	}
 
 	private static void DrawItemInSlot(SpriteBatch spriteBatch, Item item, Rectangle slot, float scale)

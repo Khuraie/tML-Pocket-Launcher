@@ -33,11 +33,16 @@ object GameRuntime {
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
             strings.getString(R.string.launch_prepare),
-            -1,
+            52,
         )
         val runtime = DotnetRuntime.select(preferences.optString("dotnetRuntime"))
         val prepared = AssetBootstrap.prepare(context, arguments, runtime)
         loadAndroidCryptoProvider(prepared.runtimeRoot, runtime)
+        AndroidBridge.setStartupStatus(
+            strings.getString(R.string.launch_ready),
+            strings.getString(R.string.launch_prepare),
+            62,
+        )
         setEnvironment("DOTNET_ROOT", prepared.runtimeRoot)
         setEnvironment("HOME", prepared.userDataDirectory)
         setEnvironment("XDG_DATA_HOME", prepared.userDataDirectory)
@@ -60,6 +65,11 @@ object GameRuntime {
         setEnvironment("TML_TMODLOADER_ASSEMBLY", prepared.tmlAssembly)
         setEnvironment("TML_ANDROID_CONTENT", prepared.contentDirectory)
         setEnvironment("TML_ANDROID_TERRARIA_ROOT", prepared.terrariaDirectory)
+        val settingsStylePath = when (prepared.terrariaSource.name) {
+            "STEAM", "GOG" -> File(prepared.userDataDirectory, "mobile-settings-style.txt").absolutePath
+            else -> ""
+        }
+        setEnvironment("TML_DESKTOP_SETTINGS_STYLE_PATH", settingsStylePath)
         setEnvironment("TML_MOBILE_CONTROL_ART", prepared.controlArtDirectory)
         setEnvironment("TML_LAYOUT_CONTROL_ART", prepared.layoutArtDirectory)
         setEnvironment("TML_DRAWN_CONTROL_ART", TouchDrawings.load(context).prepareGame(context, prepared.controlArtDirectory).absolutePath)
@@ -149,7 +159,7 @@ object GameRuntime {
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_entering),
             strings.getString(R.string.launch_waiting_frame),
-            -1,
+            70,
         )
         val result =
             NativeCoreClr.nativeLaunch(

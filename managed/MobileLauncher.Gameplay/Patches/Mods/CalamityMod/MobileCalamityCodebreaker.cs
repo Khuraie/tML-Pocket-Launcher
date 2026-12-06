@@ -81,16 +81,25 @@ public sealed partial class MobileCalamityUiSystem
 		int index = fromBag ? Array.FindIndex(inventory, item => ReferenceEquals(item, source)) : -1;
 		if (fromBag && (index < 0 || !cursor.IsAir || source.IsAir)) return true;
 
-		// Calamity consumes/switches the entire cursor for a schematic. Offer one
-		// to an empty dock, and only swap occupied docks with individual schematics.
+		// Calamity swaps the entire cursor item. For a split swap, only offer
+		// an explicitly selected single item from the bag, leaving the cursor
+		// available for the schematic that comes out of the dock.
+		int heldBefore = 0;
+		bool splitSwap = false;
 		if (schematic && source.stack > 1) {
-			if ((int)api.HeldSchematic.GetValue(entity) != 0) return true;
+			heldBefore = (int)api.HeldSchematic.GetValue(entity);
+			if (heldBefore != 0) {
+				if (!fromBag || amount != 1) return true;
+				splitSwap = true;
+			}
 			amount = 1;
 		}
 		bool split = amount > 0 && amount < source.stack;
 		bool left = Main.mouseLeft, release = Main.mouseLeftRelease;
+		Item offered = null;
 		try {
-			Main.mouseItem = split ? ItemLoader.TransferWithLimit(source, amount) : source;
+			offered = split ? ItemLoader.TransferWithLimit(source, amount) : source;
+			Main.mouseItem = offered;
 			Main.mouseLeft = Main.mouseLeftRelease = true;
 			// The real touch has already hit this slot. Its native handler compares
 			// its rectangle with MouseScreenArea; avoid moving the global pointer.
@@ -105,7 +114,13 @@ public sealed partial class MobileCalamityUiSystem
 			Main.mouseLeft = left;
 			Main.mouseLeftRelease = release;
 			if (split) {
-				if (!Main.mouseItem.IsAir) source.stack += Main.mouseItem.stack;
+				if (!Main.mouseItem.IsAir) {
+					// An unchanged offer is a rejection. Never merge a displaced
+					// schematic into the source stack.
+					if (splitSwap && offered != null && (!ReferenceEquals(Main.mouseItem, offered)
+						|| (int)api.HeldSchematic.GetValue(entity) != heldBefore)) cursor = Main.mouseItem;
+					else source.stack += Main.mouseItem.stack;
+				}
 			} else if (fromBag) inventory[index] = Main.mouseItem;
 			if (split || fromBag) Main.mouseItem = cursor;
 		}

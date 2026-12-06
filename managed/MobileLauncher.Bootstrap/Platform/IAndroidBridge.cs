@@ -61,6 +61,10 @@ public interface IAndroidBridge
     {
     }
 
+    void NotifyUserExit()
+    {
+    }
+
     bool HasPermission(string permission);
 
     void RequestPermission(string permission, int requestCode);

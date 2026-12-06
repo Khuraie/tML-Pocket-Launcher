@@ -196,20 +196,39 @@ public partial class MobileInventorySystem : MobileSystem
 		bool previousTouch = touchInput;
 		MouseState mouse = Mouse.GetState();
 		if (touchId < 0) pointer = new(mouse.X, mouse.Y);
-		if (mouse.LeftButton == ButtonState.Released) pointerNeedsRelease = false;
+		bool trackpadEnabled = MobileTrackpad.Enabled;
+		if (!trackpadEnabled && mouse.LeftButton == ButtonState.Released) pointerNeedsRelease = false;
 		bool hasTouch = false;
 		foreach (var contact in MobileJoystickInput.ActiveContacts) {
 			if (contact.Id >= 0) { hasTouch = true; break; }
 		}
 		// SDL's mouse follows one finger, which may still be holding a joystick.
 		// Real contacts own their press/release edges; do not mix in that mouse.
-		if (hasTouch) pointerNeedsRelease = true;
+		if (!trackpadEnabled && hasTouch) pointerNeedsRelease = true;
+		bool StartsOnInventory(MobileTouchContact contact) => contact.Id >= 0
+			&& contact.State == Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Pressed
+			&& (HitArea(contact.Position) || IsHousingRoomPosition(contact.Position));
+
 		pointerDown = !hasTouch && !previousTouch && !pointerNeedsRelease && mouse.LeftButton == ButtonState.Pressed;
 		touchInput = false;
+		if (!trackpadEnabled && touchId >= 0) {
+			bool ownerPresent = false, replacementPressed = false;
+			foreach (var contact in MobileJoystickInput.ActiveContacts) {
+				if (MobileJoystickInput.ContactBelongsToControl(contact)) continue;
+				if (contact.Id == touchId) { ownerPresent = true; break; }
+				replacementPressed |= StartsOnInventory(contact);
+			}
+			if (!ownerPresent && replacementPressed) {
+				// Cancel the vanished contact before the fresh press reaches the slot.
+				touchId = -1;
+				pointerDown = pointerPressed = pointerReleased = false;
+				pendingTouchPress = null;
+				CancelInventoryGesture();
+			}
+		}
 		foreach (var contact in MobileJoystickInput.ActiveContacts) {
 			if (MobileJoystickInput.ContactBelongsToControl(contact)) continue;
-			if (contact.Id < 0 || (touchId < 0 && (contact.State != Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Pressed
-				|| !HitArea(contact.Position) && !IsHousingRoomPosition(contact.Position)))
+			if (contact.Id < 0 || (touchId < 0 && !StartsOnInventory(contact))
 				|| (touchId >= 0 && touchId != contact.Id)) continue;
 			if (touchId < 0) previous = false;
 			touchId = contact.Id;
@@ -221,7 +240,7 @@ public partial class MobileInventorySystem : MobileSystem
 			break;
 		}
 		if (touchId >= 0 && !touchInput) { pointerDown = false; touchId = -1; pointerCancelled = true; }
-		if (MobileTrackpad.Enabled) {
+		if (trackpadEnabled) {
 			bool cursorDown = MobileTrackpad.ReadPointer(ref pointer);
 			if (!cursorDown) pointerNeedsRelease = false;
 			pointerDown = cursorDown && !pointerNeedsRelease;
@@ -338,7 +357,7 @@ public partial class MobileInventorySystem : MobileSystem
 		if (!toolsBlockFrame && TrashPanelVisible && TrashPanelBounds.Contains(pointer.ToPoint()))
 			toolsBlockFrame = true;
 		if (pointerPressed) heldHint = null;
-		if (itemDetailsSource.HasValue) ReadRecipeDetailsPointer();
+		if (itemDetailsSource.HasValue) ReadItemDetailsPointer();
 		visibilityTicks.Clear();
 		DrawNavigation();
 		if (!editorRendering && !Main.playerInventory) return;
@@ -452,7 +471,15 @@ public partial class MobileInventorySystem : MobileSystem
 					if (!locked && touchInput && pointerPressed && !Main.mouseItem.IsAir) {
 						ClickCursorSlot(slot, pointer);
 					}
-					else if (!locked || Main.mouseItem.IsAir) ItemSlot.Handle(items, context, index);
+					else if (!locked || Main.mouseItem.IsAir) {
+						// A complete tap can arrive before this draw. Replay its press only for this slot.
+						bool left = Main.mouseLeft;
+						try {
+							if (pointerPressed && pointerReleased) Main.mouseLeft = true;
+							ItemSlot.Handle(items, context, index);
+						}
+						finally { Main.mouseLeft = left; }
+					}
 					else ItemSlot.MouseHover(items, Math.Abs(context), index);
 				}
 				else {

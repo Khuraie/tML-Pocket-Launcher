@@ -47,7 +47,7 @@ internal static class MobileKeyboardBindings
 			// Escape can leave the title screen. Android Back stays in the game.
 			return Main.menuMode == 0;
 		}
-		if (PlayerInput.WritingText || MobileChatSystem.IsOpen || StargazingTouch.Active) return false;
+		if (PlayerInput.WritingText || MobileChatSystem.IsOpen || StargazingTouch.SceneActive) return false;
 		if (Main.ingameOptionsWindow) {
 			IngameOptions.Close();
 		}
@@ -89,7 +89,17 @@ internal static class MobileKeyboardBindings
 
 	internal static string Validate(string name) => name != null && byName.ContainsKey(name) ? name : string.Empty;
 	internal static void BeginFrame() => held.Clear();
-	internal static void Hold(string name) { if (name != null && byName.TryGetValue(name, out Keys key)) held.Add(key); }
+	internal static void Hold(string name)
+	{
+		if (name == null || !byName.TryGetValue(name, out Keys key) || !held.Add(key)) return;
+		var profile = PlayerInput.CurrentProfile;
+		if (profile == null) return;
+		// The later Main.keyState merge does not populate tModLoader's mod triggers.
+		foreach (var binding in profile.InputModes[InputMode.Keyboard].KeyStatus) {
+			if (binding.Key.Contains('/') && binding.Value.Contains(name, StringComparer.OrdinalIgnoreCase))
+				MobileModKeybinds.Hold(binding.Key);
+		}
+	}
 	internal static bool IsHeld(string name) => name != null && byName.TryGetValue(name, out Keys key) && held.Contains(key);
 	internal static KeyboardState Merge(KeyboardState keyboard, IEnumerable<Keys> keys)
 	{

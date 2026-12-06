@@ -32,7 +32,8 @@ internal sealed class LauncherControlPack
 	{
 		if (File.Exists(path) && IsArchive(path)) {
 			using var archive = new LauncherControlPackArchive(File.OpenRead(path));
-			return Parse(archive.ReadFile("layout.json", 2_000_000), archive.ReadFile("manifest.json", 1_000_000));
+			return Parse(archive.ReadFile("layout.json", 2_000_000), archive.ReadFile("manifest.json", 1_000_000),
+				name => archive.ReadFile(name, MaxTextureBytes));
 		}
 		string folder = Directory.Exists(path) ? path : Path.GetDirectoryName(Path.GetFullPath(path));
 		string layout = Directory.Exists(path) ? Path.Combine(path, "layout.json") : path;
@@ -47,7 +48,26 @@ internal sealed class LauncherControlPack
 		if (reader.Read()) throw new InvalidDataException(MobileControlsText.Get("PackTrailingJson"));
 		return result;
 	}
-	internal static LauncherControlPack Parse(byte[] layoutBytes, byte[] manifestBytes)
+	private const int MaxTextureBytes = 128 * 1024;
+	private const int MaxEmbeddedTextureChars = 1024 * 1024;
+
+	private static string ReadTexture(JToken reference, Func<string, byte[]> readAsset)
+	{
+		if (readAsset == null || reference?.Type != JTokenType.String) return null;
+		string name = reference.Value<string>().Replace('\\', '/');
+		if (!name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || name.Contains(':') || name.Contains('\0')
+			|| name.Split('/').Any(part => part is "" or "." or "..")) return null;
+		byte[] png;
+		try { png = readAsset(name); }
+		catch (Exception error) when (error is InvalidDataException or IOException) { return null; }
+		if (png.Length is < 33 or > MaxTextureBytes) return null;
+		uint HeaderAt(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(png.AsSpan(offset, 4));
+		if (HeaderAt(0) != 0x89504e47 || HeaderAt(4) != 0x0d0a1a0a || HeaderAt(8) != 13
+			|| HeaderAt(12) != 0x49484452 || HeaderAt(16) is < 1 or > 256 || HeaderAt(20) is < 1 or > 256) return null;
+		return "data:image/png;base64," + Convert.ToBase64String(png);
+	}
+
+	internal static LauncherControlPack Parse(byte[] layoutBytes, byte[] manifestBytes, Func<string, byte[]> readAsset = null)
 	{
 		if (layoutBytes.Length > 2_000_000 || manifestBytes?.Length > 1_000_000) throw new InvalidDataException(MobileControlsText.Get("PackJsonSize"));
 		JObject layout = Json(layoutBytes);
@@ -56,18 +76,35 @@ internal sealed class LauncherControlPack
 		JObject manifest = manifestBytes == null ? null : Json(manifestBytes);
 		if (layout["controls"] is not JArray controls || controls.Count == 0 || controls.Count > 256) throw new InvalidDataException(MobileControlsText.Get("PackControlCount"));
 		var pack = new LauncherControlPack { Preset = new MobileCustomPreset { Name = manifest?.Value<string>("name") ?? layout.Value<string>("name") ?? "RotatingartLauncher" } };
+		int embeddedTextureChars = 0;
+		var textures = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 		foreach (JToken token in controls) {
 			if (token is not JObject raw) throw new InvalidDataException(MobileControlsText.Get("PackInvalidControl"));
 			var data = (JObject)raw.DeepClone();
 			if (data.Value<string>("type") is "dpad" or "mousewheel" or "text") continue;
+			string customTexture = data["CustomTexture"]?.Type == JTokenType.String ? data.Value<string>("CustomTexture") : null;
+			data.Remove("CustomTexture");
 			MobileLauncherControl.Validate(data);
 			float x = data.Value<float?>("x") ?? 0, y = data.Value<float?>("y") ?? 0;
 			if (!float.IsFinite(x) || !float.IsFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) throw new InvalidDataException(MobileControlsText.Get("PackInvalidPosition"));
 			var control = new MobileCustomControl {
 				Id = "ral-" + Guid.NewGuid().ToString("N"), Kind = MobileLauncherControl.Kind(data.Value<string>("type")),
 				X = x, Y = y, Size = 1, Action = MobileControlAction.LauncherControl,
-				JoystickRole = MobileJoystickRole.Unbound, Multitouch = data.Value<bool?>("multitouch") ?? true, Launcher = new MobileLauncherControl { Data = data }
+				ShowInInventory = data["showInInventory"]?.Type == JTokenType.Boolean ? data.Value<bool?>("showInInventory") : null,
+				JoystickRole = MobileJoystickRole.Unbound, Multitouch = data.Value<bool?>("multitouch") ?? true,
+				CustomTexture = customTexture, Launcher = new MobileLauncherControl { Data = data }
 			};
+			// Validation removes the source reference; only retain artwork resolved inside the archive.
+			if (readAsset != null && raw["texture"] is JToken reference && reference.Type == JTokenType.String
+				&& embeddedTextureChars < MaxEmbeddedTextureChars) {
+				string name = reference.Value<string>();
+				if (!textures.TryGetValue(name, out string texture))
+					textures[name] = texture = ReadTexture(reference, readAsset);
+				if (texture != null && texture.Length <= MaxEmbeddedTextureChars - embeddedTextureChars) {
+					control.CustomTexture = texture;
+					embeddedTextureChars += texture.Length;
+				}
+			}
 			foreach (string key in LauncherControlBindings.ControlKeys(data).Distinct())
 				if (!LauncherControlBindings.Supported(key)) pack.Warnings.Add(control.Launcher.String("name") + ": " + key);
 			if (control.Launcher.Flag("isPassThrough")) pack.Warnings.Add(control.Launcher.String("name") + ": " + MobileSettingsCatalog.Text("PackPassThroughWarning"));
