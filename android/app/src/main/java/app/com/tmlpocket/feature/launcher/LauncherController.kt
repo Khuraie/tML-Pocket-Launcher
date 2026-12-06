@@ -125,6 +125,32 @@ internal class LauncherController(private val context: Context) {
         }.getOrDefault(0L)
     }
 
+    init {
+        detailsWorker.execute {
+            if (closed) return@execute
+            val gpu = EngineEffectsConfig.probeGpuRenderer()
+            if (gpu.isNotEmpty() && !closed) {
+                val userData = runCatching { gameStorage.userData() }.getOrNull()
+                val recommended = recommendedEngineTier(readMemoryInfo())
+                val effects = userData?.let { runCatching { EngineEffectsConfig.read(it, recommended) }.getOrNull() }
+                main.post {
+                    if (closed) return@post
+                    if (effects != null) data.put("engineEffects", effects)
+                    emit()
+                }
+            }
+        }
+    }
+
+    private fun recommendedEngineTier(memInfo: ActivityManager.MemoryInfo = readMemoryInfo()): String =
+        EngineEffectsConfig.recommendTier(
+            soc = EngineEffectsConfig.currentSocName(),
+            gpu = EngineEffectsConfig.cachedGpuRenderer,
+            cpuCores = Runtime.getRuntime().availableProcessors(),
+            totalRamMiB = memInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L),
+            is64Bit = android.os.Process.is64Bit(),
+        )
+
     private fun currentPreferences(): JSONObject =
         cachedPreferences ?: settings.read().also { cachedPreferences = it }
 
@@ -146,23 +172,25 @@ internal class LauncherController(private val context: Context) {
             rawModel.startsWith(manufacturer, ignoreCase = true) -> rawModel
             else -> "$manufacturer $rawModel"
         }
-        val soc = if (Build.VERSION.SDK_INT >= 31) {
-            Build.SOC_MODEL.orEmpty().trim().takeIf { it.isNotEmpty() && !it.equals(Build.UNKNOWN, ignoreCase = true) }
-                ?: Build.HARDWARE.orEmpty().trim()
-        } else {
-            Build.HARDWARE.orEmpty().trim()
-        }
+        val soc = EngineEffectsConfig.currentSocName()
+        val gpu = EngineEffectsConfig.cachedGpuRenderer
+        val cpuCores = Runtime.getRuntime().availableProcessors()
+        val is64Bit = android.os.Process.is64Bit()
+        val totalRamMiB = totalBytes / (1024L * 1024L)
+        val recommendedTier = EngineEffectsConfig.recommendTier(soc, gpu, cpuCores, totalRamMiB, is64Bit)
         return JSONObject()
             .put("model", model)
             .put("soc", soc)
-            .put("cpuCores", Runtime.getRuntime().availableProcessors())
+            .put("gpu", gpu)
+            .put("cpuCores", cpuCores)
             .put("androidVersion", Build.VERSION.RELEASE.orEmpty())
             .put("sdkInt", Build.VERSION.SDK_INT)
-            .put("is64Bit", android.os.Process.is64Bit())
-            .put("totalRamMiB", totalBytes / (1024L * 1024L))
+            .put("is64Bit", is64Bit)
+            .put("totalRamMiB", totalRamMiB)
             .put("availableRamMiB", memInfo.availMem / (1024L * 1024L))
             .put("autoHeapLimitMiB", GameRuntime.autoManagedHeapLimitMiB(totalBytes, memInfo.availMem))
             .put("safeMaxHeapLimitMiB", GameRuntime.safeMaxManagedHeapLimitMiB(totalBytes))
+            .put("recommendedEngineTier", recommendedTier)
     }
 
     fun systemMemoryJson(memInfo: ActivityManager.MemoryInfo = readMemoryInfo()): JSONObject {
@@ -230,6 +258,9 @@ internal class LauncherController(private val context: Context) {
             val installed = if (instance.isEmpty()) null else runCatching { mods.list() }.onFailure {
                 Log.w("tMLPocketLauncher", "Could not refresh installed mods on resume", it)
             }.getOrNull()
+            val freshEffects = runCatching {
+                EngineEffectsConfig.read(gameStorage.userData(), recommendedEngineTier())
+            }.getOrNull()
             main.post {
                 if (closed) return@post
                 val prefsUpdated = freshPrefs != null && preferencesVersion.get() == prefsVersion
@@ -237,7 +268,10 @@ internal class LauncherController(private val context: Context) {
                 if (!busy && installed != null && data.optString("activeInstance") == instance) {
                     data.put("mods", installed)
                 }
-                if (prefsUpdated || installed != null) emit()
+                if (!busy && freshEffects != null && data.optString("activeInstance") == instance) {
+                    data.put("engineEffects", freshEffects)
+                }
+                if (prefsUpdated || installed != null || freshEffects != null) emit()
             }
         }
     }
@@ -415,6 +449,21 @@ internal class LauncherController(private val context: Context) {
                     } finally {
                         preferencesVersion.incrementAndGet()
                     }
+                })
+                emit()
+                return
+            }
+            "engineEffects.save" -> {
+                reply(runCatching {
+                    check(!busy) { "已有任务正在执行，请等待或取消" }
+                    val recommended = recommendedEngineTier()
+                    val saved = EngineEffectsConfig.save(gameStorage.userData(), params, recommended)
+                    if ("mobile-perf" !in patches.enabledBuiltinIds()) {
+                        patches.toggle("mobile-perf", true, null)
+                    }
+                    data.put("engineEffects", saved)
+                    data.put("patches", patches.list())
+                    saved
                 })
                 emit()
                 return
@@ -1179,6 +1228,7 @@ internal class LauncherController(private val context: Context) {
             .put("mods", mods.list())
             .put("packs", mods.packs())
             .put("patches", patches.list())
+            .put("engineEffects", EngineEffectsConfig.read(userData, recommendedEngineTier()))
             .put("appVersion", app.com.tmlpocket.BuildConfig.VERSION_NAME)
             .put("discordPresenceAvailable", app.com.tmlpocket.BuildConfig.DISCORD_APP_ID != 0L)
         return state to (prefsVersion to preferences)

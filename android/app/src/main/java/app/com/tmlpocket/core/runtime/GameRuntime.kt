@@ -10,6 +10,7 @@ import app.com.tmlpocket.R
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import app.com.tmlpocket.feature.patches.PatchRepository
@@ -59,7 +60,20 @@ object GameRuntime {
         setEnvironment("TML_SERVER_HOST", prepared.assemblyPath)
         setEnvironment("TML_SERVER_CRYPTO", File(prepared.runtimeRoot, runtime.cryptoLibrary).absolutePath)
         val patchRepository = PatchRepository(File(context.filesDir, "patches"))
-        setEnvironment("TML_MOBILE_PATCHES", patchRepository.enabledBuiltinIds().joinToString(","))
+        val enabledBuiltinPatches = patchRepository.enabledBuiltinIds()
+        if ("mobile-perf" in enabledBuiltinPatches) {
+            val memInfo = ActivityManager.MemoryInfo()
+            runCatching { context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memInfo) }
+            val recommendedTier = EngineEffectsConfig.recommendTier(
+                soc = EngineEffectsConfig.currentSocName(),
+                gpu = EngineEffectsConfig.cachedGpuRenderer,
+                cpuCores = Runtime.getRuntime().availableProcessors(),
+                totalRamMiB = memInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L),
+                is64Bit = android.os.Process.is64Bit(),
+            )
+            EngineEffectsConfig.ensureDefaultOnLaunch(File(prepared.userDataDirectory), recommendedTier)
+        }
+        setEnvironment("TML_MOBILE_PATCHES", enabledBuiltinPatches.joinToString(","))
         setEnvironment("TML_ANDROID_GAME_ROOT", prepared.workingDirectory)
         setEnvironment("TML_MOD_DEVELOPMENT_REFS", ModDevelopmentPack(context.filesDir).references.absolutePath)
         setEnvironment("TML_TMODLOADER_ASSEMBLY", prepared.tmlAssembly)

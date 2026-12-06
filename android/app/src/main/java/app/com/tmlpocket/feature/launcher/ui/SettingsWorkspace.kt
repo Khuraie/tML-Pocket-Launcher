@@ -25,6 +25,7 @@ import app.com.tmlpocket.R
 
 private data class SettingHit(val section:String,val title:String,val description:String,val keywords:String)
 private val hits = listOf(
+    SettingHit("性能与运行","游戏特效与流畅度","按手机配置选择低配、中配、高配或旗舰，自定义粒子上限、光照速度与流畅度开关","game effects speed preset low mid high flagship particles dust lighting thermal cull custom perfconfig"),
     SettingHit("性能与运行","性能模式","省电、均衡、高性能、极致性能（CPU 调度、ADPF 与温控）","performance profile cpu adpf thermal power saving balanced high max fps battery heat"),
     SettingHit("性能与运行","设备与内存信息","查看机型、内存与模组负载，并提供建议内存配置","device model specs ram memory mods recommended"),
     SettingHit("性能与运行",".NET 内存回收","调整 CoreCLR 垃圾回收频率，缓解低内存设备闪退","gc memory ram oom dotnet managed"),

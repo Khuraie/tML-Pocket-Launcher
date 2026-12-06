@@ -17,6 +17,7 @@ class PatchRepository(private val directory: File) {
         val version: String,
         val required: Boolean = true,
         val target: String = "",
+        val defaultEnabled: Boolean = false,
     )
 
     private val builtins =
@@ -42,7 +43,8 @@ class PatchRepository(private val directory: File) {
                 "性能优化套件",
                 "启用后自动应用已验证的移动端优化预设（低延迟 GC、合批与绘制快路径、大小核并行、资源缓存、屏外粒子剔除与温控预算），可在 userdata/PerfConfig.json 中按项微调。",
                 "0.2.0",
-                false,
+                required = false,
+                defaultEnabled = true,
             ),
             Builtin(
                 "mobile-hosting",
@@ -59,7 +61,7 @@ class PatchRepository(private val directory: File) {
 
     fun enabledBuiltinIds(): List<String> {
         val state = builtinState()
-        return builtins.filter { !it.required && state.optBoolean(it.id, false) }.map { it.id }
+        return builtins.filter { !it.required && state.optBoolean(it.id, it.defaultEnabled) }.map { it.id }
     }
 
     fun list(): JSONArray =
@@ -76,7 +78,7 @@ class PatchRepository(private val directory: File) {
                         .put("required", patch.required)
                         .put("targetVersion", patch.target)
                         .put("launchArguments", JSONArray())
-                        .put("enabled", patch.required || state.optBoolean(patch.id, false))
+                        .put("enabled", patch.required || state.optBoolean(patch.id, patch.defaultEnabled))
                 )
             }
             directory

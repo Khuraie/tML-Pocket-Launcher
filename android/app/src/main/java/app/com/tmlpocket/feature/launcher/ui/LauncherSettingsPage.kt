@@ -629,6 +629,7 @@ private fun RuntimeSettings(ui: LauncherUi) {
     val deviceInfo = ui.state.optJSONObject("deviceInfo")
     val model = deviceInfo?.optString("model").orEmpty().ifBlank { "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim() }
     val soc = deviceInfo?.optString("soc").orEmpty()
+    val gpu = deviceInfo?.optString("gpu").orEmpty()
     val cpuCores = deviceInfo?.optInt("cpuCores", Runtime.getRuntime().availableProcessors()) ?: Runtime.getRuntime().availableProcessors()
     val androidVersion = deviceInfo?.optString("androidVersion").orEmpty().ifBlank { android.os.Build.VERSION.RELEASE.orEmpty() }
     val is64Bit = deviceInfo?.optBoolean("is64Bit", android.os.Process.is64Bit()) ?: android.os.Process.is64Bit()
@@ -651,6 +652,7 @@ private fun RuntimeSettings(ui: LauncherUi) {
         append(model)
         if (androidVersion.isNotEmpty()) append(" · Android $androidVersion ($archLabel)") else append(" ($archLabel)")
         if (soc.isNotEmpty()) append(" · $soc (${cpuCores}C)") else append(" · ${cpuCores}C")
+        if (gpu.isNotEmpty()) append(" · $gpu")
     }
     val ramLine = if (totalRamMiB > 0) {
         ui.t("内存 {total}（可用 {avail}）")
@@ -673,6 +675,8 @@ private fun RuntimeSettings(ui: LauncherUi) {
     var editArgs by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("unknown") }
     LaunchedEffect(ui.state) { status = runCatching { ui.request("system.childProcessLimit").toString() }.getOrDefault("unknown") }
+    EngineEffectsSettings(ui)
+    Spacer(Modifier.height(12.dp))
     PerformanceSettings(ui)
     Spacer(Modifier.height(12.dp))
     SettingsPanel {
