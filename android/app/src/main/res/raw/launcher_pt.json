@@ -2861,5 +2861,8 @@
   "⚠ 关闭此项可能导致帧率下降或画面卡顿。": "⚠ Desativar esta opção pode reduzir o desempenho.",
   "仅调整游戏内的粒子、光照与提速项，不会改动分辨率、内存或性能模式。按实例保存到 userdata/PerfConfig.json，下次启动生效。": "Ajusta apenas partículas, iluminação e melhorias do jogo — nunca muda resolução, RAM ou perfil de desempenho. Salvo por instância em userdata/PerfConfig.json; aplica no próximo início.",
   "关": "Desligado",
-  "自定义配置": "Personalizado"
+  "自定义配置": "Personalizado",
+  "当前已关闭（使用原版游戏特效）。打开右上角开关或点击下方任意档位即可启用。": "Desativado no momento (usando efeitos originais do jogo). Ative o botão acima ou toque em qualquer perfil abaixo para ligar.",
+  "⚠ 检测到已启用性能优化模组（{mods}）。同时开启本项可能导致重复挂钩并降低帧率，建议关闭本项或停用冲突模组。": "⚠ Mod de otimização detectado ({mods}). Usar junto com Efeitos do jogo pode reduzir o FPS — desative um deles se o FPS cair.",
+  "已检测到性能优化模组（{mods}），保持关闭可避免重复优化冲突。": "Mod de otimização detectado ({mods}) — manter isso desligado evita conflitos de otimização dupla."
 }

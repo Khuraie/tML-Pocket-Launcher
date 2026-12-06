@@ -107,6 +107,20 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
     val activeTier = savedEffects.optString("tier").ifBlank { EngineEffectsConfig.detectTier(savedEffects) }
     val mobilePerfEnabled = ui.state.optJSONArray("patches").objects()
         .any { it.optString("id") == "mobile-perf" && it.optBoolean("enabled") }
+    val knownOptMods = setOf("toptimization", "highfpssupport", "performancefixes")
+    val detectedOptMods = ui.state.optJSONArray("mods").objects()
+        .filter { it.optBoolean("enabled") && !it.optBoolean("builtin") }
+        .filter { mod ->
+            val id = mod.optString("id").lowercase()
+            val title = mod.optString("title").lowercase().replace(" ", "")
+            id in knownOptMods || title in knownOptMods
+        }
+        .map { it.optString("title").ifBlank { it.optString("id") } }
+        .distinct()
+
+    fun toggleSuite(enabled: Boolean) {
+        ui.action("patches.toggle", params("id" to "mobile-perf", "enabled" to enabled))
+    }
 
     fun saveTier(tier: String) {
         dragDust = null
@@ -136,7 +150,28 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
         .padding(horizontal = 10.dp, vertical = 8.dp)
 
     SettingsPanel {
-        SettingsHeading(ui.t("游戏特效与流畅度"))
+        Row(
+            Modifier.fillMaxWidth().padding(end = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingsHeading(ui.t("游戏特效与流畅度"))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    ui.t(if (mobilePerfEnabled) "开启" else "关"),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (mobilePerfEnabled) colors.primary else colors.onSurfaceVariant,
+                )
+                LauncherSwitch(
+                    checked = mobilePerfEnabled,
+                    onCheckedChange = { toggleSuite(it) },
+                )
+            }
+        }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -165,7 +200,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                             color = colors.onPrimaryContainer,
                         )
                     }
-                    if (activeTier == "custom") {
+                    if (mobilePerfEnabled && activeTier == "custom") {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = colors.surfaceVariant,
@@ -181,7 +216,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         }
                     }
                 }
-                if (activeTier != recommendedTier) {
+                if (mobilePerfEnabled && activeTier != recommendedTier) {
                     LauncherButton(onClick = { saveTier(recommendedTier) }) {
                         Text(ui.t("恢复推荐"), fontSize = 11.sp)
                     }
@@ -189,26 +224,39 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
             }
 
             if (!mobilePerfEnabled) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(warnBg, shape)
-                        .border(1.dp, warnBorder, shape)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Text(
+                    ui.t("当前已关闭（使用原版游戏特效）。打开右上角开关或点击下方任意档位即可启用。"),
+                    boxStyle,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+
+            if (detectedOptMods.isNotEmpty()) {
+                val modNames = detectedOptMods.joinToString(", ")
+                if (mobilePerfEnabled) {
                     Text(
-                        ui.t("「性能优化套件」补丁当前已关闭，以下设置将在开启后生效。"),
-                        Modifier.weight(1f),
+                        ui.t("⚠ 检测到已启用性能优化模组（{mods}）。同时开启本项可能导致重复挂钩并降低帧率，建议关闭本项或停用冲突模组。")
+                            .replace("{mods}", modNames),
+                        Modifier
+                            .fillMaxWidth()
+                            .background(warnBg, shape)
+                            .border(1.dp, warnBorder, shape)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                         color = warnColor,
+                        fontWeight = FontWeight.Medium,
                     )
-                    LauncherButton(
-                        onClick = { ui.action("patches.toggle", params("id" to "mobile-perf", "enabled" to true)) },
-                        highlighted = true,
-                    ) { Text(ui.t("重新开启"), fontSize = 11.sp) }
+                } else {
+                    Text(
+                        ui.t("已检测到性能优化模组（{mods}），保持关闭可避免重复优化冲突。").replace("{mods}", modNames),
+                        boxStyle,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -219,7 +267,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         group.forEach { option ->
-                            val active = activeTier == option.id
+                            val active = mobilePerfEnabled && activeTier == option.id
                             val isRecommended = recommendedTier == option.id
                             val lightTml = LocalLauncherSkin.current == "tml" && isLight
                             val fill = if (lightTml) (if (active) Color(0xffd3e0f5) else Color(0xffe3ebf9))
@@ -281,7 +329,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                 }
             }
 
-            if (isAboveRecommendedTier || isCustomOverloaded) {
+            if (mobilePerfEnabled && (isAboveRecommendedTier || isCustomOverloaded)) {
                 val warnMessage = when {
                     isAboveRecommendedTier && recommendedTier == "low" ->
                         ui.t("⚠ 本机最适合「低配」。选择「{selected}」可能导致游戏卡顿、掉帧或手机发烫。")
@@ -554,7 +602,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         title = ui.t("多核处理器加速"),
                         subtitle = ui.t("让手机的大核心更高效地分担游戏计算（无画面变化）。"),
                         checked = multiCoreBoost,
-                        warning = if (!multiCoreBoost) ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。") else null,
+                        warning = if (!multiCoreBoost && recommendedTier != "flagship") ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。") else null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("BigLittleParallelTuning" to it) },
                     )

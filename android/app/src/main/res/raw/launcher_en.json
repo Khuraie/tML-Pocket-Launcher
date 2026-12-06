@@ -2867,5 +2867,8 @@
   "⚠ 关闭此项可能导致帧率下降或画面卡顿。": "⚠ Turning this off may result in lower performance.",
   "仅调整游戏内的粒子、光照与提速项，不会改动分辨率、内存或性能模式。按实例保存到 userdata/PerfConfig.json，下次启动生效。": "Adjusts in-game particles, lighting, and speed tricks only — never changes resolution, RAM, or Performance Profile. Saved per instance to userdata/PerfConfig.json; applies on next launch.",
   "关": "Off",
-  "自定义配置": "Custom"
+  "自定义配置": "Custom",
+  "当前已关闭（使用原版游戏特效）。打开右上角开关或点击下方任意档位即可启用。": "Currently Off (using vanilla game effects). Flip the switch above or tap any preset below to turn it on.",
+  "⚠ 检测到已启用性能优化模组（{mods}）。同时开启本项可能导致重复挂钩并降低帧率，建议关闭本项或停用冲突模组。": "⚠ Optimization mod detected ({mods}). Stacking it with Game Effects & Speed can lower FPS — turn one off if FPS drops.",
+  "已检测到性能优化模组（{mods}），保持关闭可避免重复优化冲突。": "Optimization mod detected ({mods}) — keeping this off avoids double-optimization conflicts."
 }

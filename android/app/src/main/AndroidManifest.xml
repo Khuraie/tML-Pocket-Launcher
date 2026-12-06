@@ -37,9 +37,10 @@
     <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="false" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="1" android:required="false" />
 
-    <!-- Omit isGame/appCategory="game" so OEM governors (Xiaomi Joyose, Samsung GOS) don't clamp unwhitelisted sideloaded builds to 40 FPS. -->
     <application
         android:name=".feature.launcher.LauncherApplication"
+        android:appCategory="game"
+        android:isGame="true"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:hardwareAccelerated="true"
@@ -51,6 +52,9 @@
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.MobileLauncher">
         <service android:name=".core.runtime.DedicatedServerService" android:process=":server" android:exported="false" />
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.controlpacks" android:exported="false"
             android:grantUriPermissions="true">

@@ -189,7 +189,7 @@ object EngineEffectsConfig {
             .put("SpriteBatchFastPath", false)
             .put("HotLoopPooling", true)
             .put("SimdLightBlur", true)
-            .put("BigLittleParallelTuning", true)
+            .put("BigLittleParallelTuning", false)
             .put("AssetLookupCache", true)
             .put("OffscreenVisualDrawCulling", true)
             .put("LowEndCullMargins", false)

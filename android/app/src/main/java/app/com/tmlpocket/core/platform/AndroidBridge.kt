@@ -305,10 +305,26 @@ object AndroidBridge {
         return maxOf(headroomLevel, statusLevel)
     }
 
-    private fun applyGameStateLocked(@Suppress("UNUSED_PARAMETER") activity: Activity) {
-        // Omit GameManager.setGameState alongside isGame manifest removal so OEM game governors (Xiaomi Joyose, Samsung GOS) aren't re-triggered.
-        lastAppliedLoading = startupLoading || managedLoading
-        lastAppliedMode = currentGameMode
+    private fun applyGameStateLocked(activity: Activity) {
+        if (!adpfEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val loading = startupLoading || managedLoading
+        val platformMode =
+            when (currentGameMode) {
+                GAME_STATE_NONE -> GameState.MODE_NONE
+                GAME_STATE_GAMEPLAY_UNINTERRUPTIBLE -> GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
+                GAME_STATE_CONTENT -> GameState.MODE_CONTENT
+                else -> GameState.MODE_GAMEPLAY_INTERRUPTIBLE
+            }
+        if (lastAppliedLoading == loading && lastAppliedMode == platformMode) return
+        val gameManager = activity.getSystemService(GameManager::class.java) ?: return
+        runCatching {
+            gameManager.setGameState(GameState(loading, platformMode))
+            lastAppliedLoading = loading
+            lastAppliedMode = platformMode
+            Log.i(ADPF_TAG, "GameManager.setGameState(isLoading=$loading, mode=$platformMode)")
+        }.onFailure { failure ->
+            Log.w(ADPF_TAG, "GameManager.setGameState failed", failure)
+        }
     }
 
     private fun pollThermalState(activity: Activity) {
