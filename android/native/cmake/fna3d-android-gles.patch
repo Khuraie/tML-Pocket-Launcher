@@ -249,3 +249,13 @@
  
  /* These are in every desktop driver and _should_ be in every ES3 driver */
  GL_PROC_EXT(3DTexture, OES, void, glTexImage3D, (GLenum a, GLint b, GLint c, GLsizei d, GLsizei e, GLsizei f, GLint g, GLenum h, GLenum i, const GLvoid *j))
+--- a/MojoShader/profiles/mojoshader_profile_glsl.c
++++ b/MojoShader/profiles/mojoshader_profile_glsl.c
+@@ -1094,5 +1094,6 @@
+             // syntax, so let's use it.
+             if (support_glsles3(ctx))
+             {
+-                usage_str = "_gl_FragData";
++                // MobileGL scans for the legacy gl_FragData token before parsing GLSL.
++                usage_str = "mojo_FragOutput";
+                 snprintf(index_str, sizeof (index_str), "_%u", (uint) regnum );

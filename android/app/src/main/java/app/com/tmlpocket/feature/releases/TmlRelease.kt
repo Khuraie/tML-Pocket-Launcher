@@ -7,7 +7,8 @@ data class TmlRelease(
     val preview: Boolean,
     val downloadUrl: String,
     val size: Long,
-    val digest: String?
+    val digest: String?,
+    val publishedAt: String = "",
 )
 
 data class TmlReleasePage(val releases: List<TmlRelease>, val hasMore: Boolean)

@@ -38,6 +38,7 @@ internal static partial class MobileWorldInteraction
 		bool padPressed = MobileTrackpad.Enabled && MobileTrackpad.ReadPointer(ref pointer);
 		bool padStart = padPressed && !trackpadDown;
 		trackpadDown = padPressed;
+		if (MobileJoystickInput.AimStickHeld) return false;
 		if (MobileTrackpad.Enabled) {
 			if (padStart && Accept(pointer)) { machineFinger = MachineTrackpadId; return true; }
 			held = machineFinger == MachineTrackpadId && padPressed;
@@ -59,8 +60,7 @@ internal static partial class MobileWorldInteraction
 				|| MobileInventorySystem.BlocksControl(p) || MobileNativeInventorySlots.Contains(p)
 				|| MobileExternalUiSystem.BlocksInventory(p) || MobileChatSystem.BlocksControl(p)
 				|| MobileCalamityUiSystem.IsMachineSlot(p) || MobileInventorySystem.HasItemGesture) return false;
-			if (Main.mapStyle == 1 && MobileJoystickLayout.GetMinimapBounds(MobileJoystickConfig.Instance,
-				PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight).Contains(p.ToPoint())) return false;
+			if (MobileMinimapSystem.TouchBounds().Contains(p.ToPoint())) return false;
 			if (!TryTouchBatteryMachine(Main.LocalPlayer, ToWorld(p).ToTileCoordinates())) return false;
 			MobileInventorySystem.ConsumeMachineWorldUse();
 			return true;

@@ -22,7 +22,7 @@ internal static class MobileTrackpad
     private static Vector2 cursor = new(.5f, .5f);
     private static Vector2 fingerStart, lastFinger;
     private static int fingerId = NoContact;
-    private static bool active, moved, dragging, pressed;
+    private static bool active, moved, dragging, pressed, mapPressEligible;
     // Real finger IDs are normalized to positive integers by MobileTouchInput.
     private const int CursorContact = 0;
     private static bool cursorButtonDown, cursorOwnsControl;
@@ -42,7 +42,7 @@ internal static class MobileTrackpad
     internal static bool Enabled => !usingSdlMouse && !MobileTouchInput.UsingKeyboardMouse && MobileJoystickConfig.Instance?.ShowMouseCursor == true;
     internal static TouchCollection ControlContacts { get; private set; } = EmptyContacts;
     internal static IReadOnlyList<MobileTouchContact> PinchContacts => pinchContacts;
-    internal static bool Clicked { get; private set; }
+    internal static void CancelMapPress() => mapPressEligible = false;
     private static Vector2 Bounds => new(Math.Max(1, TouchPanel.DisplayWidth), Math.Max(1, TouchPanel.DisplayHeight));
     internal static Vector2 ScreenPosition => MobileJoystickInput.ScaleTouchPosition(cursor * (Bounds - Vector2.One));
 
@@ -136,7 +136,7 @@ internal static class MobileTrackpad
 
         controlSamples.Clear();
         pinchContacts.Clear();
-        pressed = Clicked = false;
+        pressed = false;
         TouchLocation selected = default;
         var config = MobileJoystickConfig.Instance;
         bool canPinch = config.EnableTouchInput && MobileJoystickInput.ShouldUseControls(config)
@@ -145,8 +145,10 @@ internal static class MobileTrackpad
         long now = Environment.TickCount64;
         int previousFinger = fingerId;
         TouchLocation? nextPress = null;
+        int activeContacts = 0;
         foreach (var touch in touches) {
             bool down = touch.State is TouchLocationState.Pressed or TouchLocationState.Moved;
+            if (down) activeContacts++;
             if (!directControls.TryGetValue(touch.Id, out bool direct) && down) {
                 direct = MobileJoystickInput.StartsOnDirectControl(touch)
                     || MobileJoystickInput.AimOnlyWorld && Main.LocalPlayer.talkNPC < 0 && !MobileExternalUiSystem.BlocksInventory(MobileJoystickInput.ScaleTouchPosition(touch.Position))
@@ -165,6 +167,8 @@ internal static class MobileTrackpad
             if (touch.Id == fingerId) selected = touch;
         }
 
+        bool mapTap = false;
+        mapPressEligible &= activeContacts <= 1;
         if (pinchContacts.Count >= 2) {
             fingerId = NoContact;
             lastTapAt = -DoubleTapMilliseconds - 1;
@@ -177,18 +181,29 @@ internal static class MobileTrackpad
                 cursor = Vector2.Clamp(cursor + delta, Vector2.Zero, Vector2.One);
                 lastFinger = selected.Position;
             }
+            mapPressEligible = mapPressEligible && !moved && !dragging && MobileJoystickInput.CanPressMapFromTrackpad(selected.Position);
+            long elapsed = now - startedAt;
+            if (mapPressEligible && elapsed >= MobileJoystickInput.MapLongPressMilliseconds) {
+                MobileJoystickInput.QueueMapPress(ScreenPosition, longPress: true);
+                mapPressEligible = false;
+            }
             if (selected.State != TouchLocationState.Released) pressed = dragging;
             else {
-                pressed = Clicked = !moved && !dragging && now - startedAt <= TapMilliseconds;
-                if (pressed) lastTapAt = now;
+                pressed = !moved && !dragging && elapsed <= TapMilliseconds;
+                if (pressed) {
+                    lastTapAt = now;
+                    mapTap = mapPressEligible;
+                }
                 fingerId = NoContact;
             }
         }
         else fingerId = NoContact;
 
         // Finish the previous gesture before claiming a fresh press from this sample.
-        if (pinchContacts.Count < 2 && fingerId == NoContact && nextPress is { } next)
+        if (pinchContacts.Count < 2 && fingerId == NoContact && nextPress is { } next) {
             BeginGesture(next, now);
+            mapPressEligible &= activeContacts <= 1;
+        }
 
         // A trackpad tap happens at the cursor, independently of the finger that moved it.
         // Capture the target on the down edge so a world drag crossing a shortcut stays a world drag.
@@ -202,8 +217,9 @@ internal static class MobileTrackpad
         if (cursorOwnsControl) {
             controlSamples.Add(cursorContact);
             if (!pressed) cursorOwnsControl = false;
-            pressed = Clicked = false;
+            pressed = false;
         }
+        else if (mapTap) MobileJoystickInput.QueueMapPress(ScreenPosition, longPress: false);
 
         expiredContacts.Clear();
         foreach (int id in directControls.Keys)
@@ -219,6 +235,7 @@ internal static class MobileTrackpad
         lastFinger = fingerStart = touch.Position;
         startedAt = now;
         moved = false;
+        mapPressEligible = MobileJoystickInput.CanPressMapFromTrackpad(touch.Position);
         // A quick second touch after a click holds the mouse button for dragging.
         dragging = now - lastTapAt <= DoubleTapMilliseconds;
         lastTapAt = -DoubleTapMilliseconds - 1;
@@ -248,7 +265,7 @@ internal static class MobileTrackpad
     private static void ClearGesture()
     {
         if (!active) return;
-        active = pressed = Clicked = false;
+        active = pressed = mapPressEligible = false;
         cursorButtonDown = cursorOwnsControl = false;
         fingerId = NoContact;
         lastTapAt = -DoubleTapMilliseconds - 1;

@@ -93,8 +93,9 @@ internal fun ControlCanvas(
                         )
                     }
                 }
-            val aspect = pxWidth / pxHeight.coerceAtLeast(1f)
-            val uiScale = profile.num("UIScale", 1f).coerceIn(.5f, 2f)
+            val aspect = pxWidth.coerceAtLeast(1f) / pxHeight.coerceAtLeast(1f)
+            val preference = profile.num("UIScale", 1f).coerceIn(.5f, 1f)
+            val uiScale = 1.05f * preference
             val controls = remember(profile, aspect, uiScale) { visibleControls(profile, aspect, uiScale) }
             val nodes =
                 if (hud)
@@ -253,6 +254,9 @@ private data class CanvasControl(
     val entry: JSONObject?,
 )
 
+private val wheelSurfaceNames = setOf("ItemButtonFrame", "PhoneEditorSlot", "PhoneGrapplePad", "PhoneGreenCircle",
+    "PhonePressedCircle", "PhonePurpleCircle", "PhoneTealCircle", "PhoneYellowCircle")
+
 private val glyphs =
     listOf(
         "PhoneJumpGlyph",
@@ -285,31 +289,46 @@ private val glyphs =
 private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opacity: Float) {
     val data = c.paint
     val stick = c.kind == 0
-    val defaultShape = if (c.kind == 4) "RECTANGLE" else "CIRCLE"
+    val action = c.index("Action", gameActions)
+    val toolbar = c.kind == 1 && action in listOf(13, 14, 16, 37)
+    val defaultShape = if (c.kind == 4 || toolbar) "RECTANGLE" else "CIRCLE"
     val style = data?.optString("shape", defaultShape) ?: defaultShape
     val shape =
         when (style) {
             "RECTANGLE" ->
-                RoundedCornerShape((data?.num("cornerRadius", 8f) ?: 8f).coerceIn(0f, 80f).dp)
+                if (toolbar && data == null) RectangleShape else RoundedCornerShape((data?.num("cornerRadius", 8f) ?: 8f).coerceIn(0f, 80f).dp)
             "POLYGON" -> GenericControlPolygon(data?.optJSONArray("polygonPoints").objects())
             else -> CircleShape
         }
     val custom =
         c.optString("CustomTexture").takeIf {
-            data?.optBoolean("paintOverTexture") != true && it.isNotBlank()
+            !c.isNull("CustomTexture") && data?.optBoolean("paintOverTexture") != true && it.isNotBlank()
         }
-    val action = c.index("Action", gameActions)
     val modButton = c.modButtonName() != null || (c.kind == 1 && gameActions[action] == "ModKeybind")
-    val texture = c.optString("TextureName").ifBlank { data?.optString("nativeTexture").orEmpty() }
-    val source = custom ?: textures?.optString(texture)?.takeIf(String::isNotBlank)
+    val wheelGlyph = if (c.kind != 1) null else when (c.launcherData?.optString("keycode") ?: gameActions[action]) {
+        "PreviousHotbarSlot", "ACTION_PreviousHotbarSlot", "MOUSE_WHEEL_UP", "TRIGGER_HotbarMinus" -> "MouseWheelUpGlyph"
+        "NextHotbarSlot", "ACTION_NextHotbarSlot", "MOUSE_WHEEL_DOWN", "TRIGGER_HotbarPlus" -> "MouseWheelDownGlyph"
+        else -> null
+    }
+    val gameSurface = data == null || data.optBoolean("gameArtwork") && !data.optBoolean("customShape")
+    val texture = when {
+        wheelGlyph == null || gameSurface -> c.optString("TextureName").ifBlank { data?.optString("nativeTexture").orEmpty() }
+        c.launcherData != null && data?.optBoolean("gameArtwork") != true -> data?.optString("nativeTexture").orEmpty()
+        else -> ""
+    }
+    val selectedImage = textures?.optString(texture)?.takeIf(String::isNotBlank)
+    val wheelSurface = wheelGlyph != null && (texture.startsWith("mobile.surface.") || texture in wheelSurfaceNames)
+    val source = custom ?: selectedImage?.takeUnless { wheelSurface }
     val role = c.index("JoystickRole", stickRoles)
     val base =
         when {
+            wheelSurface && selectedImage != null -> texture
+            wheelGlyph != null && gameSurface -> "PhoneTealCircle"
             source != null || data != null -> ""
             stick -> "JoystickPad"
-            action in listOf(0, 7, 8, 9, 19, 36, 37, 38, 39, 40, 41, 42) -> "PhoneTealCircle"
+            toolbar -> "HudToolbar"
+            action in listOf(0, 7, 8, 9, 19, 36, 38, 39, 40, 41, 42) -> "PhoneTealCircle"
             action in listOf(1, 5, 25) -> "PhoneGreenCircle"
-            action in listOf(13, 14, 16) -> "HudToolbar"
             else -> "PhonePurpleCircle"
         }
     val glyph =
@@ -336,7 +355,9 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
         if (source != null) ControlImage(source, Modifier.fillMaxSize())
         else {
             ControlImage(textures?.optString(base), Modifier.fillMaxSize())
-            if (data == null && !textures?.optString(glyph).isNullOrBlank())
+            if (wheelGlyph != null && !textures?.optString(wheelGlyph).isNullOrBlank())
+                ControlImage(textures?.optString(wheelGlyph), Modifier.fillMaxSize(.675f))
+            else if (data == null && !textures?.optString(glyph).isNullOrBlank())
                 ControlImage(
                     textures?.optString(glyph),
                     Modifier.fillMaxSize(if (stick) .5f else .72f),
@@ -355,7 +376,11 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
                 )
             else if (!modButton)
                 Text(
-                    if (action == 39) "‹" else if (action == 40) "›" else label,
+                    when (wheelGlyph) {
+                        "MouseWheelUpGlyph" -> "↑"
+                        "MouseWheelDownGlyph" -> "↓"
+                        else -> label
+                    },
                     fontSize = (maxHeight.value / 3).coerceIn(5f, 16f).sp,
                     maxLines = 1,
                     color =

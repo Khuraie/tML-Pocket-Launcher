@@ -10,7 +10,7 @@ namespace MobileJoystick;
 
 internal static partial class MobileJoystickInput
 {
-	private const int MapLongPressMilliseconds = 500;
+	internal const int MapLongPressMilliseconds = 360;
 	private const float MapClickSlopSquared = 12 * 12;
 	private static int mapContact = int.MinValue;
 	private static Vector2 mapLastPosition, mapStartPosition;
@@ -23,14 +23,25 @@ internal static partial class MobileJoystickInput
 	private static int mapPinchFirst = int.MinValue, mapPinchSecond = int.MinValue;
 	private static int screenPinchFirst = int.MinValue, screenPinchSecond = int.MinValue;
 	private static float screenPinchDistance;
-	private static Vector2? pendingMapTap, pendingMapLongPress;
+	// Input updates can produce several presses before DrawMap runs, or none between draws.
+	private static readonly Queue<Vector2> pendingMapTaps = new();
+	private static Vector2? pendingMapRightClick;
 
-	internal static Vector2? ConsumeMapPress(out bool rightClick)
+	internal static void QueueMapPress(Vector2 position, bool longPress)
 	{
-		rightClick = pendingMapLongPress.HasValue;
-		Vector2? position = pendingMapLongPress ?? pendingMapTap;
-		pendingMapTap = pendingMapLongPress = null;
-		return position;
+		if (longPress) pendingMapRightClick = position;
+		else pendingMapTaps.Enqueue(position);
+	}
+
+	internal static Vector2? ConsumeMapTap() => pendingMapTaps.TryDequeue(out var tap) ? tap : null;
+
+	// The touch adapter takes this once per mouse input update, before Terraria resolves Mouse2.
+	internal static Vector2? ConsumeMapRightClick()
+	{
+		Vector2? position = pendingMapRightClick;
+		pendingMapRightClick = null;
+		return Main.hasFocus && MobileMinimapSystem.UseMobileFullscreen && !MobileChatSystem.IsOpen
+			&& !MobileMenuSystem.IsPauseMenuOpen ? position : null;
 	}
 
 	internal static MobileControlLayout CreateMapLayout(MobileJoystickConfig config)
@@ -41,13 +52,37 @@ internal static partial class MobileJoystickInput
 		for (int i = 0; i < 3; i++) {
 			Rectangle r = MobileJoystickLayout.GetToolbarButton(config, i, width, height);
 			buttons[i] = new(i == 0 ? MobileControlAction.Chat : i == 1 ? MobileControlAction.MapStyle : MobileControlAction.Map,
-				i == 0 ? "Chat" : i == 1 ? "MapStyle" : "Map", r.Center.ToVector2(), r.Width * .5f);
+				i == 0 ? "Chat" : i == 1 ? "MapStyle" : "Map", MobileHotbarLayout.ButtonCenter(r), r.Width * .5f);
 		}
 		return new(Vector2.Zero, 0, Vector2.Zero, 0, buttons, scale);
 	}
 
+	private static readonly HashSet<int> minimapZoomFingers = new();
+
+	private static bool ReadMinimapZoomContacts()
+	{
+		bool consumed = false;
+		for (int i = Contacts.Count - 1; i >= 0; i--) {
+			var contact = Contacts[i];
+			if (contact.State == TouchLocationState.Pressed) {
+				minimapZoomFingers.Remove(contact.Id);
+				int button = MobileMinimapSystem.ZoomButtonAt(contact.Position);
+				if (button < 0 || MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)) continue;
+				minimapZoomFingers.Add(contact.Id);
+				MobileMinimapSystem.ActivateZoomButton(button);
+			}
+			if (!minimapZoomFingers.Contains(contact.Id)) continue;
+			if (contact.IsReleased) minimapZoomFingers.Remove(contact.Id);
+			Contacts.RemoveAt(i);
+			consumed = true;
+		}
+		minimapZoomFingers.RemoveWhere(id => id == MouseContactId ? !mouseWasDown : !currentTouchFingerIds.Contains(id));
+		return consumed;
+	}
+
 	private static void ResetMapInteraction()
 	{
+		minimapZoomFingers.Clear();
 		ResetFullscreenMapGesture();
 		ResetScreenPinch();
 	}
@@ -84,8 +119,7 @@ internal static partial class MobileJoystickInput
 		if (!enabled || touches.Count < 2) return false;
 		MobileTouchContact? firstContact = null, secondContact = null;
 		MobileHotbarLayout hotbar = MobileJoystickLayout.CreateHotbarLayout(config);
-		Rectangle minimap = Main.mapStyle == 1 ? MobileJoystickLayout.GetMinimapBounds(config,
-			PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight) : Rectangle.Empty;
+		Rectangle minimap = MobileMinimapSystem.TouchBounds();
 		foreach (MobileTouchContact contact in touches) {
 			Point point = contact.Position.ToPoint();
 			if (contact.Id < 0 || contact.IsReleased || IsRadialContact(contact.Id) || minimap.Contains(point)
@@ -109,7 +143,11 @@ internal static partial class MobileJoystickInput
 
 	private static void ResetFullscreenMapGesture()
 	{
-		mapContact = int.MinValue; pendingMapTap = pendingMapLongPress = null; mapGestureWasOpen = false;
+		mapContact = int.MinValue;
+		mapGestureWasOpen = false;
+		pendingMapTaps.Clear();
+		pendingMapRightClick = null;
+		MobileTrackpad.CancelMapPress();
 		mapPinchDistance = 0; mapPinchFirst = mapPinchSecond = int.MinValue;
 	}
 	private static void UpdateHeldZoom()
@@ -123,7 +161,6 @@ internal static partial class MobileJoystickInput
 
 	private static void UpdateFullscreenMapGesture(long timestamp)
 	{
-		pendingMapTap = null;
 		if (!Main.mapFullscreen || !Main.hasFocus || MobileChatSystem.IsOpen) { ResetFullscreenMapGesture(); return; }
 		var dimensions = (TouchPanel.DisplayWidth, TouchPanel.DisplayHeight,
 			PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, Main.screenWidth, Main.screenHeight);
@@ -135,11 +172,11 @@ internal static partial class MobileJoystickInput
 			return;
 		}
 		MobileTouchContact? first = null, second = null;
-		int activeContacts = 0;
+		// Include fingers claimed by UI handlers before this pass when checking for a second touch.
+		int activeContacts = currentTouchFingerIds.Count + (mouseWasDown ? 1 : 0);
 		IReadOnlyList<MobileTouchContact> touches = MobileTrackpad.Enabled ? MobileTrackpad.PinchContacts : Contacts;
 		foreach (var contact in touches) {
 			if (contact.IsReleased) continue;
-			activeContacts++;
 			if (TouchesMapButton(contact.Position)) continue;
 			if (!first.HasValue) first = contact;
 			else { second = contact; break; }
@@ -162,40 +199,45 @@ internal static partial class MobileJoystickInput
 		mapPinchDistance = 0; mapPinchFirst = mapPinchSecond = int.MinValue;
 		if (MobileTrackpad.Enabled) {
 			mapContact = int.MinValue;
-			if (MobileTrackpad.Clicked) pendingMapTap = MobileTrackpad.ScreenPosition;
 			return;
 		}
-		bool found = false;
-		foreach (var contact in Contacts) {
-			if (mapContact == int.MinValue) {
-				if (contact.State != TouchLocationState.Pressed || TouchesMapButton(contact.Position)) continue;
-				mapContact = contact.Id; mapLastPosition = mapStartPosition = contact.Position;
-				mapPressStarted = timestamp;
-				mapPressCanClick = true;
-			}
-			if (contact.Id != mapContact) continue;
-			found = true;
-			if (contact.State == TouchLocationState.Invalid) { mapContact = int.MinValue; break; }
-			Vector2 delta = contact.Position - mapLastPosition;
-			mapPressCanClick &= activeContacts <= 1 && !TouchesMapButton(contact.Position)
-				&& Vector2.DistanceSquared(contact.Position, mapStartPosition) < MapClickSlopSquared;
-			if (contact.State == TouchLocationState.Released) {
-				if (mapPressCanClick) pendingMapTap = contact.Position;
-				mapContact = int.MinValue;
-			}
-			else {
-				if (contact.State == TouchLocationState.Moved) Main.mapFullscreenPos -= delta / Math.Max(.001f, Main.mapFullscreenScale);
-				if (mapPressCanClick && Stopwatch.GetElapsedTime(mapPressStarted, timestamp).TotalMilliseconds >= MapLongPressMilliseconds) {
-					pendingMapLongPress = contact.Position;
+		// Finish the tracked contact first. Its release and the next press can share a sample.
+		if (mapContact != int.MinValue) {
+			int previousContact = mapContact;
+			mapContact = int.MinValue;
+			foreach (var contact in Contacts) {
+				if (contact.Id != previousContact || contact.State == TouchLocationState.Invalid) continue;
+				mapPressCanClick &= activeContacts <= 1 && !TouchesMapButton(contact.Position)
+					&& Vector2.DistanceSquared(contact.Position, mapStartPosition) < MapClickSlopSquared;
+				bool longPress = Stopwatch.GetElapsedTime(mapPressStarted, timestamp).TotalMilliseconds >= MapLongPressMilliseconds;
+				if (mapPressCanClick && (longPress || contact.IsReleased)) {
+					QueueMapPress(contact.Position, longPress);
 					mapPressCanClick = false;
 				}
+				HasAnyControlTouch = true;
+				if (contact.IsReleased) break;
+				mapContact = previousContact;
+				Main.mapFullscreenPos -= (contact.Position - mapLastPosition) / Math.Max(.001f, Main.mapFullscreenScale);
+				mapLastPosition = contact.Position;
+				return;
 			}
-			mapLastPosition = contact.Position;
+		}
+		if (activeContacts != 1) return;
+		foreach (var contact in Contacts) {
+			if (contact.State != TouchLocationState.Pressed || TouchesMapButton(contact.Position)) continue;
+			mapContact = contact.Id;
+			mapLastPosition = mapStartPosition = contact.Position;
+			mapPressStarted = timestamp;
+			mapPressCanClick = true;
 			HasAnyControlTouch = true;
 			break;
 		}
-		if (!found) mapContact = int.MinValue;
 	}
+
+	internal static bool CanPressMapFromTrackpad(Vector2 touchPosition)
+		=> mapGestureWasOpen && Main.mapFullscreen && !MobileChatSystem.IsOpen
+			&& !TouchesMapButton(ScaleTouchPosition(touchPosition)) && !TouchesMapButton(MobileTrackpad.ScreenPosition);
+
 	private static bool TouchesMapButton(Vector2 position)
 	{
 		foreach (var button in Layout.Buttons) if (button.Contains(position)) return true;

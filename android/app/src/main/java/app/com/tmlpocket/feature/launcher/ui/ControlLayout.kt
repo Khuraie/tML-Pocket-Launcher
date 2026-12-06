@@ -84,17 +84,20 @@ internal fun customSizeRatio(control: JSONObject, controlScale: Float, uiScale: 
 internal fun controlBounds(control: JSONObject, profile: JSONObject, aspect: Float, uiScale: Float = 1f): ControlBounds {
     val custom = profile.index("ControlLayout", listOf("Simple", "Advanced", "Custom"), 1) == 2 &&
         profile.optJSONArray("CustomPresets")?.optJSONObject(profile.optInt("ActiveCustomPresetIndex"))?.optBoolean("UseMobileLayoutPositions") == false
-    return controlBounds(control, aspect, profile.num("ControlScale", 1.8f).coerceIn(.6f, 2f), uiScale, custom)
+    return controlBounds(control, aspect, profile.num("ControlScale", 1.8f).coerceIn(.6f, 2.5f), uiScale, custom)
 }
 
 internal fun controlBounds(control: JSONObject, aspect: Float, controlScale: Float, uiScale: Float, custom: Boolean): ControlBounds {
     val data = control.launcherData
+    val resolution = min(1f, aspect * 9f / 16f)
     val ratio = customSizeRatio(control, controlScale, uiScale)
-    val baseScale = 1.8f * min(aspect / 1920f, 1f / 1080f)
+    val baseScale = 1.8f * resolution / 1080f
     val size = control.num("Size", 1f)
     val diameter = (if (control.kind == 0) 132 else 48) * baseScale
-    var w = (data?.num("width", .2f) ?: diameter) * size * ratio / aspect
-    var h = (data?.num("height", .2f) ?: diameter) * size * ratio
+    val builtInFit = if (!custom && control.buttonBinding() !in hudActions)
+        min(1f, aspect * 1080f / (784f * controlScale * resolution)) else 1f
+    var w = (data?.let { it.num("width", .2f) * resolution } ?: diameter) * size * ratio * builtInFit / aspect
+    var h = (data?.let { it.num("height", .2f) * resolution } ?: diameter) * size * ratio * builtInFit
     val x = control.num("X", .5f)
     val y = control.num("Y", .5f)
     if (control.has("previewHotbarSize")) {
@@ -109,8 +112,13 @@ internal fun controlBounds(control: JSONObject, aspect: Float, controlScale: Flo
     val angle = Math.toRadians((data?.num("rotation", 0f) ?: 0f).toDouble())
     val cos = abs(cos(angle)).toFloat()
     val sin = abs(sin(angle)).toFloat()
-    val halfX = min(.5f, (w * cos + h * sin / aspect) / 2)
-    val halfY = min(.5f, (h * cos + w * sin * aspect) / 2)
+    val spanX = w * cos + h * sin / aspect
+    val spanY = h * cos + w * sin * aspect
+    val fit = if (data == null) 1f else 1f / max(1f, max(spanX, spanY))
+    w *= fit
+    h *= fit
+    val halfX = min(.5f, spanX * fit / 2)
+    val halfY = min(.5f, spanY * fit / 2)
     return ControlBounds(
         (if (data == null) x else x + w / 2).coerceIn(halfX, 1f - halfX),
         (if (data == null) y else y + h / 2).coerceIn(halfY, 1f - halfY), w, h,
@@ -140,14 +148,17 @@ internal fun visibleControls(profile: JSONObject, aspect: Float = 16f / 9, uiSca
     val saved = preset?.optJSONArray("Controls")
     val width = 1080f * aspect
     val height = 1080f
-    val scale = profile.num("ControlScale", 1.8f).coerceIn(.6f, 2f) * min(width / 1920f, 1f)
+    val resolution = min(width / 1920f, 1f)
+    val scale = min(profile.num("ControlScale", 1.8f).coerceIn(.6f, 2.5f) * resolution, width / 784f)
     val edge = profile.num("EdgePadding", 18f) * scale / 2
     val y = height - 104 * scale - edge
-    val left = max(width * .19f, 166 * scale + edge) + profile.num("LeftStickOffsetX", 0f)
-    val right =
-        width - max(width * .145f, 166 * scale + edge) + profile.num("RightStickOffsetX", 0f)
-    val ly = y + profile.num("LeftStickOffsetY", 0f)
-    val ry = y + profile.num("RightStickOffsetY", 0f)
+    val mx = min(width * .25f, 196f * scale)
+    val my = min(height * .5f, 120f * scale)
+    fun offset(key: String) = profile.num(key, 0f) * resolution
+    val left = (max(width * .19f, 166 * scale + edge) + offset("LeftStickOffsetX")).coerceIn(mx, width / 2 - mx)
+    val right = (width - max(width * .145f, 166 * scale + edge) + offset("RightStickOffsetX")).coerceIn(width / 2 + mx, width - mx)
+    val ly = (y + offset("LeftStickOffsetY")).coerceIn(my, height - my)
+    val ry = (y + offset("RightStickOffsetY")).coerceIn(my, height - my)
     val controls = mutableListOf<JSONObject>()
     fun add(id: String, kind: Int, binding: Int, x: Float, y: Float, size: Float = 1f) {
         controls +=
@@ -218,41 +229,40 @@ internal fun visibleControls(profile: JSONObject, aspect: Float = 16f / 9, uiSca
         near(17, false, -176, 80, 16)
     }
     val size = max(1, (40 * hudScale).toInt())
-    val toolbarEdge = max(4f, (profile.num("EdgePadding", 18f) * hudScale / 2).toInt().toFloat())
-    val toolbarGap = max(2f, kotlin.math.ceil(5f * hudScale))
+    val toolbarEdge = max(4f, (profile.num("EdgePadding", 18f) * hudScale * .3f).toInt().toFloat())
+    // The launcher previews the two-row fancy life meter shown in the game HUD.
+    val toolbarY = max(size * .5f, 38f * 1.188f * min(height, width * 9 / 16) / 738f * uiScale)
     listOf(37, 16, 14, 13).forEachIndexed { i, action ->
         if (i == 0 || profile.optBoolean("ShowTopButtons", true))
             add(
                 "button-" + gameActions[action],
                 1,
                 action,
-                width - toolbarEdge - size * (4 - i) - toolbarGap * (3 - i) + size / 2,
-                max(4f, (6 * hudScale).toInt().toFloat()) + size / 2,
+                width - toolbarEdge - size * (4 - i) + size * .5f,
+                toolbarY,
                 size / (48 * hudScale),
             )
     }
     if (mode != 2 || saved == null) return controls
     if (!preset.optBoolean("UseMobileLayoutPositions")) {
         val preview = customPreviewControls(saved.objects(), controls).toMutableList()
-        val occupied = mutableListOf<ControlBounds>()
         val row = preview.indices.filter { preview[it].buttonBinding() in toolbarActions &&
             preview[it].launcherData?.optBoolean("isVisible", true) != false }
             .map { it to controlBounds(preview[it], profile, aspect, uiScale) }
             .filter { (_, b) -> b.x >= .5f && b.y < .25f }.sortedByDescending { it.second.x }
+        if (row.isEmpty()) return preview
+        val last = row.first().second
+        var rightEdge = min(1f, last.x + last.width / 2)
+        val centerY = max(toolbarY / height, row.maxOf { it.second.height } / 2)
         for ((index, b) in row) {
-            val half = max(b.width, b.height / aspect) / 2
-            val halfHeight = half * aspect
-            var x = b.x
-            for (neighbor in occupied) {
-                if (abs(b.y - neighbor.y) < halfHeight + neighbor.height / 2)
-                    x = min(x, neighbor.x - neighbor.width / 2 - toolbarGap / width - half)
-            }
-            x = max(half, x)
-            occupied += ControlBounds(x, b.y, 2 * half, 2 * halfHeight)
-            if (x < b.x) {
-                val control = preview[index]
-                preview[index] = control.merged("X" to if (control.launcherData == null) x else x - b.width / 2)
-            }
+            val control = preview[index]
+            val centerX = max(b.width / 2, rightEdge - b.width / 2)
+            val imported = control.launcherData != null
+            preview[index] = control.merged(
+                "X" to if (imported) centerX - b.width / 2 else centerX,
+                "Y" to if (imported) centerY - b.height / 2 else centerY,
+            )
+            rightEdge -= b.width
         }
         return preview
     }

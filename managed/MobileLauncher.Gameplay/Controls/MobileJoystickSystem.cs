@@ -24,6 +24,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		}
 		MobileTouchInput.Load();
 		On_PlayerInput.SetZoom_UI += MobileUiScale.SetZoomUI;
+		IL_IngameOptions.Draw += MobileUiScale.LimitNativeSlider;
 		androidBackKeyboardHook = MobileKeyboardBindings.InstallBackInput();
 		mouseButtonsHook = MobileMouseButtons.Install();
 		targetLockHook = MobileTargetLock.Install();
@@ -43,6 +44,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileTouchInput.Unload();
 		if (!Main.dedServ) {
 			On_PlayerInput.SetZoom_UI -= MobileUiScale.SetZoomUI;
+			IL_IngameOptions.Draw -= MobileUiScale.LimitNativeSlider;
 			MobileUiScale.Restore();
 			On_Main.DoUpdate_HandleInput -= MobileKeyboardBindings.HandleInput;
 			androidBackKeyboardHook?.Dispose();
@@ -72,7 +74,6 @@ public partial class MobileJoystickSystem : MobileSystem
 
 	public override void PostUpdateInput()
 	{
-		MobileMouseButtons.EndPhysicalInput();
 		if (!Main.hasFocus) MobileTouchInput.Reset(preserveContactIdentities: true);
 		MobileJoystickInput.Update();
 		if (MobileInventorySystem.Enabled)
@@ -117,21 +118,29 @@ public partial class MobileJoystickSystem : MobileSystem
 	// Draw the NPC HUD in the final pass while the dialogue or shop owns touch input.
 	private static bool ShowInventoryControls => MobileJoystickInput.InventoryGameplayControls || MobileJoystickInput.ShowNpcControls;
 
+	// Later interface layers can cover a successfully drawn control layer. Use the final
+	// physical-pixel pass during exploration, keeping modal and editor layers in order.
+	private static bool DrawWorldControlsLast => MobileJoystickInput.EnabledThisFrame && Main.hasFocus
+		&& !Main.gameMenu && !Main.hideUI && !Main.mapFullscreen && !Main.playerInventory
+		&& !Main.ingameOptionsWindow && !Main.inFancyUI && !Main.drawingPlayerChat && !MobileChatSystem.IsOpen
+		&& !MobileInventorySystem.HotbarDetailsOpen && !MobileWorldInteraction.ShowMagnifier
+		&& !Main.editChest && !Main.editSign && !Main.hairWindow && !Main.CreativeMenu.Enabled
+		&& !Main.LocalPlayer.creativeInterface && !Main.LocalPlayer.tileEntityAnchor.InUse && Main.LocalPlayer.talkNPC < 0
+		&& !Terraria.Graphics.Capture.CaptureManager.Instance.Active;
+
 	private static void DrawTitleCursor(On_Main.orig_Draw orig, Main main, GameTime time)
 	{
-		worldControlsDrawn = false;
+		controlsDrawnInLayer = false;
+		MobileHotbarDrawn = false;
 		orig(main, time);
-		bool recoverWorldControls = !worldControlsDrawn && !ShowInventoryControls && !Main.hideUI && !Main.gameMenu
-			&& !Main.playerInventory && !Main.ingameOptionsWindow && !Main.inFancyUI && !Main.mapFullscreen
-			&& MobileJoystickInput.EnabledThisFrame && !Terraria.Graphics.Capture.CaptureManager.Instance.Active;
-		if (recoverWorldControls || ShowInventoryControls || MobileInventorySystem.Active && !Main.hideUI && !Main.mapFullscreen) {
-			// Interface layers may stop before the inventory drag/tooltip layer.
-			// Draw this HUD in the same final, physical-pixel pass as the keyboard button.
+		bool inventoryControls = ShowInventoryControls;
+		bool drawFinalControls = !controlsDrawnInLayer && (inventoryControls || DrawWorldControlsLast);
+		if (drawFinalControls || MobileInventorySystem.Active && !Main.hideUI && !Main.mapFullscreen) {
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
 				DepthStencilState.None, RasterizerState.CullCounterClockwise);
 			try {
-				if (recoverWorldControls || ShowInventoryControls)
-					MobileControlsSession.Get<MobileJoystickSystem>().DrawControls(inventoryOverlay: ShowInventoryControls);
+				if (drawFinalControls)
+					MobileControlsSession.Get<MobileJoystickSystem>().DrawControls(inventoryOverlay: inventoryControls, finalPass: true);
 				if (MobileInventorySystem.Active)
 					MobileControlsSession.Get<MobileInventorySystem>().DrawInventoryForeground();
 			}
@@ -163,7 +172,8 @@ public partial class MobileJoystickSystem : MobileSystem
 	private static readonly Dictionary<int, string> largeStackStrings = new();
 	private LegacyGameInterfaceLayer mobileHotbarLayer;
 	private LegacyGameInterfaceLayer mobileControlsLayer;
-	private static bool worldControlsDrawn;
+	private static bool controlsDrawnInLayer;
+	internal static bool MobileHotbarDrawn { get; private set; }
 
 	internal static string FormatStack(int stack)
 	{
@@ -185,7 +195,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
 		if (config != null && config.EnableMobileControls && !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse && (!Main.playerInventory || MobileMenuSystem.DrawingEditorHud) && !Main.gameMenu) {
 			int hotbarIndex = layers.FindIndex(layer => layer.Name.Equals("Vanilla: Hotbar"));
-			if (hotbarIndex != -1) {
+			if (hotbarIndex != -1 && layers[hotbarIndex].Active) {
 				mobileHotbarLayer ??= new LegacyGameInterfaceLayer(
 					"MobileJoystick: Mobile Hotbar",
 					() => {
@@ -206,9 +216,9 @@ public partial class MobileJoystickSystem : MobileSystem
 		mobileControlsLayer ??= new LegacyGameInterfaceLayer(
 			"MobileJoystick: Mobile Touch Controls",
 			() => {
-				if (!ShowInventoryControls) {
+				if (!ShowInventoryControls && !DrawWorldControlsLast && !controlsDrawnInLayer) {
 					DrawControls();
-					worldControlsDrawn = true;
+					controlsDrawnInLayer = true;
 				}
 				MobilePerformanceHud.Draw(Main.spriteBatch);
 				return true;
@@ -218,7 +228,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		layers.Insert(mouseTextIndex, mobileControlsLayer);
 	}
 
-	internal void DrawControls(bool inventoryOverlay = false)
+	private void DrawControls(bool inventoryOverlay = false, bool finalPass = false)
 	{
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
 		bool editingHud = MobileMenuSystem.DrawingEditorHud;
@@ -230,7 +240,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		}
 
 		SpriteBatch spriteBatch = Main.spriteBatch;
-		BeginSmoothControls(spriteBatch);
+		if (!finalPass) BeginSmoothControls(spriteBatch);
 		MobileControlLayout layout = editingHud ? MobileJoystickLayout.CreateControlsLayout(config, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight) : MobileJoystickInput.Layout;
 		if (telescope) layout = MobileJoystickLayout.CreateControlsLayout(config, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 		else if (inventoryOverlay && (!MobileJoystickInput.EnabledThisFrame || layout.Buttons == null))
@@ -268,6 +278,8 @@ public partial class MobileJoystickSystem : MobileSystem
 			if (LauncherControlArtwork.DrawModButton(spriteBatch, button, color, MobileModKeybinds.IsHeld(button.ModKeybind))) continue;
 			if (button.Launcher != null) { LauncherControlArtwork.Draw(spriteBatch, button, color); continue; }
 			if (!inventoryOverlay && button.Id == null && button.Action is MobileControlAction.Inventory or MobileControlAction.Settings) {
+				bool pressed = MobileJoystickInput.IsActionDown(button.Action);
+				DrawTexture(spriteBatch, button.TextureName, button.Center, button.Radius * 2f * (pressed ? .88f : .8f), pressed ? Color.White : color);
 				continue;
 			}
 
@@ -368,14 +380,6 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
 		MobileHotbarLayout layout = MobileJoystickLayout.CreateHotbarLayout(config);
 		float scale = layout.EffectiveScale;
-		Color buttonColor = Color.White * (config?.Opacity ?? 0.78f);
-
-		if (config?.ControlLayout != MobileControlLayoutMode.Custom && MobileMenuSystem.TouchPreviewPreset == null && !MobileJoystickInput.ShowNpcControls) {
-			if (!MobileControlAvoidance.Obscures(layout.InventoryButton))
-				DrawHotbarIcon(spriteBatch, layout.InventoryButton, "BackpackIcon", MobileJoystickInput.IsActionDown(MobileControlAction.Inventory), buttonColor);
-			if (!MobileControlAvoidance.Obscures(layout.SettingsButton))
-				DrawHotbarIcon(spriteBatch, layout.SettingsButton, "Settings", MobileJoystickInput.IsActionDown(MobileControlAction.Settings), buttonColor);
-		}
 
 		var pointer = new Point(Main.mouseX, Main.mouseY);
 		for (int i = 0; i < MobileHotbarLayout.SlotCount; i++) {
@@ -411,12 +415,8 @@ public partial class MobileJoystickSystem : MobileSystem
 				}
 			}
 		}
+		MobileHotbarDrawn = true;
 		MobileMenuSystem.RecordHudRegion(MobileInterfaceRegion.Hotbar, layout.Bounds);
-	}
-
-	private void DrawHotbarIcon(SpriteBatch spriteBatch, Rectangle bounds, string textureName, bool active, Color color)
-	{
-		DrawTexture(spriteBatch, textureName, MobileHotbarLayout.ButtonCenter(bounds), bounds.Width * (active ? 0.88f : 0.8f), active ? Color.White : color);
 	}
 
 	private static void BeginSmoothControls(SpriteBatch spriteBatch)
@@ -431,7 +431,7 @@ public partial class MobileJoystickSystem : MobileSystem
 	private void DrawItemButton(SpriteBatch spriteBatch, Vector2 center, float radius, Item item, Color color)
 	{
 		DrawTexture(spriteBatch, "ItemButtonFrame", center, radius * 2.12f, color);
-		DrawItemIcon(spriteBatch, item, center, radius * 1.35f, color);
+		DrawButtonItemIcon(spriteBatch, item, center, radius * 1.35f, color);
 	}
 
 	private bool DrawTexture(SpriteBatch spriteBatch, string name, Vector2 center, float maxSize, Color color)
@@ -469,13 +469,22 @@ public partial class MobileJoystickSystem : MobileSystem
 			return;
 		}
 
-		DrawItemIcon(spriteBatch, Main.LocalPlayer.HeldItem, center, maxSize, color);
+		DrawButtonItemIcon(spriteBatch, Main.LocalPlayer.HeldItem, center, maxSize, color);
 	}
 
 	internal static void DrawItemIcon(SpriteBatch spriteBatch, Item item, Vector2 center, float maxSize, Color color)
 	{
 		if (item is { IsAir: false })
 			MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, 1f, maxSize, color);
+	}
+
+	internal static void DrawButtonItemIcon(SpriteBatch spriteBatch, Item item, Vector2 center, float maxSize, Color color)
+	{
+		if (item is { IsAir: false } && maxSize > 0f) {
+			// ItemSlot limits the native frame before multiplying by scale. Normalize its
+			// longest edge to one unit so small and animated items fill the button glyph.
+			MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, maxSize, 1f, color);
+		}
 	}
 
 	private static void DrawItemInSlot(SpriteBatch spriteBatch, Item item, Rectangle slot, float scale)

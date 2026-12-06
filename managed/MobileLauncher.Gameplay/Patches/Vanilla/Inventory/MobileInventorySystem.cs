@@ -106,6 +106,7 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	public override void Unload()
 	{
+		DisposeHotbarDetails();
 		repeatingOutput = null;
 		upperSkill = null;
 		upperIcon = null;
@@ -124,6 +125,8 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	public override void OnWorldUnload()
 	{
+		worldInfoPlayer = null;
+		DisposeHotbarDetails();
 		display = default;
 		EndEditorInventory();
 		if (guideSession) CloseGuideSession();
@@ -151,6 +154,7 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
+		AddHotbarDetailsLayer(layers);
 		if (!Active) return;
 		RaiseStatsLayer(layers);
 		RaiseModInventoryPanels(layers);

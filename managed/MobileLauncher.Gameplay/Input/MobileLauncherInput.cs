@@ -139,7 +139,11 @@ internal static partial class MobileJoystickInput
 			if (down) launcherHeld.Add(button.Id);
 			switch (data.Type) {
 				case "button":
-					if (data.Flag("isToggle")) {
+					if (LauncherControlBindings.WheelAction(data.String("keycode")) is { } wheelAction) {
+						// Wheel repeat follows the finger even on imported toggle buttons.
+						if (down && button.Contains(contact.Position)) CurrentActions.Add(wheelAction);
+					}
+					else if (data.Flag("isToggle")) {
 						if (began && !launcherToggles.Add(button.Id)) launcherToggles.Remove(button.Id);
 					}
 					else if (down && button.Contains(contact.Position)) HoldLauncherKey(data.String("keycode"), button.CustomControl?.AdditionalModKeybinds);

@@ -16,16 +16,20 @@ internal static class MobileMouseButtons
 	private static Buttons heldControlButtons;
 	private static bool maskTouchLeft;
 	private static bool worldRightSnapshot;
-	private static int wheelOffset;
-	private static bool readingPhysicalInput;
-
-	internal static void EndPhysicalInput() => readingPhysicalInput = false;
-
-	internal static void Scroll(int delta)
+	internal static void Scroll(int notches)
 	{
-		wheelOffset = unchecked(wheelOffset + delta);
-		PlayerInput.ScrollWheelDelta += delta;
-		PlayerInput.ScrollWheelDeltaForUI += delta;
+		if (notches == 0) return;
+		// FNA consumes SDL wheel events before the next input update and converts
+		// each notch to 120. All mouse snapshots then share the same counter.
+		var wheelEvent = new SDL2.SDL.SDL_Event {
+			wheel = new SDL2.SDL.SDL_MouseWheelEvent {
+				type = SDL2.SDL.SDL_EventType.SDL_MOUSEWHEEL,
+				windowID = SDL2.SDL.SDL_GetWindowID(Main.instance.Window.Handle),
+				y = notches,
+				preciseY = notches
+			}
+		};
+		SDL2.SDL.SDL_PushEvent(ref wheelEvent);
 	}
 	private static Vector2? lastPointer, controlPointer;
 	internal static Vector2 LastPointer => lastPointer ?? new Vector2(PlayerInput.MouseInfoOld.X, PlayerInput.MouseInfoOld.Y);
@@ -49,17 +53,17 @@ internal static class MobileMouseButtons
 		=> new Hook(typeof(Mouse).GetMethod(nameof(Mouse.GetState), Type.EmptyTypes),
 			(Func<Func<MouseState>, MouseState>)ReadMouse);
 
-	internal static void BeginFrame() { readingPhysicalInput = true; previous = active; active = Buttons.None; controlPointer = null; maskTouchLeft = worldRightSnapshot = false; }
+	internal static void BeginFrame() { previous = active; active = Buttons.None; controlPointer = null; maskTouchLeft = worldRightSnapshot = false; }
 	internal static void Reset() { active = previous = heldControlButtons = Buttons.None; controlPointer = lastPointer = null; maskTouchLeft = worldRightSnapshot = false; }
 
 	private static Buttons SnapshotButtons => active | (worldRightSnapshot ? Buttons.Right : Buttons.None);
 	private static MouseState ReadMouse(Func<MouseState> original)
-		=> Merge(original(), SnapshotButtons, readingPhysicalInput ? 0 : wheelOffset);
+		=> Merge(original(), SnapshotButtons);
 
-	internal static MouseState Merge(MouseState state, Buttons buttons, int wheel = 0)
+	private static MouseState Merge(MouseState state, Buttons buttons)
 	{
-		if (buttons == Buttons.None && !maskTouchLeft && controlPointer == null && wheel == 0) return state;
-		return new MouseState((int)(controlPointer?.X ?? state.X), (int)(controlPointer?.Y ?? state.Y), unchecked(state.ScrollWheelValue + wheel),
+		if (buttons == Buttons.None && !maskTouchLeft && controlPointer == null) return state;
+		return new MouseState((int)(controlPointer?.X ?? state.X), (int)(controlPointer?.Y ?? state.Y), state.ScrollWheelValue,
 			(buttons & Buttons.Left) != 0 ? ButtonState.Pressed
 				: maskTouchLeft ? ButtonState.Released : state.LeftButton,
 			(buttons & Buttons.Middle) != 0 ? ButtonState.Pressed : state.MiddleButton,

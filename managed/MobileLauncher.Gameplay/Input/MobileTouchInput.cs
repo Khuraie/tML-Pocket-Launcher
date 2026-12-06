@@ -115,6 +115,7 @@ internal static class MobileTouchInput
         lock (Sync) {
             var position = new Vector2(MathF.Round(x * TouchPanel.DisplayWidth), MathF.Round(y * TouchPanel.DisplayHeight));
             if (tapMouseEnabled && Main.hasFocus) {
+                SyncTapMousePage();
                 bool reserved = state == TouchLocationState.Pressed &&
                     (MobileKeyboardButton.Hit(new Vector2(x, y)) ||
                      MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(new Vector2(x, y)) ||
@@ -136,6 +137,9 @@ internal static class MobileTouchInput
         }
     }
 
+    private static void SyncTapMousePage() => tapMouse.SetMenuPage(Main.gameMenu ? Main.menuMode : null,
+        Main.gameMenu && Main.menuMode == 888 ? Main.MenuUI?.CurrentState : null);
+
     internal static (Vector2 Position, bool Pressed)? SampleTapMouse(bool enabled, bool mirrored = false)
     {
         if (!enabled && !tapMouseEnabled) return null;
@@ -147,7 +151,12 @@ internal static class MobileTouchInput
                 tapMouseEnabled = enabled;
                 captureMirroredControls = mirrored;
             }
-            return tapMouseEnabled ? tapMouse.Sample() : null;
+            if (!tapMouseEnabled) return null;
+            SyncTapMousePage();
+            // Keep the event stream authoritative while a finger owns the menu.
+            // A hardware mouse or gamepad can take over once queued edges drain.
+            bool retainMenuPointer = Main.gameMenu && !PlayerInput.UsingGamepad && HardwareInputActive() == 0;
+            return tapMouse.Sample(retainMenuPointer);
         }
     }
 
@@ -246,7 +255,6 @@ internal static class MobileTouchInput
     {
         if (touch.State == TouchLocationState.Invalid) return;
         scratchPresent.Add(touch.Id);
-        if (touch.State == TouchLocationState.Pressed) MobileTextInputSystem.PointerPressed();
         if (touch.State == TouchLocationState.Pressed && Main.hasFocus && MobileKeyboardButton.Hit(Normalized(touch.Position))
             && keyboardFingers.Add(touch.Id)) MobileTextInputSystem.ShowKeyboard();
         if (keyboardFingers.Contains(touch.Id)) {
@@ -322,9 +330,10 @@ internal static class MobileTouchInput
         if (HasRawContacts) suppressMouseUntilRelease = true;
         bool captured = id >= 0;
         if (!captured) foreach (var touch in touches) {
-            if (touch.State is not (TouchLocationState.Pressed or TouchLocationState.Moved)) continue;
-            if (acceptsPress != null && (touch.State != TouchLocationState.Pressed
-                || !acceptsPress(MobileJoystickInput.ScaleTouchPosition(touch.Position)))) continue;
+            // A newly opened view must not turn the previous view's held finger into a press.
+            // Only the view that captured the down edge may continue tracking moves below.
+            if (touch.State != TouchLocationState.Pressed) continue;
+            if (acceptsPress != null && !acceptsPress(MobileJoystickInput.ScaleTouchPosition(touch.Position))) continue;
             id = touch.Id;
             captured = true;
             break;

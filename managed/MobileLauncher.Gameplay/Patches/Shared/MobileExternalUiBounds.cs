@@ -9,7 +9,7 @@ using Terraria.UI;
 
 namespace MobileJoystick;
 
-internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null, string ModName = null, bool HideOnButtonOverlap = false);
+internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null, string ModName = null);
 
 public sealed partial class MobileExternalUiSystem
 {
@@ -31,8 +31,9 @@ public sealed partial class MobileExternalUiSystem
 				CollectTerrariaChildren(result, panel.State, panel.LayerName, panel.Scale, screen, PanelOwner(panel.State, panel.LayerName));
 		CollectImproveBounds(result, screen);
 		CollectSilkyBounds(result, screen);
-		if (MobileChatSystem.TryGetClosedHistoryBounds(screen, out var history))
-			result.Add(new ExternalUiBounds("Closed chat history", history, HideOnButtonOverlap: true));
+		// Fading messages are useful in the layout preview, but do not own touches.
+		if (!forControls && MobileChatSystem.TryGetClosedHistoryBounds(screen, out var history))
+			result.Add(new ExternalUiBounds("Closed chat history", history));
 	}
 
 	private static void CollectTerrariaChildren(List<ExternalUiBounds> result, UIElement root, string name,

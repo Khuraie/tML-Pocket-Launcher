@@ -9,7 +9,21 @@ internal sealed class SingleTouchMouse
     private readonly LinkedList<(Vector2 Position, bool Pressed)> edges = new();
     private int? finger;
     private Vector2 latestPosition, pointer;
-    private bool pressed, capturedControl;
+    private bool pressed, capturedControl, hasSampledTouch;
+    private int? menuMode;
+    private object menuState;
+
+    internal void SetMenuPage(int? mode, object state)
+    {
+        if (mode == menuMode && ReferenceEquals(state, menuState)) return;
+        // A queued tap or a held finger belongs to the page on which it began.
+        hasSampledTouch |= edges.Count != 0 || finger.HasValue;
+        edges.Clear();
+        finger = null;
+        pressed = capturedControl = false;
+        menuMode = mode;
+        menuState = state;
+    }
 
     internal void Record(int id, TouchLocationState state, Vector2 position, bool reserved, bool captureReserved = false)
     {
@@ -40,13 +54,14 @@ internal sealed class SingleTouchMouse
         }
     }
 
-    internal (Vector2 Position, bool Pressed)? Sample()
+    internal (Vector2 Position, bool Pressed)? Sample(bool retainIdlePointer)
     {
         // Terraria compares consecutive mouse states. Keep both edges even for a
         // tap that starts and finishes between two PlayerInput updates, then yield
         // once idle so external gamepad navigation is not overwritten.
         if (edges.First is { } edge) {
             (pointer, pressed) = edge.Value;
+            hasSampledTouch = true;
             edges.RemoveFirst();
             return (pointer, pressed);
         }
@@ -54,7 +69,9 @@ internal sealed class SingleTouchMouse
             pointer = latestPosition;
             return (pointer, pressed);
         }
-        return pressed ? (pointer, pressed) : null;
+        // In a touch-owned menu, keep publishing the release. Polling the same
+        // finger through the native mouse after this point can recreate its DOWN.
+        return (retainIdlePointer && hasSampledTouch) || pressed ? (pointer, pressed) : null;
     }
 
     internal void Reset(Vector2 position = default)
@@ -62,6 +79,6 @@ internal sealed class SingleTouchMouse
         edges.Clear();
         finger = null;
         pointer = position;
-        pressed = capturedControl = false;
+        pressed = capturedControl = hasSampledTouch = false;
     }
 }

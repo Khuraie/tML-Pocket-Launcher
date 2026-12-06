@@ -73,8 +73,11 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
         val uiScale = runCatching {
             JSONObject(gameConfig.readText().removePrefix("\uFEFF")).optDouble("UIScale", 1.0)
         }.getOrDefault(1.0).takeIf { it.isFinite() } ?: 1.0
+        val defaultPack = id == defaultPackId
+        val controlScale = profile.optDouble("ControlScale", if (defaultPack) 2.0 else 1.8)
         return MobileControlsSettings.layoutOf(profile)
-            .put("UIScale", uiScale.coerceIn(.5, 2.0))
+            .put("ControlScale", controlScale.coerceIn(.6, if (defaultPack) 2.5 else 2.0))
+            .put("UIScale", uiScale.coerceIn(.5, 1.0))
             .put("ActiveCustomPresetIndex", 0)
             .put("CustomPresets", JSONArray().apply { if (preset != null) put(preset) })
     }

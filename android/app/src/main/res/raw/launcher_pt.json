@@ -2910,5 +2910,11 @@
   "2x 均衡": "2x Equilibrado",
   "3x 更快": "3x Mais rápido",
   "4x 极限": "4x Máximo",
-  "⚠ 关闭图层缓存会显著降低大型模组中的帧率。": "⚠ Desativar o cache de camadas reduz bastante o FPS em mundos com mods."
+  "⚠ 关闭图层缓存会显著降低大型模组中的帧率。": "⚠ Desativar o cache de camadas reduz bastante o FPS em mundos com mods.",
+  "ADPF 性能提示": "Dicas de desempenho ADPF",
+  "向系统电源管理器报告帧耗时与游戏状态。部分新机型若出现帧率随时间衰减，可关闭此项以恢复系统默认调度。下次启动生效。": "Relata o tempo de quadro e o estado do jogo ao Android PowerHAL. Desative se o FPS cair ao longo do tempo em aparelhos novos para usar o agendador do sistema. Aplica no próximo início.",
+  "向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度": "Relata tempo de quadro e estado do jogo; desativar usa o agendador do sistema",
+  "Swappy 帧步调控制": "Controle de ritmo de quadros Swappy",
+  "使用 Android Game SDK 控制垂直同步与呈现节奏。若帧率异常偏低或卡顿，可关闭此项以直出渲染。下次启动生效。": "Usa o Android Game SDK para controlar o VSync e o ritmo de apresentação. Desative se o FPS ficar baixo ou instável para apresentar diretamente. Aplica no próximo início.",
+  "控制垂直同步与呈现节奏，关闭可直出渲染": "Controla o ritmo do VSync; desativar apresenta diretamente"
 }

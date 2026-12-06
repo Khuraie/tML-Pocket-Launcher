@@ -320,12 +320,6 @@ function ControlArtwork({
     );
   }
   const buttonAction = ACTIONS[enumIndex(control.Action, ACTIONS)];
-  if (!isStick(control) && (buttonAction === 'PreviousHotbarSlot' || buttonAction === 'NextHotbarSlot')) {
-    return <>
-      <Artwork name="PhoneTealCircle" textures={textures} />
-      <span className="controls-art-launcher-label">{buttonAction === 'PreviousHotbarSlot' ? '<' : '>'}</span>
-    </>;
-  }
   const toolbarGlyph: Record<string, string> = {
     PerformanceDisplay: 'PerformanceGlyph',
     TogglePointerMode: 'DirectTouchGlyph',
@@ -568,6 +562,15 @@ function FittedModLabel({ text }: { text: string }) {
   </svg>;
 }
 
+const wheelGlyphs: Record<string, string> = {
+  PreviousHotbarSlot: 'MouseWheelUpGlyph', ACTION_PreviousHotbarSlot: 'MouseWheelUpGlyph',
+  MOUSE_WHEEL_UP: 'MouseWheelUpGlyph', TRIGGER_HotbarMinus: 'MouseWheelUpGlyph',
+  NextHotbarSlot: 'MouseWheelDownGlyph', ACTION_NextHotbarSlot: 'MouseWheelDownGlyph',
+  MOUSE_WHEEL_DOWN: 'MouseWheelDownGlyph', TRIGGER_HotbarPlus: 'MouseWheelDownGlyph',
+};
+const wheelSurfaceNames = new Set(['ItemButtonFrame', 'PhoneEditorSlot', 'PhoneGrapplePad', 'PhoneGreenCircle',
+  'PhonePressedCircle', 'PhonePurpleCircle', 'PhoneTealCircle', 'PhoneYellowCircle']);
+
 export function ControlFace({ entry, textures, builtIn, mode, jumpHint, width, height }: {
   entry: Control; textures: ControlArtworkMap; builtIn: boolean; mode: number;
   jumpHint: boolean; width: number; height: number;
@@ -575,6 +578,24 @@ export function ControlFace({ entry, textures, builtIn, mode, jumpHint, width, h
   const { t } = useTranslation();
   const data = entry.Launcher?.Data;
   const style = entry.Appearance?.Data;
+  const wheel = (entry.Kind === 1 || entry.Kind === 'Button') && wheelGlyphs[data ? String(data.keycode) : ACTIONS[enumIndex(entry.Action, ACTIONS)]];
+  if (wheel) {
+    const paint = data ?? style;
+    if (entry.CustomTexture && !paint?.paintOverTexture)
+      return <img className="controls-art-texture" src={entry.CustomTexture} alt="" draggable={false} />;
+    const gameSurface = !paint || (paint.gameArtwork === true && paint.customShape !== true);
+    const selected = gameSurface ? entry.TextureName || String(paint?.nativeTexture || '')
+      : data && !data.gameArtwork ? String(data.nativeTexture || '') : '';
+    if (textures[selected] && !selected.startsWith('mobile.surface.') && !wheelSurfaceNames.has(selected))
+      return <Artwork name={selected} textures={textures} />;
+    return <>
+      {textures[selected] || gameSurface || !paint
+        ? <Artwork name={textures[selected] ? selected : 'PhoneTealCircle'} textures={textures} />
+        : <ButtonSurface data={paint} width={width} height={height} />}
+      {textures[wheel] ? <Artwork name={wheel} textures={textures} size={.675} />
+        : <span className="controls-art-launcher-label">{wheel === 'MouseWheelUpGlyph' ? '↑' : '↓'}</span>}
+    </>;
+  }
   const modLabel = modButtonLabel(entry, t);
   if (modLabel !== undefined) {
     const paint = data ?? style;

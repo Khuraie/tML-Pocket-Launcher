@@ -751,6 +751,20 @@
       ],
       "scale": 1
     },
+    "mobile.action.mouse-wheel-up": {
+      "displayName": "Mouse wheel up",
+      "file": "MobileControls/MouseWheelUpGlyph.png",
+      "category": "action",
+      "offset": [0, 0],
+      "scale": 1
+    },
+    "mobile.action.mouse-wheel-down": {
+      "displayName": "Mouse wheel down",
+      "file": "MobileControls/MouseWheelDownGlyph.png",
+      "category": "action",
+      "offset": [0, 0],
+      "scale": 1
+    },
     "mobile.action.mouse-middle": {
       "displayName": "Middle mouse button",
       "file": "MobileControls/MouseMiddleGlyph.png",
@@ -883,6 +897,8 @@
     "ZoomOut": "mobile.action.zoom-out",
     "ZoomPair": "mobile.action.zoom-pair",
     "KeyboardGlyph": "mobile.action.keyboard",
+    "MouseWheelUpGlyph": "mobile.action.mouse-wheel-up",
+    "MouseWheelDownGlyph": "mobile.action.mouse-wheel-down",
     "MouseMiddleGlyph": "mobile.action.mouse-middle",
     "MouseLeftAndRightGlyph": "mobile.action.mouse-left-and-right",
     "PerformanceGlyph": "mobile.action.performance",

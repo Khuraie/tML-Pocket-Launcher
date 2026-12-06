@@ -51,7 +51,7 @@ internal fun readReleaseCatalog(
         val key = client.source.key(release.id)
         cache[key] = release
         entries.put(JSONObject().put("id", key).put("tag", release.tag).put("name", release.name)
-            .put("preview", release.preview).put("size", release.size))
+            .put("preview", release.preview).put("size", release.size).put("publishedAt", release.publishedAt))
     }
     return JSONObject().put("source", client.source.name.lowercase()).put("pinnedOnly", pinnedOnly)
         .put("hasMore", page.hasMore).put("releases", entries)

@@ -238,7 +238,6 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
 
     @Override
     public boolean onTouch(View v, MotionEvent event) {
-        SDLActivity.mSingleton.observeSurfaceTouch(event);
         int touchAction = event.getActionMasked();
         if (touchAction == MotionEvent.ACTION_DOWN) convertGesture = touchMouseEnabled;
         if (convertGesture && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {

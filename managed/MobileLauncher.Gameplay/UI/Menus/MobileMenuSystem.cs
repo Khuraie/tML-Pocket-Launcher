@@ -167,7 +167,7 @@ public partial class MobileMenuSystem : MobileSystem
 	private static bool CanChooseSettingsStyle => !string.IsNullOrEmpty(SettingsStylePath);
 	private static bool? preferOriginalSettings;
 	internal static bool PreferOriginalSettings => CanChooseSettingsStyle && (preferOriginalSettings ??= ReadSettingsStyle());
-	private int PauseButtonCount => pauseActions.Length + (CanChooseSettingsStyle ? 1 : 0);
+	internal static int PauseButtonCount(int actionCount) => actionCount + (CanChooseSettingsStyle ? 1 : 0);
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
 
 	private static bool ReadSettingsStyle()
@@ -590,7 +590,7 @@ public partial class MobileMenuSystem : MobileSystem
 		// Keep the track under the finger while a UI-size change is being dragged.
 		if (page != Page.Settings || slider == null)
 			layout = new MobileMenuLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, page != Page.Pause,
-				PauseButtonCount, editorTools: page is Page.TouchEditor or Page.InterfaceEditor);
+				PauseButtonCount(pauseActions.Length), editorTools: page is Page.TouchEditor or Page.InterfaceEditor);
 		sb.End();
 		Begin(sb);
 		try {
@@ -926,7 +926,7 @@ public partial class MobileMenuSystem : MobileSystem
 	{
 		if (pauseEditorView) {
 			var editorLayout = layout;
-			layout = new MobileMenuLayout(width, height, false, PauseButtonCount);
+			layout = new MobileMenuLayout(width, height, false, PauseButtonCount(pauseActions.Length));
 			bool blocked = editorInputBlocked;
 			editorInputBlocked = true;
 			try {
@@ -1565,7 +1565,7 @@ public partial class MobileMenuSystem : MobileSystem
 			DrawControlTexture(sb, texture, center, radius * 2f, color * opacity);
 			if (selected || held) DrawSelectedEditorButton(sb, control.Action, center, radius);
 			if (control.Action is MobileControlAction.Interact or MobileControlAction.UseItem)
-				MobileJoystickSystem.DrawItemIcon(sb, control.Action == MobileControlAction.Interact
+				MobileJoystickSystem.DrawButtonItemIcon(sb, control.Action == MobileControlAction.Interact
 					? MobileJoystickInput.GetPriorityRightClickOrHeldItem() : MobileJoystickInput.GetHeldItem(), center, radius * 1.35f, color * opacity);
 		}
 	}
@@ -1902,8 +1902,7 @@ public partial class MobileMenuSystem : MobileSystem
 			return (control.Size, MobileCustomControls.MinimumSize, MobileCustomControls.MaximumSize);
 		var config = MobileJoystickConfig.Instance;
 		var group = MobileJoystickLayout.CreateHotbarLayout(config, width, height, false).Bounds;
-		float maximum = MobileInterfaceLayoutProfile.MaximumScaleFor(group, new Rectangle(0, 0, width, height),
-			config.HotbarOrientation == MobileHotbarOrientation.Horizontal);
+		float maximum = MobileInterfaceLayoutProfile.MaximumScaleFor(group, new Rectangle(0, 0, width, height));
 		return (Math.Min(maximum, editorHotbarProfile.Get(MobileInterfaceRegion.Hotbar).Scale), .5f, maximum);
 	}
 
@@ -1913,8 +1912,7 @@ public partial class MobileMenuSystem : MobileSystem
 		var group = MobileJoystickLayout.CreateHotbarLayout(config, width, height, false).Bounds;
 		var viewport = new Rectangle(0, 0, width, height);
 		var entry = new MobileInterfaceRegionLayout { CenterX = center.X / width, CenterY = center.Y / height, Scale = scale };
-		var placement = MobileInterfaceLayoutProfile.Placement(entry, group, viewport, viewport,
-			config.HotbarOrientation == MobileHotbarOrientation.Horizontal);
+		var placement = MobileInterfaceLayoutProfile.Placement(entry, group, viewport, viewport);
 		entry.CenterX = placement.Center.X / width;
 		entry.CenterY = placement.Center.Y / height;
 		entry.Scale = placement.Scale;
@@ -2538,7 +2536,7 @@ public partial class MobileMenuSystem : MobileSystem
 		// The launcher assigns stable IDs to shipped packs. Imported copies get their own IDs.
 		if (slot == 0) {
 			return (MobileJoystickConfig.Instance?.ActiveLayoutPackId, name) switch {
-				("8b8f1128-28f4-3589-bcc0-03eb263eb309", "默认布局") => T("DefaultLayoutName"),
+				(MobileJoystickConfig.DefaultLayoutPackId, "默认布局") => T("DefaultLayoutName"),
 				("5455188a-9162-3731-801d-a71107b44bf9", "灾厄实用简洁布局") => T("CalamityLayoutName"),
 				("1bd16ab0-b88d-3a75-919f-cb0646ea8329", "玩家自创") => T("PlayerLayoutName"),
 				_ => name
@@ -2673,7 +2671,9 @@ public partial class MobileMenuSystem : MobileSystem
 		}
 
 		if (draggingLeftStick || draggingRightStick) {
-			Vector2 offset = dragStartOffset + pointer - dragStartPointer;
+			float resolution = MobileControlViewport.Resolution(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+			if (resolution <= 0f) return;
+			Vector2 offset = dragStartOffset + (pointer - dragStartPointer) / resolution;
 			if (draggingLeftStick) {
 				config.LeftStickOffsetX = Math.Clamp(offset.X, -800f, 800f);
 				config.LeftStickOffsetY = Math.Clamp(offset.Y, -800f, 800f);

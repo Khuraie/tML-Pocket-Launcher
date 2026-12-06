@@ -71,8 +71,7 @@ public partial class MobileMenuSystem
     }
 
     private static float EditorDimensionUnit(MobileCustomControl control, int width, int height) =>
-        height * control.Size * MobileJoystickLayout.CustomControlScale(control, MobileJoystickConfig.Instance, width, height)
-            / MobileJoystickLayout.GetControlScale(null, width, height);
+        MobileJoystickLayout.LauncherDimensionUnit(control, MobileJoystickConfig.Instance, width, height);
 
     private static MobileLauncherControl EditableLauncher(MobileCustomControl c, int width, int height)
     {

@@ -20,9 +20,49 @@ public partial class MobileMinimapSystem : MobileSystem
 	private Rectangle frameBounds;
 	private Rectangle mobileOpening, importedOpening;
 
+	// The standard mobile frames include transparent padding around the decorative rim.
+	internal static Rectangle VisibleFrame(Rectangle frame)
+	{
+		if (Main.MinimapFrameManagerInstance?.ActiveSelectionKeyName is "Leaf" or "Sticks" or "StoneGold" or "TwigLeaf" or "Valkyrie") return frame;
+		int xInset = (int)MathF.Round(frame.Width * (6f / FrameWidth));
+		int yInset = (int)MathF.Round(frame.Height * (4f / FrameHeight));
+		frame.Inflate(-xInset, -yInset);
+		return frame;
+	}
+
 	// Layout stays active while menus suspend gameplay input.
 	private bool UseMobileMap => viewportHookApplied && !Main.gameMenu && !Main.mapFullscreen && Main.mapStyle == 1
 		&& MobileJoystickConfig.Instance is { EnableMobileControls: true, UseMobileMinimap: true };
+
+	internal static Rectangle TouchBounds()
+	{
+		if (!Main.mapEnabled || Main.mapStyle != 1 || Main.mapFullscreen || Main.hideUI || Main.gameMenu
+			|| MobileInventorySystem.Active && !MobileInventorySystem.MinimapVisible) return Rectangle.Empty;
+
+		return HudBounds(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, visibleFrame: false);
+	}
+
+	internal static bool HasVanillaMinimap => Main.mapEnabled && Main.mapStyle == 1 && !Main.mapFullscreen
+		&& !MobileControlsSession.Get<MobileMinimapSystem>().UseMobileMap;
+
+	internal static Rectangle VisibleHudBounds(int width, int height) => HudBounds(width, height, visibleFrame: true);
+
+	private static Rectangle HudBounds(int width, int height, bool visibleFrame)
+	{
+		if (MobileControlsSession.Get<MobileMinimapSystem>().UseMobileMap) {
+			Rectangle frame = MobileJoystickLayout.GetMinimapBounds(MobileJoystickConfig.Instance, width, height);
+			return visibleFrame ? VisibleFrame(frame) : frame;
+		}
+
+		// Vanilla keeps its last drawn viewport in map coordinates.
+		float scale = Main.UIScale * Main.MapScale;
+		return new Rectangle((int)MathF.Round(Main.miniMapX * scale), (int)MathF.Round(Main.miniMapY * scale),
+			(int)MathF.Round(Main.miniMapWidth * scale), (int)MathF.Round(Main.miniMapHeight * scale));
+	}
+
+	// ActiveSelection is declared on the generic SelectionHolder base.
+	private static readonly System.Reflection.FieldInfo ActiveFrameField = typeof(MinimapFrameManager).BaseType?.GetField(
+		"ActiveSelection", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
 
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_frameTexture")]
 	private static extern ref Asset<Texture2D> FrameTexture(MinimapFrame frame);
@@ -35,6 +75,7 @@ public partial class MobileMinimapSystem : MobileSystem
 
 		IL_Main.DrawMap += ModifyMinimapViewport;
 		On_Main.DrawMap += DrawMap;
+		On_Main.DoDraw_UpdateCameraPosition += UpdateMapCamera;
 		On_Main.DrawMapFullscreenBackground += DrawFullscreenBackground;
 		On_MinimapFrame.Update += UpdateFrame;
 		On_MinimapFrame.DrawBackground += DrawBackground;
@@ -46,12 +87,27 @@ public partial class MobileMinimapSystem : MobileSystem
 		if (!Main.dedServ) {
 			IL_Main.DrawMap -= ModifyMinimapViewport;
 			On_Main.DrawMap -= DrawMap;
+			On_Main.DoDraw_UpdateCameraPosition -= UpdateMapCamera;
 			On_Main.DrawMapFullscreenBackground -= DrawFullscreenBackground;
 			On_MinimapFrame.Update -= UpdateFrame;
 			On_MinimapFrame.DrawBackground -= DrawBackground;
 			On_MinimapFrame.DrawForeground -= DrawForeground;
 		}
 		viewportHookApplied = false;
+		mobileMapWasDrawn = false;
+	}
+
+	private bool mobileMapWasDrawn;
+
+	public override void OnWorldUnload() => mobileMapWasDrawn = false;
+
+	private void UpdateMapCamera(On_Main.orig_DoDraw_UpdateCameraPosition orig)
+	{
+		orig();
+		if (!mobileMapWasDrawn || Main.mapFullscreen) return;
+		mobileMapWasDrawn = false;
+		// A map teleport or the camera snap on the first world frame can arm the splash fade.
+		if (!Main.gameMenu && !Main.LocalPlayer.dead && Main.BlackFadeIn > 0) Main.BlackFadeIn = 0;
 	}
 
 	private void DrawMap(On_Main.orig_DrawMap orig, Main self, GameTime time)
@@ -59,6 +115,7 @@ public partial class MobileMinimapSystem : MobileSystem
 		// IngameOptions also calls DrawMap directly, bypassing interface layers.
 		if (MobileMenuSystem.IsPauseMenuOpen || MobileChatSystem.IsOpen) return;
 		if (!UseMobileFullscreen) { orig(self, time); return; }
+		mobileMapWasDrawn = true;
 		DrawFullscreenMapInput(orig, self, time);
 		if (Main.mapFullscreen) DrawFullscreenControls();
 	}
@@ -66,18 +123,16 @@ public partial class MobileMinimapSystem : MobileSystem
 	private static void DrawFullscreenMapInput(On_Main.orig_DrawMap orig, Main self, GameTime time)
 	{
 		bool left = Main.mouseLeft, leftRelease = Main.mouseLeftRelease;
-		bool right = Main.mouseRight, rightRelease = Main.mouseRightRelease;
 		int x = Main.mouseX, y = Main.mouseY, rawX = 0, rawY = 0;
-		Vector2? press = MobileJoystickInput.ConsumeMapPress(out bool rightClick);
+		Vector2? press = MobileJoystickInput.ConsumeMapTap();
 		bool inject = press.HasValue && Main.hasFocus;
 		try {
-			Main.mouseLeft = Main.mouseLeftRelease = inject && !rightClick;
+			Main.mouseLeft = Main.mouseLeftRelease = inject;
 			if (inject) {
 				PlayerInput.SetZoom_Unscaled();
 				rawX = Main.mouseX; rawY = Main.mouseY;
 				Main.mouseX = (int)press.Value.X; Main.mouseY = (int)press.Value.Y;
 				PlayerInput.CacheMousePositionForZoom();
-				if (rightClick) Main.mouseRight = Main.mouseRightRelease = true;
 			}
 			orig(self, time);
 		}
@@ -86,7 +141,6 @@ public partial class MobileMinimapSystem : MobileSystem
 				Main.mouseX = rawX; Main.mouseY = rawY;
 				PlayerInput.CacheMousePositionForZoom();
 			}
-			if (inject && rightClick) { Main.mouseRight = right; Main.mouseRightRelease = rightRelease; }
 			Main.mouseLeft = left; Main.mouseLeftRelease = leftRelease;
 			Main.mouseX = x; Main.mouseY = y;
 		}
@@ -118,10 +172,12 @@ public partial class MobileMinimapSystem : MobileSystem
 		if (!UseMobileMap) {
 			return;
 		}
-		Main.miniMapX = frameBounds.X + mobileOpening.X;
-		Main.miniMapY = frameBounds.Y + mobileOpening.Y;
-		Main.miniMapWidth = mobileOpening.Width;
-		Main.miniMapHeight = mobileOpening.Height;
+		Rectangle aperture = ActiveFrameField?.GetValue(Main.MinimapFrameManagerInstance) is MinimapFrame frame
+			? ViewportOpening(FrameTexture(frame).Value) : mobileOpening;
+		Main.miniMapX = frameBounds.X + aperture.X;
+		Main.miniMapY = frameBounds.Y + aperture.Y;
+		Main.miniMapWidth = aperture.Width;
+		Main.miniMapHeight = aperture.Height;
 	}
 
 	private float EffectiveMapScale(float vanilla)
@@ -158,12 +214,14 @@ public partial class MobileMinimapSystem : MobileSystem
 	private void DrawForeground(On_MinimapFrame.orig_DrawForeground orig, MinimapFrame frame, SpriteBatch batch)
 	{
 		if (!UseMobileMap) { orig(frame, batch); return; }
+		DrawMobileFrame(frame, batch);
+		if (ShowZoomButtons) DrawZoomButtons(batch);
+	}
+
+	private void DrawMobileFrame(MinimapFrame frame, SpriteBatch batch)
+	{
 		Texture2D texture = FrameTexture(frame).Value;
-		if (texture.Width == FrameWidth && texture.Height == FrameHeight) {
-			batch.Draw(texture, frameBounds, Color.White);
-			return;
-		}
-		if (importedOpening.Right >= texture.Width || importedOpening.Bottom >= texture.Height) {
+		if (!DrawsSliced(texture)) {
 			batch.Draw(texture, frameBounds, Color.White);
 			return;
 		}

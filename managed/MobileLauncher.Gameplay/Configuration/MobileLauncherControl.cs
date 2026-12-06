@@ -22,7 +22,7 @@ public sealed class MobileLauncherControl
 	internal float Number(string key, float fallback = 0) => Data.Value<float?>(key) ?? fallback;
 	internal string String(string key, string fallback = "") => Data.Value<string>(key) ?? fallback;
 	internal bool Flag(string key, bool fallback = false) => Data.Value<bool?>(key) ?? fallback;
-	internal Vector2 Dimensions(int height, float size) => new Vector2(Number("width", .2f), Number("height", .2f)) * (height * size);
+	internal Vector2 Dimensions(float unit) => new Vector2(Number("width", .2f), Number("height", .2f)) * unit;
 	internal Vector2 Local(Vector2 point, Vector2 center)
 		=> Vector2.Transform(point - center, Matrix.CreateRotationZ(-MathHelper.ToRadians(Number("rotation"))));
 	internal bool Contains(Vector2 point, Vector2 center, Vector2 dimensions)

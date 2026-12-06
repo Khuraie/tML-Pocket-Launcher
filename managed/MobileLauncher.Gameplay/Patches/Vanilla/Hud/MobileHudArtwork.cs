@@ -3,7 +3,7 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Content;
 using Terraria;
-using Terraria.ModLoader;
+using Terraria.GameContent;
 
 namespace MobileJoystick;
 
@@ -14,27 +14,35 @@ internal static class MobileHudArtwork
 
 	internal static bool DrawToolbar(MobileControlButton button, bool pressed = false)
 	{
-		string name = button.Action switch {
-			MobileControlAction.Chat => MobileChatSystem.IsOpen ? "ChatSelected" : "Chat",
-			MobileControlAction.MapStyle => Main.mapStyle == 1 && !Main.mapFullscreen ? "MinimapSelected" : "Minimap",
-			MobileControlAction.Map => Main.mapFullscreen ? "MapSelected" : "Map",
-			_ => null
+		return DrawToolbar(Main.spriteBatch, button.Action, button.TextureName, button.Bounds, Color.White, pressed);
+	}
+
+	internal static bool DrawToolbar(SpriteBatch batch, MobileControlAction action, string textureName,
+		Rectangle bounds, Color tint, bool pressed)
+	{
+		var (glyph, selected) = action switch {
+			MobileControlAction.PerformanceDisplay => ("PerformanceGlyph", MobilePerformanceHud.Visible),
+			MobileControlAction.Chat => MobileChatSystem.IsOpen ? ("HudChatSelected", true) : ("HudChat", false),
+			MobileControlAction.MapStyle => Main.mapStyle == 1 && !Main.mapFullscreen ? ("HudMinimapSelected", true) : ("HudMinimap", false),
+			MobileControlAction.Map => Main.mapFullscreen ? ("HudMapSelected", true) : ("HudMap", false),
+			_ => (null, false)
 		};
-		if (name == null) return false;
-		if (button.Id != null && !MobileControlArtwork.UsesDefaultTexture(button.TextureName,
-			MobileJoystickLayout.GetDefaultTexture(button.Action))) return false;
-		Rectangle bounds = button.Bounds;
-		bool selected = name.EndsWith("Selected", StringComparison.Ordinal);
-		if (MobileInterfaceSkin.DrawPanel(Main.spriteBatch, bounds, Color.White, pressed || selected)
-			|| DefaultControlTextures.TryDrawFrame(Main.spriteBatch, "HudToolbar", bounds, 10, bounds.Width / 100f, Color.White)) {
-			if (!DefaultControlTextures.TryDraw(Main.spriteBatch, "Hud" + name, button.Center,
-				Math.Min(bounds.Width, bounds.Height) * .72f, pressed ? Color.White : Color.White * .95f))
-				MobileControlArtwork.DrawActionIcon(Main.spriteBatch, button.Action, button.Center, button.Radius * 1.35f, Color.White);
-			return true;
+		if (glyph == null) return false;
+		// Saved default layouts use Chat, while new action bindings use ChatBubble.
+		if (!MobileControlArtwork.UsesDefaultTexture(textureName, MobileJoystickLayout.GetDefaultTexture(action))
+			&& !(action == MobileControlAction.Chat && MobileControlArtwork.UsesDefaultTexture(textureName, "Chat"))) return false;
+
+		if (!MobileInterfaceSkin.DrawPanel(batch, bounds, tint, pressed || selected)) {
+			// Fill the square even where the PE or drawn frame has transparent edge pixels.
+			batch.Draw(TextureAssets.MagicPixel.Value, bounds, tint.MultiplyRGB(new Color(26, 33, 55)));
+			DefaultControlTextures.TryDrawFrame(batch, "HudToolbar", bounds, 10, bounds.Width / 100f, tint);
 		}
-		NativeControlTheme.Surface(Main.spriteBatch, button.Center, button.Radius, Color.White, pressed || selected);
-		MobileControlArtwork.DrawActionIcon(Main.spriteBatch, button.Action, button.Center,
-			button.Radius * 1.35f, selected ? new Color(244,218,106) : Color.White * .95f);
+		Color ink = action == MobileControlAction.PerformanceDisplay && selected ? tint.MultiplyRGB(new Color(255, 207, 104))
+			: pressed ? tint : tint * .95f;
+		Vector2 center = new(bounds.X + bounds.Width * .5f, bounds.Y + bounds.Height * .5f);
+		float size = Math.Min(bounds.Width, bounds.Height) * .72f;
+		if (!DefaultControlTextures.TryDraw(batch, glyph, center, size, ink))
+			MobileControlArtwork.DrawActionIcon(batch, action, center, size, selected ? tint.MultiplyRGB(new Color(244, 218, 106)) : ink);
 		return true;
 	}
 

@@ -9,7 +9,8 @@ internal static partial class MobileJoystickInput
 {
     private static Vector2? parkedCursor;
     private static Vector2? aimOnlyStickPosition;
-    internal static bool AimOnlyStickHeld => attackFingerId != int.MinValue || launcherCursorActive;
+    internal static bool AimStickHeld => attackFingerId != int.MinValue;
+    internal static bool AimOnlyStickHeld => AimStickHeld || launcherCursorActive;
     internal static bool AimOnlyWorld => AimOnlyMode && CanUseWorldItem && !Main.playerInventory;
     internal static Vector2 AimOnlyCursor => ClampCursor(parkedCursor ?? MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter));
 

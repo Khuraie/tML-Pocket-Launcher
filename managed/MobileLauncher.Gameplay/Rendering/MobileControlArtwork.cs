@@ -68,7 +68,7 @@ internal static class MobileControlArtwork
 		Item item = itemOverride ?? GetActionItem(action);
 		if (action == MobileControlAction.Interact && MobileInteractionArtwork.DrawTarget(batch, center, radius * 1.35f, color)) return true;
 		if (item is { IsAir: false })
-			MobileJoystickSystem.DrawItemIcon(batch, item, center, radius * 1.35f, color);
+			MobileJoystickSystem.DrawButtonItemIcon(batch, item, center, radius * 1.35f, color);
 		else DrawDefaultActionIcon(batch, action, center, radius * 1.35f, color);
 		return true;
 	}
@@ -84,7 +84,7 @@ internal static class MobileControlArtwork
 	{
 		Item available = action is MobileControlAction.Heal or MobileControlAction.Mana ? GetActionItem(action) : null;
 		if (available is { IsAir: false })
-			MobileJoystickSystem.DrawItemIcon(batch, available, center, size, color);
+			MobileJoystickSystem.DrawButtonItemIcon(batch, available, center, size, color);
 		else
 			DrawItemTypeIcon(batch, PotionItemType(action), center, size, color);
 	}
@@ -147,6 +147,8 @@ internal static class MobileControlArtwork
 		MobileControlAction.SwapUseInteract => "PhoneSwapGlyph",
 		MobileControlAction.Interact => "PhoneInteractGlyph",
 		MobileControlAction.UseItem => "PhoneUseGlyph",
+		MobileControlAction.PreviousHotbarSlot => "MouseWheelUpGlyph",
+		MobileControlAction.NextHotbarSlot => "MouseWheelDownGlyph",
 		MobileControlAction.MouseMiddle => "MouseMiddleGlyph",
 		MobileControlAction.MouseLeftAndRight => "MouseLeftAndRightGlyph",
 		MobileControlAction.AutoSelect => "PhoneAutoSelectGlyph",
@@ -170,7 +172,7 @@ internal static class MobileControlArtwork
 	{
 		Item item = GetActionItem(action);
 		if (item is { IsAir: false }) {
-			MobileJoystickSystem.DrawItemIcon(batch, item, center, size, color);
+			MobileJoystickSystem.DrawButtonItemIcon(batch, item, center, size, color);
 			return true;
 		}
 		return DrawDefaultActionIcon(batch, action, center, size, color);
@@ -178,11 +180,6 @@ internal static class MobileControlArtwork
 
 	private static bool DrawDefaultActionIcon(SpriteBatch batch, MobileControlAction action, Vector2 center, float size, Color color)
 	{
-		if (action is MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot) {
-			string arrow = action == MobileControlAction.PreviousHotbarSlot ? "<" : ">";
-			Utils.DrawBorderString(batch, arrow, center, color, size / 24f, .5f, .5f);
-			return true;
-		}
 		if (action == MobileControlAction.ShowKeyboard)
 			return DefaultControlTextures.TryDrawDefault(batch, "KeyboardGlyph", center, size, color);
 		if (action == MobileControlAction.PerformanceDisplay)

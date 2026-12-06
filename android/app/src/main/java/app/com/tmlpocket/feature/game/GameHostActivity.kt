@@ -395,13 +395,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         overlay?.interactive != true && !inlineName.active && sdlEditorFocused() &&
             !gameImeRequested
 
-    fun observeSurfaceTouch(event: MotionEvent) {
-        if (gameIme == GameIme.DISMISSED && event.actionMasked == MotionEvent.ACTION_DOWN &&
-            (!event.isFromSource(InputDevice.SOURCE_MOUSE) || (event.buttonState and MotionEvent.BUTTON_PRIMARY) != 0)) {
-            gameIme = GameIme.IDLE
-        }
-    }
-
     // Floating keyboards and IME toolbars/popups can steal window focus while the activity stays resumed.
     fun shouldKeepFocusForTextInput(): Boolean =
         activityResumed && !startupVisible && !failed && overlay?.interactive != true &&
@@ -421,15 +414,17 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             }
             return
         }
-        // 1 enables platform input, 2 starts an automatic session, and 3 is a manual show.
+        // Desktop mods may enable text collection every frame. Only a confirmed
+        // field click or the dedicated keyboard command may present the soft IME.
         val manual = request == IME_REQUEST_MANUAL
+        if (!manual && request != IME_REQUEST_FIELD_CLICK) return
         if (!manual && !autoShowGameKeyboard) return
         if (!canUseGameIme(manual)) return
         if (gameImeRequested) {
             if (manual) gameIme = GameIme.MANUAL
             return
         }
-        if (gameIme == GameIme.DISMISSED && request != 2 && !manual) return
+        // A fresh field click may reopen the keyboard after Back.
         gameIme = if (manual) GameIme.MANUAL else GameIme.REQUESTED
         Log.i(IME_TAG, "Game IME show requested ($request)")
         if (!showSdlIme()) gameIme = GameIme.IDLE
@@ -925,5 +920,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         private const val TAG = "tMLPocketCoreClr"
         private const val IME_TAG = "tMLPocketIme"
         private const val IME_REQUEST_MANUAL = 3
+        private const val IME_REQUEST_FIELD_CLICK = 4
     }
 }

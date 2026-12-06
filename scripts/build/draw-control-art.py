@@ -1087,7 +1087,8 @@ def main():
     for name in ("Category1", "Category3", "DepositAll", "LootAll", "CraftLock", "UnequipBag", "DefenseComplete"):
         sizes["MobileInventory/" + name] = [32, 32]
     sizes.update({f"Items/Item_{item}": [24, 28] for item in (28, 110, 2349)})
-    for name in ("KeyboardGlyph", "PerformanceGlyph", "TrackpadGlyph", "DirectTouchGlyph", "MouseMiddleGlyph", "MouseLeftAndRightGlyph"):
+    for name in ("KeyboardGlyph", "PerformanceGlyph", "TrackpadGlyph", "DirectTouchGlyph", "MouseMiddleGlyph", "MouseLeftAndRightGlyph",
+                 "MouseWheelUpGlyph", "MouseWheelDownGlyph"):
         sizes["MobileControls/" + name] = [32, 32]
 
     svg = {}

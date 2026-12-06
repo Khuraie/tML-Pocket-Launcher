@@ -32,7 +32,12 @@ internal static class LauncherControlBindings
 		if (name.StartsWith("KP_") && name.Length == 4 && char.IsDigit(name[3])) return "NumPad" + name[3];
 		return Enum.TryParse(name, true, out Keys value) && Enum.IsDefined(value) && value != Keys.None ? value.ToString() : null;
 	}
-	internal static bool Supported(string key) => key == "UNKNOWN" || InputName(key) != null
+	internal static MobileControlAction? WheelAction(string keycode) => keycode switch {
+		"MOUSE_WHEEL_UP" or "ACTION_PreviousHotbarSlot" or "TRIGGER_HotbarMinus" => MobileControlAction.PreviousHotbarSlot,
+		"MOUSE_WHEEL_DOWN" or "ACTION_NextHotbarSlot" or "TRIGGER_HotbarPlus" => MobileControlAction.NextHotbarSlot,
+		_ => null
+	};
+	internal static bool Supported(string key) => key is "UNKNOWN" or "MOUSE_WHEEL_UP" or "MOUSE_WHEEL_DOWN" || InputName(key) != null
 		|| key?.StartsWith(MobileKeyboardBindings.LauncherPrefix, StringComparison.Ordinal) == true && MobileKeyboardBindings.Validate(key[MobileKeyboardBindings.LauncherPrefix.Length..]).Length > 0
 		|| key?.StartsWith("TRIGGER_", StringComparison.Ordinal) == true && key.Length > 8
 		|| key?.StartsWith("ACTION_", StringComparison.Ordinal) == true && Enum.TryParse(key[7..], out MobileControlAction action) && Enum.IsDefined(action) && action is not (MobileControlAction.LauncherControl or MobileControlAction.RadialMenu or MobileControlAction.QuickPotions or MobileControlAction.Zoom or MobileControlAction.KeyboardKey);

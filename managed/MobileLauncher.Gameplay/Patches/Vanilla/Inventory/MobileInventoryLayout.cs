@@ -27,6 +27,7 @@ internal readonly struct MobileInventoryLayout
 	private static readonly string[] shopIds = IndexedIds("ShopSlot", 40);
 	private static readonly string[] housingIds = IndexedIds("Housing", 50);
 	private static readonly string[][] gearIds = Array.ConvertAll(IndexedIds("Gear", 8), column => IndexedIds(column + "_", 5));
+	private const int LeftPanelWidth = 670, RightPanelHeight = 400;
 	public readonly float Scale;
 	public readonly int Width;
 	public readonly int Height;
@@ -34,6 +35,7 @@ internal readonly struct MobileInventoryLayout
 	public readonly int TopInset;
 	private readonly MobileInterfaceLayoutProfile profile;
 	private readonly Rectangle viewport;
+	private readonly float rightScale, containerScale;
 	public Rectangle SafeViewport => viewport;
 	public MobileInventoryLayout(int width, int height, int edgePadding = -1)
 		: this(width, height, edgePadding, null)
@@ -43,25 +45,30 @@ internal readonly struct MobileInventoryLayout
 	public MobileInventoryLayout(int width, int height, int edgePadding, MobileInterfaceLayoutProfile explicitProfile)
 	{
 		profile = explicitProfile ?? MobileJoystickConfig.Instance?.InterfaceLayout;
-		viewport = new Rectangle(0, 0, width, height);
-		Width = width;
-		Height = height;
-		float screenScale = Math.Min(width / 1280f, height / 576f);
-		SideInset = (int)MathF.Ceiling(Math.Max(18, edgePadding < 0 ? MobileJoystickConfig.Instance?.EdgePadding ?? 18 : edgePadding) * screenScale);
-		TopInset = Math.Max(2, (int)(4 * screenScale));
-		// Layout is drawn in physical pixels. A 48-unit slot is 48px at 100% UI scale.
-		// Keep room for the bag (670), a gutter (8) and the widest right panel (560).
-		float widthLimit = Math.Max(1, width - 2 * SideInset) / (670f + 8f + 560f);
-		// Reserve the bottom band at its reference size so resizing action buttons cannot resize the inventory.
-		float referenceScale = 1.8f * Math.Min(height / 1080f, width / 1920f);
-		float panelHeight = Terraria.Main.InGuideCraftMenu ? 400f : 360f;
-		float heightLimit = Math.Max(1, height - 2 * TopInset - 244f * referenceScale) / panelHeight;
-		Scale = Math.Min(MobileUiScale.Pixels(width, height), Math.Min(widthLimit, heightLimit));
+		Width = Math.Max(1, width);
+		Height = Math.Max(1, height);
+		viewport = new Rectangle(0, 0, Width, Height);
+		float screenScale = Math.Min(Width / 1280f, Height / 576f);
+		int padding = edgePadding < 0 ? MobileJoystickConfig.Instance?.EdgePadding ?? 18 : edgePadding;
+		SideInset = Math.Min((Width - 1) / 2, (int)MathF.Ceiling(Math.Clamp(padding, 18, 96) * screenScale));
+		TopInset = Math.Min((Height - 1) / 2, Math.Max(2, (int)(4 * screenScale)));
+		// Keep the bag calibrated to the 100% hotbar cell. Only the opposite page
+		// needs to fit the remaining space when a narrow viewport cannot fit both.
+		float availableWidth = Width - 2 * SideInset;
+		Scale = Math.Min(MobileUiScale.InventoryScale(Width, Height),
+			Math.Min(availableWidth / LeftPanelWidth, (Height - 2 * TopInset) / (float)RightPanelHeight));
+		float remaining = Math.Max(1f, availableWidth - (AmmoColumn + CoinAmmoSize + 6) * Scale);
+		rightScale = Math.Min(Scale, remaining / 460f);
+		containerScale = Math.Min(Scale, remaining / (ContainerNameRight + ContainerNameWidth));
 	}
 	public Rectangle At(float x, float y, float w = 48, float h = 48) => new(
 		SideInset + (int)MathF.Round(x * Scale), TopInset + (int)MathF.Round(y * Scale),
 		Math.Max(1, (int)MathF.Round(w * Scale)), Math.Max(1, (int)MathF.Round(h * Scale)));
-	public Rectangle Right(float x, float y, float w = 48, float h = 48) => At((Width - 2 * SideInset) / Scale - x - w, y, w, h);
+	public Rectangle Right(float x, float y, float w = 48, float h = 48) => FromRight(x, y, w, h, rightScale);
+	private Rectangle FromRight(float x, float y, float w, float h, float scale) => new(
+		Width - SideInset - (int)MathF.Round((x + w) * scale), TopInset + (int)MathF.Round(y * scale),
+		Math.Max(1, (int)MathF.Round(w * scale)), Math.Max(1, (int)MathF.Round(h * scale)));
+	private Rectangle ContainerRect(float x, float y, float w, float h) => FromRight(x, y, w, h, containerScale);
 	private Rectangle ElementBounds(string id, Rectangle inherited)
 	{
 		if (profile?.InventoryElements?.TryGetValue(id, out var entry) != true || entry == null)
@@ -82,7 +89,7 @@ internal readonly struct MobileInventoryLayout
 		=> Element(id, region, At(x, y, w, h));
 
 	private InventoryElement ElementRight(string id, MobileInterfaceRegion region, float x, float y, float w = 48, float h = 48)
-		=> Element(id, region, Right(x, y, w, h));
+		=> Element(id, region, region == MobileInterfaceRegion.Container ? ContainerRect(x, y, w, h) : Right(x, y, w, h));
 
 	public InventoryElement LeftTab(int index) => Element($"LeftTab{index}", MobileInterfaceRegion.InventoryActions, At(0, 50 * index, 50, 50));
 	public InventoryElement RightTab(int index) => Element($"RightTab{index}", MobileInterfaceRegion.InventoryActions, RightTabDefault(index), MobileInterfaceRegion.InventoryRightPanel);
@@ -157,7 +164,7 @@ internal readonly struct MobileInventoryLayout
 	private static int ContainerCellTop(int slot) => ContainerTop + slot / ContainerColumns * ContainerPitch;
 	public InventoryElement Container(int slot) => ElementRight(containerIds[slot], MobileInterfaceRegion.Container,
 		ContainerCellRight(slot), ContainerCellTop(slot), ContainerCellSize, ContainerCellSize);
-	public Rectangle ContainerName => WithinRight(MobileInterfaceRegion.Container, ContainerNameRight, ContainerTop, ContainerNameWidth, 32);
+	public Rectangle ContainerName => Apply(MobileInterfaceRegion.Container, ContainerRect(ContainerNameRight, ContainerTop, ContainerNameWidth, 32));
 	public InventoryElement ContainerAction(int index) => ElementRight($"ContainerAction{index}", MobileInterfaceRegion.Container,
 		ContainerRight + (index + 1) * ContainerPitch, ContainerActionsTop, 44, 44);
 	public InventoryElement ContainerOption => ElementRight("ContainerOption", MobileInterfaceRegion.Container, ContainerRight + 6 * ContainerPitch, ContainerActionsTop, 90, 44);
@@ -174,8 +181,8 @@ internal readonly struct MobileInventoryLayout
 		if (profile?.InventoryElements?.ContainsKey(containerIds[slot]) == true) return Container(slot);
 		int right = ContainerCellRight(slot), top = ContainerCellTop(slot);
 		int halfGap = (ContainerPitch - ContainerCellSize) / 2;
-		Rectangle upperLeft = Right(right, top - halfGap, ContainerCellSize + halfGap, 1);
-		Rectangle lowerRight = Right(right - ContainerPitch, top - halfGap + ContainerPitch, ContainerCellSize + halfGap, 1);
+		Rectangle upperLeft = ContainerRect(right, top - halfGap, ContainerCellSize + halfGap, 1);
+		Rectangle lowerRight = ContainerRect(right - ContainerPitch, top - halfGap + ContainerPitch, ContainerCellSize + halfGap, 1);
 		return Apply(MobileInterfaceRegion.Container, new Rectangle(upperLeft.X, upperLeft.Y,
 			lowerRight.X - upperLeft.X, lowerRight.Y - upperLeft.Y));
 	}
@@ -188,6 +195,28 @@ internal readonly struct MobileInventoryLayout
 		int x = anchor.Center.X < Width / 2 ? anchor.Right + padding : anchor.Left - padding - width;
 		int y = Math.Clamp(anchor.Top, padding, Math.Max(padding, Height - padding - height));
 		return new Rectangle(Math.Clamp(x, left, Math.Max(left, right - width)), y, width, height);
+	}
+	public Rectangle HotbarDetails(Rectangle slot, Rectangle group, float desiredWidth, float desiredHeight)
+	{
+		int gap = Math.Max(1, (int)(6 * Scale));
+		int left = Math.Min(SideInset + gap, Width / 4), right = Width - left;
+		int top = Math.Min(gap, Height / 4), bottom = Height - top;
+		int width = Math.Clamp((int)desiredWidth, 1, Math.Max(1, Math.Min((int)(360 * Scale), right - left)));
+		int maxHeight = Math.Max(1, Math.Min((int)(340 * Scale), bottom - top));
+		int spaceLeft = group.Left - gap - left, spaceRight = right - group.Right - gap;
+		int spaceAbove = group.Top - gap - top, spaceBelow = bottom - group.Bottom - gap;
+		int sideWidth = Math.Clamp(Math.Max(spaceLeft, spaceRight), 0, width);
+		int verticalHeight = Math.Clamp(Math.Max(spaceAbove, spaceBelow), 0, maxHeight);
+		// Choose the same column when measuring and drawing. Prefer the long edge of
+		// the hotbar when both placements provide the same space for wrapped text.
+		long sideArea = (long)sideWidth * maxHeight, verticalArea = (long)verticalHeight * width;
+		bool beside = sideArea > verticalArea || sideArea == verticalArea && group.Height > group.Width;
+		if (beside) width = Math.Max(1, sideWidth);
+		else maxHeight = Math.Max(1, verticalHeight);
+		int height = Math.Clamp((int)desiredHeight, 1, maxHeight);
+		int x = beside ? (spaceRight >= spaceLeft ? group.Right + gap : group.Left - gap - width) : slot.Center.X - width / 2;
+		int y = beside ? slot.Top : (spaceBelow >= spaceAbove ? group.Bottom + gap : group.Top - gap - height);
+		return new Rectangle(Math.Clamp(x, left, Math.Max(left, right - width)), Math.Clamp(y, top, Math.Max(top, bottom - height)), width, height);
 	}
 	public InventoryElement LeftAction(int index) => Element($"LeftAction{index}", MobileInterfaceRegion.InventoryActions, At(26 + index * 52, 260, 44, 44));
 	public InventoryElement Trash => ElementAt("Trash", MobileInterfaceRegion.InventoryActions, 512, 260, 44, 44);
@@ -226,8 +255,8 @@ internal readonly struct MobileInventoryLayout
 		ApplyRegion(MobileInterfaceRegion.InventoryActions, RightActionDefault(index)));
 	public Rectangle RightActionDefault(int index) => Right(4 + index * 50, 260, 44, 44);
 	public Rectangle RegionBounds(MobileInterfaceRegion region) => region switch {
-		MobileInterfaceRegion.InventoryLeftPanel => At(0, 0, 670, 355),
-		MobileInterfaceRegion.InventoryRightPanel => Right(0, 0, 460, 400),
+		MobileInterfaceRegion.InventoryLeftPanel => At(0, 0, LeftPanelWidth, 355),
+		MobileInterfaceRegion.InventoryRightPanel => Right(0, 0, 460, RightPanelHeight),
 		MobileInterfaceRegion.InventoryItems => At(54, 4, 498, 248),
 		MobileInterfaceRegion.CoinAmmo => At(CoinColumn, CoinAmmoTop, AmmoColumn - CoinColumn + CoinAmmoSize, 194),
 		MobileInterfaceRegion.InventoryActions => new Rectangle(SideInset, TopInset, Width - 2 * SideInset,
@@ -235,7 +264,7 @@ internal readonly struct MobileInventoryLayout
 		MobileInterfaceRegion.Equipment => Right(0, 0, 460, 355),
 		MobileInterfaceRegion.Housing => At(54, 4, 498, 342),
 		MobileInterfaceRegion.Pvp => At(62, 28, 246, 104),
-		MobileInterfaceRegion.Container => Right(ContainerRight, ContainerTop, ContainerNameRight + ContainerNameWidth - ContainerRight, ContainerActionsTop + 44 - ContainerTop),
+		MobileInterfaceRegion.Container => ContainerRect(ContainerRight, ContainerTop, ContainerNameRight + ContainerNameWidth - ContainerRight, ContainerActionsTop + 44 - ContainerTop),
 		MobileInterfaceRegion.Shop => Right(0, 0, 452, 322),
 		MobileInterfaceRegion.Reforge => Right(0, 0, 374, 186),
 		MobileInterfaceRegion.StackSplit => At(104, 200, 258, 60),
@@ -243,7 +272,7 @@ internal readonly struct MobileInventoryLayout
 		MobileInterfaceRegion.PerformanceHud => MobilePerformanceHud.DefaultBounds(Width, Height),
 		MobileInterfaceRegion.Minimap => MobileJoystickLayout.DefaultMinimapBounds(MobileJoystickConfig.Instance, Width, Height),
 		MobileInterfaceRegion.Life or MobileInterfaceRegion.Mana or MobileInterfaceRegion.Buffs or MobileInterfaceRegion.InfoDisplays => MobileResourceLayoutSystem.DefaultBounds(region, Width, Height),
-		MobileInterfaceRegion.Crafting => Right(0, 0, 460, 400),
+		MobileInterfaceRegion.Crafting => Right(0, 0, 460, RightPanelHeight),
 		_ => new Rectangle(0, 0, Width, Height)
 	};
 

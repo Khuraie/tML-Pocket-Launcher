@@ -109,8 +109,16 @@ public class MobileJoystickConfig
 	public float? EditorToolbarX { get; set; }
 	public float? EditorToolbarY { get; set; }
 
-	internal const float MinControlScale = .6f, MaxControlScale = 2f;
-	public float ControlScale { get; set; } = 1.8f;
+	internal const string DefaultLayoutPackId = "8b8f1128-28f4-3589-bcc0-03eb263eb309";
+	internal bool IsDefaultLayoutPack => ActiveLayoutPackId == DefaultLayoutPackId;
+	internal const float MinControlScale = .6f;
+	internal float MaxControlScale => IsDefaultLayoutPack ? 2.5f : 2f;
+	// Keep the stored physical multiplier so existing layouts retain their button dimensions.
+	private float? controlScale;
+	public float ControlScale {
+		get => controlScale ?? (IsDefaultLayoutPack ? 2f : 1.8f);
+		set => controlScale = value;
+	}
 
 	public float Opacity { get; set; } = 0.78f;
 

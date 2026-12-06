@@ -12,25 +12,23 @@ internal readonly struct MobileMenuLayout
 	public MobileMenuLayout(int width, int height, bool settings, int pauseRows = 6, bool editing = false, bool editorTools = false)
 	{
 		Settings = settings;
-		float reference = Math.Min(MobileUiScale.Pixels(width, height), Math.Min(width, height) / 560f);
 		if (editorTools) {
-			Scale = reference;
+			Scale = MobileUiScale.EditorPixels(width, height);
 			int w = (int)(536 * Scale), h = (int)(480 * Scale);
 			Panel = new Rectangle((width - w) / 2, (height - h) / 2 + (int)(10 * Scale), w, h);
 			return;
 		}
 
 		int panelWidth = settings ? 536 : 336;
-		int panelHeight = settings ? 480 : 20 + 60 * Math.Clamp(pauseRows, 6, 8);
+		int panelHeight = settings ? 480 : 20 + 60 * Math.Max(6, pauseRows);
 		int titleOverhang = settings ? 28 : 0;
 		float maxScreenFraction = settings ? .92f : .75f;
 		float maxScale = maxScreenFraction * Math.Min(width / (float)panelWidth, height / (float)(panelHeight + titleOverhang));
-		float progress = MobileUiScale.MaximumProgress(MobileUiScale.HudRatio);
-		float scale = MathHelper.Lerp(Math.Min(reference, maxScale), maxScale, progress);
 		var region = settings ? MobileInterfaceRegion.SettingsMenu : MobileInterfaceRegion.PauseMenu;
 		var profile = MobileTitleEditor.Draft ?? MobileMenuSystem.InterfaceLayoutDraft ?? MobileJoystickConfig.Instance?.InterfaceLayout;
 		var entry = editing || profile?.Has(region) != true ? null : profile.Get(region);
-		Scale = Math.Min(maxScale, scale * (entry?.Scale ?? 1f));
+		// At the former 120% preference both menus reached this screen fit.
+		Scale = maxScale * Math.Min(1f, entry?.Scale ?? 1f);
 		int wPixels = (int)(panelWidth * Scale), hPixels = (int)(panelHeight * Scale);
 		int titlePixels = (int)(titleOverhang * Scale);
 		int groupHeight = hPixels + titlePixels;

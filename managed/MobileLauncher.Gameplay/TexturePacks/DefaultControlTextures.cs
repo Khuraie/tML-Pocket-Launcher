@@ -97,7 +97,8 @@ internal static class DefaultControlTextures
 		if (entry == null || texture == null) return false;
 		Rectangle source = entry.Source is int[] crop ? new Rectangle(crop[0], crop[1], crop[2], crop[3]) : texture.Bounds;
 		if (!texture.Bounds.Contains(source)) return false;
-		Vector2 center = bounds.Center.ToVector2() + new Vector2(entry.OffsetX * bounds.Width, entry.OffsetY * bounds.Height);
+		Vector2 center = new(bounds.X + (.5f + entry.OffsetX) * bounds.Width,
+			bounds.Y + (.5f + entry.OffsetY) * bounds.Height);
 		int width = Math.Max(1, (int)(bounds.Width * entry.Scale)), height = Math.Max(1, (int)(bounds.Height * entry.Scale));
 		bounds = new Rectangle((int)(center.X - width / 2f), (int)(center.Y - height / 2f), width, height);
 		int cx = Math.Min(corner, source.Width / 2), cy = Math.Min(corner, source.Height / 2);

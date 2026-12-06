@@ -18,20 +18,23 @@ object RendererLaunchEnvironment {
             when (renderer.backend) {
                 RendererBackend.GL4ES -> {
                     put("FNA3D_OPENGL_LIBRARY", File(renderer.libraryDirectory, "libGL_gl4es.so").absolutePath)
+                    // GL4ES exposes desktop GL to FNA3D and selects its GLES backend at library load.
+                    put("FNA3D_OPENGL_FORCE_ES3", "0")
+                    put("LIBGL_ES", "3")
                     put("FNA3D_MOJOSHADER_PROFILE", "glsl120")
                 }
                 RendererBackend.MOBILEGL -> {
                     put("FNA3D_OPENGL_LIBRARY", File(renderer.libraryDirectory, "libMobileGL.so").absolutePath)
                     put("FNA3D_OPENGL_FORCE_ES3", "0")
                     put("FNA3D_OPENGL_FORCE_CORE_PROFILE", "1")
-                    put("FNA3D_MOJOSHADER_PROFILE", "")
+                    // DirectGLES needs explicit varyings for texture coordinates.
+                    put("FNA3D_MOJOSHADER_PROFILE", "glsles3")
                     put("MOBILEGL_BACKEND_TYPE", "DirectGLES")
                 }
                 RendererBackend.MOBILEGLUES -> {
-                    // MobileGlues exposes Desktop OpenGL on top of GLES 3.2 and translates Desktop GLSL to GLSL ES 320.
                     put("FNA3D_OPENGL_LIBRARY", File(renderer.libraryDirectory, "libmobileglues.so").absolutePath)
                     put("FNA3D_OPENGL_FORCE_ES3", "0")
-                    put("FNA3D_MOJOSHADER_PROFILE", "glsl120")
+                    put("FNA3D_MOJOSHADER_PROFILE", "glsles3")
                     val mgDir = File(renderer.libraryDirectory, "mg-data").apply { mkdirs() }
                     put("MG_DIR_PATH", mgDir.absolutePath)
                 }

@@ -11,8 +11,6 @@ namespace MobileJoystick;
 public class MobileTitleSystem : MobileSystem
 {
 	private delegate void PositionEntry(int slot, Vector2 size, int centerX, int top, int spacing, int[] xOffsets, int[] yOffsets, float[] scales);
-	[System.Runtime.InteropServices.DllImport("main", EntryPoint = "tml_pocket_bridge_open_workshop")]
-	private static extern int OpenWorkshop();
 
 	private bool titleFrame;
 	private bool titleEditable;
@@ -119,9 +117,6 @@ public class MobileTitleSystem : MobileSystem
 			try { orig(main, time); }
 			finally { Main.mouseLeft = pressed; }
 		} else orig(main, time);
-		if (fromTitle && Main.menuMode == 888 && Main.MenuUI?.CurrentState is Terraria.GameContent.UI.States.UIWorkshopHub
-			&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad)
-			OpenWorkshop();
 		if (!MobileMenuSystem.PreferOriginalSettings && UiTextureAssets.Available && fromTitle && Main.gameMenu && Main.menuMode == 11
 			&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad)
 			MobileTitleSettingsSystem.Open();

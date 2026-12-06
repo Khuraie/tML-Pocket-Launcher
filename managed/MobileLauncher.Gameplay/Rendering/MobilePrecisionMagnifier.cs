@@ -19,10 +19,14 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	private bool capturing, capturedScene, warned;
 	private Texture2D fallback;
 	private Color[] pixels;
-	private Rectangle source;
+	private Rectangle fallbackScreenSample;
+	private bool fallbackReady;
 	private double nextReadback;
+	private const float FrameFractionOfShortEdge = 225f / 1080f;
+	private const float VisiblePlayerHeights = 3.6f;
+	private static readonly float ScreenHeightCm = float.TryParse(Environment.GetEnvironmentVariable("TML_SCREEN_HEIGHT_CM"),
+		System.Globalization.CultureInfo.InvariantCulture, out float cm) && float.IsFinite(cm) && cm >= 1f ? cm : 7f;
 	private static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-	internal static bool IsLongPress(double start, double now) => now - start >= .28;
 
 	public override void Load()
 	{
@@ -45,6 +49,8 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	{
 		if (enabled == capturing) return;
 		capturing = enabled;
+		fallbackReady = false;
+		nextReadback = 0;
 		if (enabled) Filters.Scene.OnPostDraw += SceneCaptured;
 		else { Filters.Scene.OnPostDraw -= SceneCaptured; capturedScene = false; }
 	}
@@ -52,43 +58,73 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 
 	internal static Rectangle LensBounds(Vector2 finger, int width, int height)
 	{
-		int size = (int)MathHelper.Clamp(Math.Min(width / 1280f, height / 720f) * 140f, 96f, 220f);
-		size = Math.Min(size, Math.Min(width, height) - 12);
-		int y = (int)finger.Y - size - 38;
-		if (y < 6) y = (int)finger.Y + 38;
-		return new Rectangle(Math.Clamp((int)finger.X - size / 2, 6, Math.Max(6, width - size - 6)),
-			Math.Clamp(y, 6, Math.Max(6, height - size - 6)), size, size);
+		int shortEdge = Math.Min(width, height);
+		int size = Math.Max(1, (int)MathF.Round(shortEdge * FrameFractionOfShortEdge));
+		float pixelsPerCm = height / ScreenHeightCm;
+		int gap = Math.Max(1, (int)MathF.Round(.8f * pixelsPerCm));
+		int x = (int)finger.X - size / 2;
+		int y = (int)finger.Y - size - gap;
+		if (y < 0) {
+			// Near the top the mobile layout moves beside the touch, preferring the left.
+			int sideGap = Math.Max(1, (int)MathF.Round(pixelsPerCm));
+			x = finger.X >= size + sideGap ? (int)finger.X - size - sideGap : (int)finger.X + sideGap;
+			y = (int)finger.Y - size / 2;
+		}
+		return new Rectangle(Math.Clamp(x, 0, width - size), Math.Clamp(y, 0, height - size), size, size);
 	}
 
-	internal static Rectangle SampleBounds(Vector2 point, int width, int height, int lensSize)
+	internal static Rectangle SampleBounds(Vector2 point, int width, int height)
 	{
-		int size = Math.Max(1, Math.Min((int)(lensSize / 2.5f), Math.Min(width, height)));
+		float playerScreenHeight = Main.LocalPlayer.height * Main.GameViewMatrix.Zoom.Y;
+		int size = Math.Clamp((int)MathF.Ceiling(playerScreenHeight * VisiblePlayerHeights), 1, Math.Min(width, height));
 		return new Rectangle(Math.Clamp((int)point.X - size / 2, 0, width - size),
 			Math.Clamp((int)point.Y - size / 2, 0, height - size), size, size);
 	}
 
+	private static Rectangle LensInterior(Rectangle frame)
+	{
+		int border = Math.Min((frame.Width - 1) / 2, Math.Max(1, (int)MathF.Round(frame.Width * (4f / 225f))));
+		frame.Inflate(-border, -border);
+		return frame;
+	}
+
+	private static Rectangle ToTexture(Rectangle screen, int width, int height, int textureWidth, int textureHeight)
+	{
+		float sx = textureWidth / (float)width, sy = textureHeight / (float)height;
+		int x = Math.Clamp((int)(screen.X * sx), 0, textureWidth - 1);
+		int y = Math.Clamp((int)(screen.Y * sy), 0, textureHeight - 1);
+		return new Rectangle(x, y, Math.Clamp((int)MathF.Round(screen.Right * sx) - x, 1, textureWidth - x),
+			Math.Clamp((int)MathF.Round(screen.Bottom * sy) - y, 1, textureHeight - y));
+	}
+
 	private void CaptureBeforeInterface(On_Main.orig_DrawInterface orig, Main self, GameTime time)
 	{
-		if (MobileWorldInteraction.ShowMagnifier && !capturedScene && Now >= nextReadback) {
-			// Retro lighting renders directly to the backbuffer. Read only the
-			// small lens region at 20 Hz; normal lighting stays entirely on GPU.
+		if (MobileWorldInteraction.ShowMagnifier && !capturedScene) {
 			var device = self.GraphicsDevice;
-			int width = device.PresentationParameters.BackBufferWidth, height = device.PresentationParameters.BackBufferHeight;
-			var lens = LensBounds(MobileWorldInteraction.PrecisionPosition, width, height);
-			source = SampleBounds(MobileWorldInteraction.PrecisionPosition, width, height, lens.Width);
-			try {
-				if (fallback == null || fallback.IsDisposed || fallback.Width != source.Width || fallback.Height != source.Height) {
-					fallback?.Dispose();
-					fallback = new Texture2D(device, source.Width, source.Height);
-					pixels = new Color[source.Width * source.Height];
+			int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
+			Vector2 point = MobileWorldInteraction.PrecisionPosition;
+			var screenSample = SampleBounds(point, width, height);
+			var source = ToTexture(screenSample, width, height, device.PresentationParameters.BackBufferWidth,
+				device.PresentationParameters.BackBufferHeight);
+			// Limit stationary readbacks only. New presses and changed samples need the current frame.
+			if (screenSample != fallbackScreenSample || Now >= nextReadback) {
+				fallbackScreenSample = screenSample;
+				try {
+					if (fallback == null || fallback.IsDisposed || fallback.Width != source.Width || fallback.Height != source.Height) {
+						fallback?.Dispose();
+						fallback = new Texture2D(device, source.Width, source.Height);
+						pixels = new Color[source.Width * source.Height];
+					}
+					device.GetBackBufferData(source, pixels, 0, pixels.Length);
+					fallback.SetData(pixels);
+					fallbackReady = true;
 				}
-				device.GetBackBufferData(source, pixels, 0, pixels.Length);
-				fallback.SetData(pixels);
+				catch (Exception error) when (error is InvalidOperationException or NotSupportedException) {
+					fallbackReady = false;
+					if (!warned) { MobileControlsSession.Logger.Warn("Touch magnifier capture unavailable: " + error.Message); warned = true; }
+				}
+				nextReadback = Now + .05;
 			}
-			catch (Exception error) when (error is InvalidOperationException or NotSupportedException) {
-				if (!warned) { MobileControlsSession.Logger.Warn("Touch magnifier capture unavailable: " + error.Message); warned = true; }
-			}
-			nextReadback = Now + .05;
 		}
 		orig(self, time);
 		capturedScene = false;
@@ -158,19 +194,20 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		if (!MobileWorldInteraction.ShowMagnifier) return true;
 		int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
 		Vector2 point = MobileWorldInteraction.PrecisionPosition;
-		Rectangle lens = LensBounds(point, width, height);
+		Rectangle frame = LensBounds(point, width, height);
+		Rectangle lens = LensInterior(frame);
 		Texture2D texture = capturedScene ? Main.screenTarget : fallback;
-		if (texture == null || texture.IsDisposed) return true;
-		Rectangle sample = capturedScene ? SampleBounds(point, texture.Width, texture.Height, lens.Width)
+		if (texture == null || texture.IsDisposed || (!capturedScene && !fallbackReady)) return true;
+		Rectangle screenSample = capturedScene ? SampleBounds(point, width, height) : fallbackScreenSample;
+		Rectangle sample = capturedScene ? ToTexture(screenSample, width, height, texture.Width, texture.Height)
 			: new Rectangle(0, 0, texture.Width, texture.Height);
 		var batch = Main.spriteBatch;
 		batch.End();
 		batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
 		try {
-			batch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(lens.X - 3, lens.Y - 3, lens.Width + 6, lens.Height + 6), Color.Black);
+			batch.Draw(TextureAssets.MagicPixel.Value, frame, Color.Black);
 			batch.Draw(texture, lens, sample, Color.White);
-			DrawAimMarker(batch, point, Math.Min(width / 1280f, height / 720f) * .5f, lens,
-				capturedScene ? sample : source);
+			DrawAimMarker(batch, point, Math.Min(width / 1280f, height / 720f) * .5f, lens, screenSample);
 		}
 		finally {
 			batch.End();

@@ -20,7 +20,28 @@ public partial class MobileInventorySystem
 	private static List<InfoDisplay> ActiveInfoDisplays() => InfoDisplaysField?.GetValue(null) is IEnumerable<InfoDisplay> displays
 		? displays.Where(InfoDisplayLoader.Active).ToList() : new();
 
-	internal static bool HasVisibleWorldInfo => ActiveInfoDisplays().Any(info => (uint)info.Type < Main.LocalPlayer.hideInfo.Length && !Main.LocalPlayer.hideInfo[info.Type]);
+	private Player worldInfoPlayer;
+	private ulong worldInfoTick;
+	private int worldInfoCount;
+
+	internal static bool HasVisibleWorldInfo => VisibleWorldInfoCount > 0;
+	internal static int VisibleWorldInfoCount => Instance.CountVisibleWorldInfo();
+
+	private int CountVisibleWorldInfo()
+	{
+		var player = Main.LocalPlayer;
+		if (player?.hideInfo is not { } hidden) return 0;
+		ulong tick = Main.GameUpdateCount;
+		if (worldInfoPlayer == player && worldInfoTick == tick) return worldInfoCount;
+		int count = 0;
+		if (InfoDisplaysField?.GetValue(null) is IEnumerable<InfoDisplay> displays) {
+			foreach (var info in displays)
+				if ((uint)info.Type < hidden.Length && !hidden[info.Type] && InfoDisplayLoader.Active(info)) count++;
+		}
+		worldInfoTick = tick;
+		worldInfoPlayer = player;
+		return worldInfoCount = count;
+	}
 
 	// Stepped corners keep the phone's rim crisp at different inventory scales.
 	private static void InfoPlate(Rectangle bounds, Color color, int corner)
@@ -108,7 +129,10 @@ public partial class MobileInventorySystem
 			InfoPlate(eye, off ? new Color(45, 43, 58) : new Color(36, 63, 71), edge);
 			InventoryGlyph(off ? "VisibilityOff" : "VisibilityOn", eye, Color.White, .85f);
 			Tooltip(r, info.DisplayName.Value + (off ? T("HiddenSuffix") : T("ShownSuffix")));
-			if (Click(r)) hidden[info.Type] = !off;
+			if (Click(r)) {
+				hidden[info.Type] = !off;
+				Instance.worldInfoPlayer = null;
+			}
 		}
 		if (active.Count == 0)
 			Text(T("InfoPhoneEmpty"), new Rectangle(left, top + pitch, gridWidth, cell));

@@ -62,7 +62,7 @@ class ControlPropertiesActivity : ComponentActivity() {
                     Column(Modifier.fillMaxSize().padding(14.dp)) {
                         Text(ui.t("更多属性"), style = MaterialTheme.typography.titleMedium)
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ControlProperties(ui, control, bounds, aspect, customSizeRatio(control, controlScale, uiScale), grouped = hotbar != null, modKeys = snapshot.optJSONArray("modKeys").storeStrings()) { control = it }
+                            ControlProperties(ui, control, bounds, aspect, customSizeRatio(control, controlScale, uiScale) * minOf(1f, aspect * 9f / 16f), grouped = hotbar != null, modKeys = snapshot.optJSONArray("modKeys").storeStrings()) { control = it }
                             hotbar?.let { placement ->
                                 HorizontalDivider()
                                 Text(ui.t("快捷栏"))

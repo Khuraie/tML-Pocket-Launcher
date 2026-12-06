@@ -34,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import android.content.Context
 import app.com.tmlpocket.R
+import app.com.tmlpocket.feature.releases.ReleaseOrder
+import androidx.compose.foundation.lazy.rememberLazyListState
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
@@ -326,7 +328,7 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
     val prefs = LocalContext.current.getSharedPreferences("launcher-catalog", Context.MODE_PRIVATE)
     var source by rememberSaveable { mutableStateOf(prefs.getString("source", "auto") ?: "auto") }
     var resolved by remember(source) { mutableStateOf(source) }
-    var channel by rememberSaveable { mutableStateOf("all") }
+    var channel by rememberSaveable { mutableStateOf("stable") }
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf("latest") }
     var page by remember(source) { mutableIntStateOf(1) }
@@ -355,15 +357,21 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
         catch (e: Exception) { error = e.localizedMessage.orEmpty() }
         finally { loading = false }
     }
-    val filtered = entries.filter { entry ->
-        val matches = channel == "all" || (channel == "preview") == entry.optBoolean("preview")
-        matches && (entry.optString("tag") + " " + entry.optString("name")).contains(query.trim(), true)
+    val index = releaseIndex()
+    val order = remember(entries, index) {
+        entries.associateWith { entry ->
+            val tag = entry.optString("tag")
+            val indexedDate = index.optJSONObject(tag.trimStart('v', 'V'))?.optString("published").orEmpty()
+            ReleaseOrder(tag, entry.optString("publishedAt"), indexedDate)
+        }
     }
-    val visible = when (sort) {
-        "oldest" -> filtered.reversed()
-        "name" -> filtered.sortedWith(compareByDescending<JSONObject> { it.optString("tag").trimStart('v').split('.').joinToString(".") { part -> part.padStart(8, '0') } })
-        else -> filtered
+    val visible = remember(order, channel, query, sort) {
+        entries.filter { entry ->
+            val matches = channel == "all" || (channel == "preview") == entry.optBoolean("preview")
+            matches && (entry.optString("tag") + " " + entry.optString("name")).contains(query.trim(), true)
+        }.sortedWith { a, b -> order.getValue(a).compare(order.getValue(b), sort) }
     }
+    val listState = rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
         LauncherPanel(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -397,7 +405,12 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
                         modifier = Modifier.weight(.62f).height(34.dp), compact = true,
                         textColor = when (id) { "stable" -> stableInk; "preview" -> previewInk; else -> null })
                 }
-                StoreSelect(ui.t("排序方式"), sort, listOf("latest" to ui.t("发行较新优先"), "oldest" to ui.t("发行较早优先"), "name" to ui.t("版本号")), Modifier.weight(1.8f)) { sort = it }
+                StoreSelect(ui.t("排序方式"), sort, listOf("latest" to ui.t("发行较新优先"), "oldest" to ui.t("发行较早优先"), "name" to ui.t("版本号")), Modifier.weight(1.8f)) {
+                    if (sort != it) {
+                        sort = it
+                        listState.requestScrollToItem(0)
+                    }
+                }
                 StoreSelect(ui.t("版本来源"), source, listOf("auto" to ui.t("按地区自动"), "gitee" to "Gitee", "github" to "GitHub"), Modifier.weight(1.8f)) {
                     source = it
                     prefs.edit().putString("source", it).apply()
@@ -411,7 +424,7 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
             }
         }
         CatalogFold(expanded) {
-            LibraryList {
+            LibraryList(state = listState) {
                 item {
                     if (pinned) Text(ui.t("在线版本目录暂不可用，可下载以下兼容版本或导入 ZIP。"))
                     if (loading) CatalogLoading(ui.t("正在读取官方版本…"))
@@ -432,6 +445,7 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
                         withStyle(SpanStyle(color = if (preview) previewInk else stableInk)) {
                             append(ui.t(if (preview) "预览版" else "稳定版"))
                         }
+                        order.getValue(release).published?.let { append(" · ${it.toString().substringBefore('T')}") }
                         append(" · $provider")
                         if (size > 0) append(" · ${librarySize(size)}")
                         if (tag.trimStart('v') == ui.state.libraryString("tml").trimStart('v')) append(" · ${ui.t("当前版本")}")

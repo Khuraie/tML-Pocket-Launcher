@@ -67,8 +67,12 @@ internal static class MobileSettingsCatalog
 		void Slider(string key, Func<float> get, Action<float> set, float min, float max, bool mod = false, bool percent = true) => items.Add(new MobileSetting {
 			LabelText = () => Text(key), Kind = MobileSettingKind.Slider, Read = get, Write = set, Min = min, Max = max,
 			Display = () => percent ? $"{get() * 100:0}%" : $"{get():0}", ModSetting = mod });
-		void ControlSizeSlider() => Slider("ControlSize", () => c.ControlScale, v => c.ControlScale = MathF.Round(v * 20) / 20,
-			MobileJoystickConfig.MinControlScale, MobileJoystickConfig.MaxControlScale, true);
+		void ControlSizeSlider() {
+			float unit = c.IsDefaultLayoutPack ? c.MaxControlScale : 1f;
+			float steps = c.IsDefaultLayoutPack ? 100f : 20f;
+			Slider("ControlSize", () => c.ControlScale / unit, v => c.ControlScale = MathF.Round(v * steps) / steps * unit,
+				MobileJoystickConfig.MinControlScale / unit, c.MaxControlScale / unit, true);
+		}
 		void Choice(string key, Func<string[]> choices, Func<int> get, Action<int> set) => items.Add(new MobileSetting {
 			LabelText = () => Text(key), Kind = MobileSettingKind.Choice, ChoiceTexts = choices,
 			Read = () => get(), Write = v => set((int)v) });
@@ -97,7 +101,8 @@ internal static class MobileSettingsCatalog
 					() => Array.FindIndex(GameLanguages, name => GameCulture.FromCultureName(name).IsActive),
 					v => displayChange(() => LanguageManager.Instance.SetLanguage(GameCulture.FromCultureName(GameLanguages[v]))));
 				if (includeInterfaceLayoutEditor) Action("InterfaceLayoutEditor", MobileMenuSystem.OpenInterfaceLayoutEditor);
-				Slider("UIScale", () => Main.UIScaleWanted, v => Main.UIScale = MathF.Round(v * 100f) / 100f, .5f, 2f);
+				Slider("UIScale", () => MobileUiScale.SliderValue, v => Main.UIScale = MobileUiScale.Preference(MathF.Round(v * 100f) / 100f),
+					MobileUiScale.Minimum, MobileUiScale.Maximum);
 				Slider("UIFontSize", () => c.UIFontScale, v => c.UIFontScale = v, .9f, 1.4f, true);
 				Slider("GameZoom", () => Main.GameZoomTarget, v => Main.GameZoomTarget = v, 1f, 2f);
 				Slider("MinimapScale", () => Main.MapScale, v => Main.MapScale = v, .5f, 1f);

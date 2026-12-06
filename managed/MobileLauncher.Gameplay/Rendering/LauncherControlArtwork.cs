@@ -83,7 +83,8 @@ internal static class LauncherControlArtwork
 	{
 		if (control.Kind != MobileCustomControlKind.Button) return false;
 		if (action == MobileControlAction.ModKeybind) return !control.HideModKeybindLabel;
-		if (image) return false;
+		if (image || action is MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot
+			|| LauncherControlBindings.WheelAction(control.Launcher?.String("keycode")) != null) return false;
 		var style = control.Launcher ?? control.Appearance;
 		if (style == null || style.GameArtwork) return action == MobileControlAction.KeyboardKey;
 		if (control.Launcher != null)
@@ -101,6 +102,7 @@ internal static class LauncherControlArtwork
 		if (style.Type == "radialmenu" && button.Launcher != null) return false;
 		var control = button.CustomControl;
 		var action = style.Type == "radialmenu" ? MobileControlAction.RadialMenu : control?.Action ?? button.Action;
+		if (button.Launcher != null && style.Type == "button") action = LauncherControlBindings.WheelAction(style.String("keycode")) ?? action;
 		if (action == MobileControlAction.LauncherControl && style.String("keycode").StartsWith("ACTION_", StringComparison.Ordinal)
 			&& Enum.TryParse(style.String("keycode")[7..], out MobileControlAction bound)) action = bound;
 		bool mod = MobileModKeybinds.ButtonKey(action, button.ModKeybind, button.Launcher) != null;
@@ -122,12 +124,18 @@ internal static class LauncherControlArtwork
 		}
 		try {
 			string texture = control?.TextureName ?? button.TextureName;
+			if (string.IsNullOrEmpty(texture) && action is (MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot))
+				texture = style.String("nativeTexture");
 			if (!style.Flag("paintOverTexture") && !MobileControlArtwork.ShowLockedTarget(action) && CustomControlTextures.Draw(batch, button.CustomTexture,
 				center, new Vector2(radius * 2), TextureTint(style, color))) return true;
 			if (style.GameSurface) {
 				var tint = ArtworkTint(style, color);
 				if (mod || keyboard) NativeControlTheme.Legacy(batch, string.IsNullOrEmpty(texture) ? "ItemButtonFrame" : texture, center, radius * 2, tint);
-				else MobileControlArtwork.DrawButton(batch, action, center, radius, tint, textureName: texture, highlighted: pressed && tint == Color.White);
+				else {
+					var bounds = transform ? new Rectangle((int)-radius, (int)-radius, (int)(radius * 2), (int)(radius * 2)) : button.Bounds;
+					if (!MobileHudArtwork.DrawToolbar(batch, action, texture, bounds, tint, pressed))
+						MobileControlArtwork.DrawButton(batch, action, center, radius, tint, textureName: texture, highlighted: pressed && tint == Color.White);
+				}
 			} else {
 				DrawSurface(batch, style, center, radius, color, pressed);
 				if (action == MobileControlAction.QuickPotions) MobileControlArtwork.DrawPotionIcons(batch, center, radius, color);
@@ -182,6 +190,8 @@ internal static class LauncherControlArtwork
 				goto case MobileControlAction.Grapple;
 			case MobileControlAction.Grapple:
 			case MobileControlAction.TargetLockToggle when MobileJoystickInput.TargetLockEnabled:
+			case MobileControlAction.PreviousHotbarSlot:
+			case MobileControlAction.NextHotbarSlot:
 			case MobileControlAction.MouseMiddle:
 			case MobileControlAction.MouseLeftAndRight:
 				MobileControlArtwork.DrawActionIcon(batch, button.Action, center, radius * 1.35f, color);
@@ -268,6 +278,7 @@ internal static class LauncherControlArtwork
 	internal static void Draw(SpriteBatch batch, MobileControlButton button, Color color, bool selected = false, bool hideLabel = false)
 	{
 		MobileLauncherControl data = button.Launcher;
+		var wheelAction = data.Type == "button" ? LauncherControlBindings.WheelAction(data.String("keycode")) : null;
 		bool mouseBinding = data.Type == "button" && data.String("keycode") is "ACTION_MouseMiddle" or "ACTION_MouseLeftAndRight" or "MOUSE_MIDDLE";
 		bool held = MobileJoystickInput.LauncherHeld(button.Id)
 			|| mouseBinding && button.Action != MobileControlAction.LauncherControl && MobileJoystickInput.IsActionDown(button.Action);
@@ -288,6 +299,14 @@ internal static class LauncherControlArtwork
 			Sprite(batch, SurfaceFor(data, dimensions, pressed: held || toggled).Texture, center, dimensions, rotation, color);
 		if (showLockedTarget)
 			MobileControlArtwork.DrawActionIcon(batch, MobileControlAction.TargetLockToggle, center, Math.Min(dimensions.X, dimensions.Y) * .675f, color);
+		else if (!custom && wheelAction.HasValue) {
+			string texture = data.String("nativeTexture");
+			float size = Math.Min(dimensions.X, dimensions.Y);
+			var entry = DefaultControlTextures.FindTexture(texture);
+			bool drawn = entry != null && DefaultControlTextures.TryDraw(batch, texture, center, size, color);
+			if (!drawn || entry.Category == "surface")
+				MobileControlArtwork.DrawActionIcon(batch, wheelAction.Value, center, size * .675f, color);
+		}
 		else if (!custom && mouseBinding) {
 			var action = data.String("keycode") == "ACTION_MouseLeftAndRight" ? MobileControlAction.MouseLeftAndRight : MobileControlAction.MouseMiddle;
 			MobileControlArtwork.DrawActionIcon(batch, action, center, Math.Min(dimensions.X, dimensions.Y) * .72f, color);
@@ -339,7 +358,7 @@ internal static class LauncherControlArtwork
 				}
 			}
 		}
-		string text = data.Type == "button" && !mouseBinding && !showLockedTarget ? data.String("name") : "";
+		string text = data.Type == "button" && !mouseBinding && !wheelAction.HasValue && !showLockedTarget ? data.String("name") : "";
 		if (!hideLabel && !custom && !string.IsNullOrWhiteSpace(text))
 			Label(batch, text, center, dimensions * .8f, RalControlStyle.Paint(ColorValue(data.Data, "textColor", 0xFFFFFFFF), data.Number("textOpacity", .9f)) * (color.A / 255f));
 	}

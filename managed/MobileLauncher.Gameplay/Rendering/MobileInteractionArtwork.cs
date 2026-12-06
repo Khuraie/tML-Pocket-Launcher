@@ -23,7 +23,7 @@ internal static class MobileInteractionArtwork
 		if (TargetNpc() is NPC npc) return DrawNpc(batch, npc, center, size, color);
 		Item item = TargetItem();
 		if (item == null) return false;
-		MobileJoystickSystem.DrawItemIcon(batch, item, center, size, color);
+		MobileJoystickSystem.DrawButtonItemIcon(batch, item, center, size, color);
 		return true;
 	}
 

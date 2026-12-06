@@ -1,19 +1,19 @@
 {
   "Configs": {
     "MobileJoystickConfig": {
-      "DisplayName": "Настройки Мобильного Джойстика",
+      "DisplayName": "Настройки мобильного джойстика",
       "Headers": {
         "General": "Основное",
-        "Layout": "Расстановка Управления",
-        "Touch": "Касания",
+        "Layout": "Раскладка управления",
+        "Touch": "Сенсорный ввод",
         "Text": "Текст"
       },
       "EnableMobileControls": {
-        "Label": "Включить Мобильное Управление",
+        "Label": "Включить сенсорное управление",
         "Tooltip": ""
       },
       "UseMobileInventory": {
-        "Label": "Мобильный Инвентарь",
+        "Label": "Мобильный инвентарь",
         "Tooltip": "Использовать мобильные страницы инвентаря, создания предметов, экипировки, жилья и PvP. Специальные редакторы и дополнительные панели по-прежнему доступны."
       },
       "EnableTouchInput": {
@@ -21,7 +21,7 @@
         "Tooltip": ""
       },
       "EnableMouseFallback": {
-        "Label": "Нажимать на мобильные кнопки мышкой",
+        "Label": "Нажимать сенсорные кнопки мышью",
         "Tooltip": ""
       },
       "EnablePinchZoom": {
@@ -29,23 +29,23 @@
         "Tooltip": "Разведите два пальца на игровом экране, чтобы приблизить изображение, или сведите их, чтобы отдалить."
       },
       "HideGameControls": {
-        "Label": "Скрыть Управление",
-        "Tooltip": "Скрывает джойстики, хотбар и другие кнопки"
+        "Label": "Скрыть элементы управления",
+        "Tooltip": "Скрывает джойстики, хотбар и остальные сенсорные кнопки."
       },
       "AutoHideControlsForKeyboardMouse": {
         "Label": "Скрывать сенсорное управление при использовании клавиатуры и мыши",
         "Tooltip": "При использовании физической клавиатуры или мыши сенсорные кнопки скрываются, а интерфейс переключается на настольный. Коснитесь экрана, чтобы вернуть сенсорное управление."
       },
       "HotbarOrientation": {
-        "Label": "Ориентация Хотбара",
-        "Tooltip": "Выбор сделать хотбар вертикальный либо горизонтальный"
+        "Label": "Ориентация хотбара",
+        "Tooltip": "Расположите хотбар по вертикали или по горизонтали."
       },
       "JoystickUpJumps": {
-        "Label": "Джойстик Вверх Для Прыжка",
+        "Label": "Прыжок при движении левого стика вверх",
         "Tooltip": ""
       },
       "ShowTopButtons": {
-        "Label": "Показывать Верхние Кнопки",
+        "Label": "Показывать верхние кнопки",
         "Tooltip": ""
       },
       "ShowModHotkeyWheel": {
@@ -53,59 +53,59 @@
         "Tooltip": "Показывать колесо с четырьмя действиями модов (ярость, адреналин, рывок и телепортация), когда загружены моды с горячими клавишами."
       },
       "UseMobileMinimap": {
-        "Label": "Мобильная Миникарта",
-        "Tooltip": "Показ миникарты когда мобильное управление включено"
+        "Label": "Мобильная мини-карта",
+        "Tooltip": "Показывает мини-карту при включённом сенсорном управлении."
       },
       "ControlScale": {
-        "Label": "Размер Управления",
+        "Label": "Размер элементов управления",
         "Tooltip": ""
       },
       "Opacity": {
-        "Label": "Прозрачность",
+        "Label": "Непрозрачность",
         "Tooltip": ""
       },
       "EdgePadding": {
-        "Label": "Безопасный Отступ Влево/Вправо",
+        "Label": "Отступ от краёв экрана",
         "Tooltip": ""
       },
       "JoystickDeadzone": {
-        "Label": "Мёртвая Зона",
+        "Label": "Мёртвая зона джойстика",
         "Tooltip": ""
       },
       "AimDistance": {
-        "Label": "Дистанция Прицела",
+        "Label": "Дальность прицеливания",
         "Tooltip": ""
       },
       "LeftStickOffsetX": {
-        "Label": "Сдвиг Левого Стика По Оси X",
+        "Label": "Смещение левого стика по оси X",
         "Tooltip": ""
       },
       "LeftStickOffsetY": {
-        "Label": "Сдвиг Левого Стика По Оси Y",
+        "Label": "Смещение левого стика по оси Y",
         "Tooltip": ""
       },
       "RightStickOffsetX": {
-        "Label": "Сдвиг Правого Стика По Оси X",
+        "Label": "Смещение правого стика по оси X",
         "Tooltip": ""
       },
       "RightStickOffsetY": {
-        "Label": "Сдвиг Правого Стика По Оси Y",
+        "Label": "Смещение правого стика по оси Y",
         "Tooltip": ""
       },
       "ControlLayout": {
-        "Label": "Расстановка Управления",
+        "Label": "Раскладка управления",
         "Tooltip": ""
       },
       "ActiveCustomPresetIndex": {
-        "Label": "Включенный Кастомный Пресет",
+        "Label": "Активная пользовательская раскладка",
         "Tooltip": ""
       },
       "CustomPresets": {
-        "Label": "Кастомные Пресеты",
+        "Label": "Пользовательские раскладки",
         "Tooltip": ""
       },
       "QuickStackToNearbyChests": {
-        "Label": "Быстро Сложить В Ближайшие Сундуки",
+        "Label": "Быстро сложить в ближайшие сундуки",
         "Tooltip": ""
       },
       "UIFontScale": {
@@ -117,19 +117,19 @@
         "Tooltip": "Изменяет чувствительность курсора при перетаскивании стика прицеливания или колеса взаимодействия. Размер колеса сохраняется."
       },
       "CursorOpacity": {
-        "Label": "Прозрачность Курсора",
+        "Label": "Непрозрачность курсора",
         "Tooltip": "Настраивает видимость прицела и сетки точного наведения отдельно от прозрачности кнопок."
       },
       "InterfaceLayout": {
-        "Label": "Расстановка Интерфейса",
+        "Label": "Расположение элементов интерфейса",
         "Tooltip": ""
       },
       "AimReticleSize": {
-        "Label": "Размер Сетки Прицела",
+        "Label": "Размер прицельного кольца",
         "Tooltip": ""
       },
       "AimCrosshairSize": {
-        "Label": "Размер Прицела",
+        "Label": "Размер перекрестия",
         "Tooltip": ""
       }
     },
@@ -170,7 +170,7 @@
         "Tooltip": ""
       },
       "JoystickRole": {
-        "Label": "Роль Джойстика",
+        "Label": "Назначение джойстика",
         "Tooltip": ""
       },
       "Action": {
@@ -198,27 +198,27 @@
         "Tooltip": ""
       },
       "RadialActions": {
-        "Label": "Колесо Действий",
+        "Label": "Действия в секторах колеса",
         "Tooltip": ""
       },
       "RadialModKeybinds": {
         "Tooltip": "",
-        "Label": "Модовые Бинды Колеса Действий"
+        "Label": "Клавиши модов в секторах колеса"
       },
       "ModKeybind": {
         "Tooltip": "",
-        "Label": "Модовые Бинды"
+        "Label": "Клавиша мода"
       },
       "Launcher": {
         "Label": "Лаунчер",
         "Tooltip": ""
       },
       "KeyboardKey": {
-        "Label": "Кнопка Клавиатуры",
+        "Label": "Клавиша клавиатуры",
         "Tooltip": ""
       },
       "RadialKeyboardKeys": {
-        "Label": "Кнопки Клавиатуры У Колеса",
+        "Label": "Клавиши клавиатуры в секторах колеса",
         "Tooltip": ""
       }
     },
@@ -233,7 +233,7 @@
         "Tooltip": ""
       },
       "RadialMenu": {
-        "Label": "Меню Колеса Действий",
+        "Label": "Радиальное меню",
         "Tooltip": ""
       },
       "DPad": {
@@ -245,7 +245,7 @@
         "Tooltip": ""
       },
       "Mousewheel": {
-        "Label": "Колесо Мыши",
+        "Label": "Колесо мыши",
         "Tooltip": ""
       },
       "Text": {
@@ -283,7 +283,7 @@
         "Tooltip": ""
       },
       "Heal": {
-        "Label": "Хил",
+        "Label": "Лечение",
         "Tooltip": ""
       },
       "Mana": {
@@ -299,27 +299,27 @@
         "Tooltip": ""
       },
       "SmartInteract": {
-        "Label": "Умные Интеракции",
+        "Label": "Умное взаимодействие",
         "Tooltip": ""
       },
       "SmartCursor": {
-        "Label": "Умный Курсор",
+        "Label": "Умный курсор",
         "Tooltip": ""
       },
       "AimModeToggle": {
-        "Label": "Переключение Режима Прицела",
+        "Label": "Переключить режим прицеливания",
         "Tooltip": "Касание переключает левую и правую кнопки мыши. Двойное касание включает режим прицеливания. Коснитесь ещё раз, чтобы вернуть прежний режим."
       },
       "TargetLockToggle": {
-        "Label": "Переключение Фиксации На Цели",
+        "Label": "Переключить захват цели",
         "Tooltip": ""
       },
       "Interact": {
-        "Label": "Правая Кнопка Мыши",
+        "Label": "Правая кнопка мыши",
         "Tooltip": ""
       },
       "UseItem": {
-        "Label": "Использовать Предмет",
+        "Label": "Использовать предмет",
         "Tooltip": ""
       },
       "Inventory": {
@@ -331,7 +331,7 @@
         "Tooltip": ""
       },
       "MapStyle": {
-        "Label": "Стиль Карты",
+        "Label": "Вид карты",
         "Tooltip": ""
       },
       "Settings": {
@@ -343,11 +343,11 @@
         "Tooltip": ""
       },
       "ZoomIn": {
-        "Label": "Приблизить Камеру",
+        "Label": "Приблизить",
         "Tooltip": ""
       },
       "ZoomOut": {
-        "Label": "Отдалить Камеру",
+        "Label": "Отдалить",
         "Tooltip": ""
       },
       "Zoom": {
@@ -355,19 +355,19 @@
         "Tooltip": ""
       },
       "QuickPotions": {
-        "Label": "Быстрые Зелья",
+        "Label": "Быстрое использование зелий",
         "Tooltip": ""
       },
       "RadialMenu": {
-        "Label": "Меню  Колеса Действий",
+        "Label": "Радиальное меню",
         "Tooltip": ""
       },
       "Unbound": {
-        "Label": "Не Задано",
+        "Label": "Не назначено",
         "Tooltip": ""
       },
       "SwapUseInteract": {
-        "Label": "Замещение Блоков",
+        "Label": "Использовать предмет или взаимодействовать",
         "Tooltip": ""
       },
       "CycleUseProfile": {
@@ -379,28 +379,28 @@
         "Tooltip": ""
       },
       "AutoSelect": {
-        "Label": "Авто Выбор",
+        "Label": "Автовыбор",
         "Tooltip": ""
       },
       "Loadout1": {
-        "Label": "Снаряжение1",
+        "Label": "Комплект 1",
         "Tooltip": ""
       },
       "Loadout2": {
-        "Label": "Снаряжение2",
+        "Label": "Комплект 2",
         "Tooltip": ""
       },
       "Loadout3": {
-        "Label": "Снаряжение3",
+        "Label": "Комплект 3",
         "Tooltip": ""
       },
       "SwitchLoadout": {
-        "Label": "Поменять Снаряжение",
+        "Label": "Сменить комплект экипировки",
         "Tooltip": ""
       },
       "ModKeybind": {
         "Tooltip": "",
-        "Label": "Модовый Бинд"
+        "Label": "Клавиша мода"
       },
       "LauncherControl": {
         "Label": "Управление Лаунчера",
@@ -574,7 +574,7 @@
     "Buy": "Купить",
     "Cancel": "Отменить",
     "CancelSplit": "Отменить разделение",
-    "CharacterJourney": "Приключение",
+    "CharacterJourney": "Путешествие",
     "CharacterVoicesAreUnavailableInThisVersion": "Голоса персонажей недоступны в этой версии",
     "Chat": "Чат",
     "Chest": "Сундук",
@@ -619,7 +619,7 @@
     "Custom": "Кастомное",
     "CustomFirst": "Кастомное 1",
     "CustomMode": "Кастомный режим",
-    "CustomPresetName": "Кастомная {0}",
+    "CustomPresetName": "Пользовательская раскладка {0}",
     "MobileDefaultPresetTarget": "Стандартное мобильное управление (сохранить в набор {0})",
     "CycleUseProfile": "Сменить профиль использования",
     "Defaults": "Дефолты",
@@ -638,8 +638,8 @@
     "EnableMap": "Включить карту",
     "EnableQuickStackToNearbyChests": "Включить быструю раскладку по ближайшим сундукам",
     "Enabled": "Вкл",
-    "EnterAValidIPAddressOrHostName": "Введите корректный IP-адрес или имя сервера.",
-    "EnterYourName": "Введите имя…",
+    "EnterAValidIPAddressOrHostName": "Введите корректный IP-адрес или имя хоста.",
+    "EnterYourName": "Введите своё имя…",
     "Equip": "Экипировать",
     "Unequip": "Снять",
     "EquipmentVisibility": "Видимость экипировки",
@@ -665,7 +665,7 @@
     "Hair": "Причёска",
     "HairColor": "Цвет волос",
     "Hardcore": "Хардкор",
-    "HealthAndManaStyle": "Стиль индикаторов здоровья и маны",
+    "HealthAndManaStyle": "Вид индикаторов здоровья и маны",
     "HeatDistortion": "Тепловое искажение",
     "HiddenSuffix": " (скрыто)",
     "InfoPhoneEmpty": "Нет активных информационных приборов",
@@ -678,12 +678,12 @@
     "Hold": "Удерживать",
     "Host": "Создать сервер",
     "HostLaunchFailedSeeTheLog": "Не удалось запустить сервер. Подробности в журнале.",
-    "Hotbar": "Панель быстрого доступа",
-    "HotbarOrientation": "Ориентация панели быстрого доступа",
+    "Hotbar": "Хотбар",
+    "HotbarOrientation": "Ориентация хотбара",
     "MobileMinimap": "Мобильная мини-карта",
     "Horizontal": "Горизонтально",
     "Housing": "Жильё",
-    "HoverControl": "Управление зависанием",
+    "HoverControl": "Управление парением",
     "IPAddress": "IP-адрес:",
     "Interact": "Взаимодействовать",
     "Interface": "Интерфейс",
@@ -700,7 +700,7 @@
     "LayoutStackSplit": "Разделение стопки",
     "LayoutLife": "Здоровье",
     "LayoutMana": "Мана",
-    "LayoutBuffs": "Эффекты",
+    "LayoutBuffs": "Баффы",
     "LayoutChat": "Чат",
     "LayoutEmotes": "Эмоции",
     "LayoutMinimap": "Мини-карта",
@@ -711,7 +711,7 @@
     "LayoutTitleAchievements": "Достижения",
     "LayoutTitleWorkshop": "Мастерская",
     "LayoutTitleSettings": "Настройки",
-    "LayoutTitleCredits": "Авторы",
+    "LayoutTitleCredits": "Титры",
     "LayoutTitleExit": "Выход",
     "LayoutCharacterSelect": "Выбор персонажа",
     "LayoutWorldSelect": "Выбор мира",
@@ -750,7 +750,7 @@
     "PropertyVertex": "Vertex",
     "PropertyPngError": "PNG ≤ 256 × 256, 128 KiB",
     "MoreControlProperties": "Дополнительные свойства",
-    "InterfaceLayoutEditor": "Редактор интерфейса",
+    "InterfaceLayoutEditor": "Редактор макета интерфейса",
     "InvasionProgress": "Ход вторжения",
     "Inventory": "Инвентарь",
     "InventoryControls": "Управление инвентарём",
@@ -770,7 +770,7 @@
     "KeyBindings": "Назначение клавиш",
     "LabelSeparator": ": ",
     "Large": "Большой",
-    "LeftStickUpToJump": "Прыжок при отклонении левого стика вверх",
+    "LeftStickUpToJump": "Прыжок при движении левого стика вверх",
     "LightingMode": "Режим освещения",
     "Loadout1": "Комплект 1",
     "Loadout2": "Комплект 2",
@@ -841,7 +841,7 @@
     "InventoryPreviousPage": "Предыдущая страница",
     "InventoryNextPage": "Следующая страница",
     "InventorySplitInput": "Исходная стопка",
-    "InventorySplitOutput": "Разделить стопку",
+    "InventorySplitOutput": "Отделённая стопка",
     "InventoryElementTexture": "PNG элемента",
     "ResetInventoryElement": "Сбросить элемент",
     "ChooseInventoryPng": "Выбрать PNG",
@@ -992,7 +992,7 @@
     "Simple": "Простой",
     "Size": "Размер",
     "ModButtonName": "Имя",
-    "HideModKeybindLabel": "Скрыть текст кнопки",
+    "HideModKeybindLabel": "Скрыть подпись клавиши мода",
     "MoveEditorBar": "Переместить панель инструментов",
     "EditorBarSize": "Размер панели инструментов",
     "SizeLabel": "Размер:",

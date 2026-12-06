@@ -150,8 +150,9 @@ public partial class MobileInventorySystem
 		return bag.leftPage == 0 && (uint)bag.selectedSlot < 50 ? Main.LocalPlayer.inventory[bag.selectedSlot] : null;
 	}
 
-	private Rectangle DetailsBounds(float width, float height) => itemDetailsSource.HasValue
-		? layout.ItemDetails(recipeDetailsAnchor, width, height) : layout.RecipeDetails(recipeDetailsAnchor, width, height);
+	private Rectangle DetailsBounds(float width, float height) => renderingHotbarDetails
+		? layout.HotbarDetails(recipeDetailsAnchor, hotbarDetailsGroup, width, height)
+		: itemDetailsSource.HasValue ? layout.ItemDetails(recipeDetailsAnchor, width, height) : layout.RecipeDetails(recipeDetailsAnchor, width, height);
 
 	private void BuildItemDetails(Item item)
 	{
@@ -267,7 +268,8 @@ public partial class MobileInventorySystem
 
 		Item item = cachedDetailItem;
 		bool drawStaticItemName = cachedDetailStaticName;
-		float opacity = Math.Clamp((recipeDetailsExpires - InventoryUiTick) / 60f, 0, 1);
+		ulong now = InventoryUiTick;
+		float opacity = now >= recipeDetailsExpires ? 0f : Math.Min(1f, (recipeDetailsExpires - now) / 60f);
 		Main.HoverItem = item;
 		Main.hoverItemName = item.HoverName;
 		Main.rare = item.rare;

@@ -13,36 +13,17 @@ internal static class MobileControlAvoidance
 	internal static void Clear() => panels.Clear();
 
 	internal static bool Obscures(MobileControlButton button)
-	{
-		// The actual contact is checked against interactive panels separately.
-		// A panel near a button's rim should leave its exposed portion usable.
-		Rectangle bounds = Bounds(button);
-		foreach (var panel in panels) {
-			if (panel.HideOnButtonOverlap && Overlaps(button, panel.Bounds)) return true;
-			if (panel.Bounds.Contains(bounds) || panel.Bounds.Contains(button.Center.ToPoint())) return true;
-		}
-		return false;
-	}
+		=> Obscures(Bounds(button));
+
+	internal static bool Obscures(MobileControlStick stick)
+		=> Obscures(Bounds(stick.Center, new Vector2(stick.Radius)));
 
 	internal static bool Obscures(Rectangle bounds)
 	{
+		// Partial overlap leaves an exposed touch target. Input tests the actual
+		// contact against the mod panel before assigning a button or stick.
 		foreach (var panel in panels)
-			if (bounds.Intersects(panel.Bounds)) return true;
-		return false;
-	}
-
-	internal static bool Obscures(MobileControlStick stick)
-	{
-		// A panel touching the rim still leaves usable movement directions.
-		// New contacts on the panel itself are filtered at their actual position.
-		if (stick.Role == MobileJoystickRole.Move) {
-			Rectangle pad = Bounds(stick.Center, new Vector2(stick.Radius));
-			foreach (var panel in panels)
-				if (panel.Bounds.Contains(pad)) return true;
-			return false;
-		}
-		foreach (var panel in panels)
-			if (CircleOverlaps(stick.Center, stick.Radius, panel.Bounds)) return true;
+			if (panel.Bounds.Contains(bounds)) return true;
 		return false;
 	}
 

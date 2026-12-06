@@ -59,6 +59,11 @@ object GameRuntime {
             setEnvironment("COREHOST_TRACE", "1")
         }
         setEnvironment("TML_ANDROID", "1")
+        val metrics = context.resources.displayMetrics
+        val landscapeHeight = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1)
+        val verticalDpi = if (metrics.heightPixels <= metrics.widthPixels) metrics.ydpi else metrics.xdpi
+        val dpi = verticalDpi.takeIf { it.isFinite() && it > 0 } ?: metrics.densityDpi.toFloat()
+        setEnvironment("TML_SCREEN_HEIGHT_CM", (landscapeHeight * 2.54f / dpi).toString())
         setEnvironment("TML_SERVER_HOST", prepared.assemblyPath)
         setEnvironment("TML_SERVER_CRYPTO", File(prepared.runtimeRoot, runtime.cryptoLibrary).absolutePath)
         val patchRepository = PatchRepository(File(context.filesDir, "patches"))
@@ -378,8 +383,12 @@ object GameRuntime {
                 for (library in staged.backend.requiredLibraries) {
                     System.load(File(staged.libraryDirectory, library).absolutePath)
                 }
-                if (preferences.optString("vulkanDriver", "system") == "turnip" && TurnipDriver.enable(context)) {
-                    setEnvironment("TML_PERF_SWAPPY", "0")
+                if (preferences.optString("vulkanDriver", "system") == "turnip") {
+                    // Turnip reads TU_DEBUG during its first Vulkan instance, including the driver probe.
+                    // UBWC causes intermittent tiled frames with DXVK on Adreno 740.
+                    val options = System.getenv("TU_DEBUG").orEmpty().split(',').filter { it.isNotBlank() }
+                    setEnvironment("TU_DEBUG", (options + "noubwc").distinct().joinToString(","))
+                    if (TurnipDriver.enable(context)) setEnvironment("TML_PERF_SWAPPY", "0")
                 }
             }
             RendererLaunchEnvironment.forRenderer(staged).forEach { (name, value) ->

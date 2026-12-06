@@ -136,7 +136,8 @@ class TmlReleaseClient(
                         item.optBoolean("prerelease", false), url,
                         if (tag == TmlReleaseSource.DEFAULT_TAG) TmlReleaseSource.DEFAULT_SIZE else asset.optLong("size", -1),
                         if (tag == TmlReleaseSource.DEFAULT_TAG) TmlReleaseSource.DEFAULT_DIGEST
-                        else if (asset.isNull("digest")) null else asset.optString("digest").takeIf { it.isNotBlank() }
+                        else if (asset.isNull("digest")) null else asset.optString("digest").takeIf { it.isNotBlank() },
+                        publishedAt = if (item.isNull("published_at")) "" else item.optString("published_at"),
                     )
                     break
                 }

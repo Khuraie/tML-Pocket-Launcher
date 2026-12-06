@@ -71,7 +71,11 @@ public sealed class MobileControlsSession : IDisposable
     {
         // The touch patch asks for this sample even before mod content finishes loading.
         AppContext.SetData(TrackpadInputKey, (Func<(Vector2 Position, bool Pressed)?>)MobileTrackpad.Sample);
+        AppContext.SetData("MobileLauncher.MapRightClick", (Func<Vector2?>)MobileJoystickInput.ConsumeMapRightClick);
         hooks.Add(MobileItemDrawing.HookBatchBegin());
+        // Install before the first LoadSettings, ahead of mod and mobile UI initialization.
+        hooks.Add(new ILHook(typeof(Main).GetMethod("TryPickingDefaultUIScale", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static), MobileUiScale.PickDefault));
+        hooks.Add(new ILHook(typeof(Main).GetMethod("LoadSettings", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance), MobileUiScale.LoadPreference));
         Hook(typeof(ModContent), "Load", (LoadHook)AfterLoad, typeof(CancellationToken));
         Hook(typeof(ModLoader), "Unload", (UnloadHook)BeforeUnload);
         Hook(typeof(SystemLoader), "PostUpdateInput", (Action<Action>)PostInput);
@@ -238,6 +242,7 @@ public sealed class MobileControlsSession : IDisposable
     public void Dispose()
     {
         AppContext.SetData(TrackpadInputKey, null);
+        AppContext.SetData("MobileLauncher.MapRightClick", null);
         Stop();
         for (int index = hooks.Count - 1; index >= 0; index--) hooks[index].Dispose();
         hooks.Clear();

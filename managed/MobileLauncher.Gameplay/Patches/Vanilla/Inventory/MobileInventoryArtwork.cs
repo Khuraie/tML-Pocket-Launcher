@@ -89,8 +89,7 @@ public partial class MobileInventorySystem
 
 	internal static void DrawMobileHotbarBackground(SpriteBatch batch, Rectangle bounds, bool selected, Item item)
 	{
-		string material = selected ? item.favorited ? "SlotFavoriteSelected" : "SlotSelected"
-			: item.favorited ? "SlotFavorite" : item.IsAir ? "Slot" : "SlotOccupied";
+		string material = selected ? "SlotSelected" : item.IsAir ? "Slot" : "SlotOccupied";
 		Instance.DrawSurface(batch, bounds, material, selected ? Color.White : Color.White * .86f);
 	}
 

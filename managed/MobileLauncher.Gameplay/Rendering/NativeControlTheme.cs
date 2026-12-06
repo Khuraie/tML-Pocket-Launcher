@@ -41,7 +41,8 @@ internal static class NativeControlTheme
 			&& MobileJoystickInput.AimRightClickMode;
 		Item rightClickItem = showRightClickItem ? MobileJoystickInput.GetHeldItem() : null;
 		bool hasRightClickItem = rightClickItem is { IsAir: false };
-		if (!DefaultControlTextures.TryDrawDefault(batch, "JoystickPad", center, radius * 2f, color) && role == MobileJoystickRole.Move) {
+		bool analogStick = role is MobileJoystickRole.Move or MobileJoystickRole.Aim;
+		if (!DefaultControlTextures.TryDrawDefault(batch, "JoystickPad", center, radius * 2f, color) && analogStick) {
 			DrawMask(batch, "Disc", center, radius * 2f, color * .28f);
 			Outline(batch, center, radius, 2f, color * .7f);
 		}
@@ -61,11 +62,11 @@ internal static class NativeControlTheme
 			pressed || selected ? Color.White * knobOpacity : color);
 		if (!customKnob && defaultKnob) customKnob = DefaultControlTextures.TryDrawDefault(batch, knobTexture, knob, radius,
 			pressed || selected ? Color.White * knobOpacity : color);
-		if (!customKnob && role == MobileJoystickRole.Move) DrawMask(batch, "Disc", knob, radius, color * .78f);
+		if (!customKnob && analogStick) DrawMask(batch, "Disc", knob, radius, color * .78f);
 		if (role == MobileJoystickRole.Aim) {
-			if (hasRightClickItem) MobileJoystickSystem.DrawItemIcon(batch, rightClickItem, knob, radius * .65f, color);
+			if (hasRightClickItem) MobileJoystickSystem.DrawButtonItemIcon(batch, rightClickItem, knob, radius * .65f, color);
 			if (MobileJoystickInput.AimAndUseMode && defaultKnob)
-				MobileJoystickSystem.DrawItemIcon(batch, itemOverride ?? MobileJoystickInput.GetHeldItem(), knob, radius * .65f, color);
+				MobileJoystickSystem.DrawButtonItemIcon(batch, itemOverride ?? MobileJoystickInput.GetHeldItem(), knob, radius * .65f, color);
 		}
 	}
 
@@ -86,7 +87,7 @@ internal static class NativeControlTheme
 			Color idle = RalControlStyle.Dark(background ?? new Color(68, 68, 68)) ? RalControlStyle.Knob : new Color(204, 204, 204);
 			DrawMask(batch, "Disc", knob, radius * knobRatio * 2, RalControlStyle.Paint(pressed ? RalControlStyle.PressedKnob : idle, knobOpacity * alpha));
 			Outline(batch, knob, radius * knobRatio * .8f, 1, Color.White * (knobOpacity * .4f * alpha));
-			MobileJoystickSystem.DrawItemIcon(batch, knobItem, knob, radius * knobRatio * 1.4f, color);
+			MobileJoystickSystem.DrawButtonItemIcon(batch, knobItem, knob, radius * knobRatio * 1.4f, color);
 		}
 	}
 	private static void Outline(SpriteBatch batch, Vector2 center, float radius, float width, Color color)

@@ -103,7 +103,7 @@ public partial class MobileInventorySystem
 		bool padDown = MobileTrackpad.Enabled && MobileTrackpad.ReadPointer(ref padPosition);
 		bool padStart = padDown && !trackpadWasDown;
 		trackpadWasDown = padDown;
-		if (!CanUseOutsideBag || player.dead || player.noItems || player.CCed
+		if (MobileJoystickInput.AimStickHeld || !CanUseOutsideBag || player.dead || player.noItems || player.CCed
 			|| worldUseFinger >= 0 && !WorldItemStillSelected(player)) { ClearWorldUse(); return; }
 		if (MobileTrackpad.Enabled) {
 			if (padDown && Accept(TrackpadWorldContact, padPosition, padStart)) return;

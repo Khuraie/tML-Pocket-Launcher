@@ -72,8 +72,9 @@ internal suspend fun LauncherUi.libraryCall(block: suspend () -> Unit) {
 }
 
 @Composable
-internal fun LibraryList(content: LazyListScope.() -> Unit) {
+internal fun LibraryList(state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(), content: LazyListScope.() -> Unit) {
     LazyColumn(
+        state = state,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),

@@ -38,7 +38,6 @@ internal static partial class MobileWorldInteraction
 		// Vanilla resolves right-click before ItemCheck and may already have armed an alternate use.
 		if (player.altFunctionUse == 0) player.controlUseItem = false;
 	}
-	private static double toolPressStart;
 	private static long nextRightRepeat;
 	private static bool RepeatRightPress(bool held, bool initial)
 	{
@@ -52,8 +51,7 @@ internal static partial class MobileWorldInteraction
 	internal static bool DirectUseHeld => OwnsWorldPress && directToolPress;
 	internal static bool PrecisionHeld => DirectUseHeld && IsPrecisionItem(Main.LocalPlayer.HeldItem);
 	internal static Vector2 PrecisionPosition => target;
-	internal static bool ShowMagnifier => PrecisionHeld && MobilePrecisionMagnifier.IsLongPress(toolPressStart,
-		System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+	internal static bool ShowMagnifier => PrecisionHeld;
 	internal static bool IsWorldChest(Point tile)
 	{
 		if (!WorldGen.InWorld(tile.X, tile.Y, 10)) return false;
@@ -107,6 +105,12 @@ internal static partial class MobileWorldInteraction
 
 		bool aimOnly = MobileJoystickInput.AimOnlyWorld;
 		bool npcPanel = Main.LocalPlayer.talkNPC >= 0;
+		bool stickHeld = MobileJoystickInput.AimStickHeld;
+		if (stickHeld) {
+			// Revoke an earlier world press before it can write the pointer or dispatch a tile click.
+			contactId = machineFinger = NoContact;
+			tilePending = rightOnlyContact = worldAltUse = directToolPress = suppressTouchMouseTail = false;
+		}
 		machinePressHandled = !aimOnly && !npcPanel && UpdateBatteryMachinePress();
 		if (npcPanel) {
 			contactId = machineFinger = NoContact;
@@ -116,10 +120,10 @@ internal static partial class MobileWorldInteraction
 			machineFinger = contactId = NoContact;
 			tilePending = directToolPress = rightOnlyContact = worldAltUse = false;
 			bool heldAimFinger = false;
-			// Stick deltas are applied first. An accepted world drag owns the final aim until it ends.
+			// Track the scene finger across the overlap so aim-only dragging resumes on stick release.
 			if (aimOnlyFinger != NoContact) foreach (var touch in MobileJoystickInput.ActiveContacts) {
 				if (touch.Id != aimOnlyFinger || touch.IsReleased) continue;
-				MobileJoystickInput.ParkAimOnlyCursor(touch.Position);
+				if (!stickHeld) MobileJoystickInput.ParkAimOnlyCursor(touch.Position);
 				heldAimFinger = true;
 				break;
 			}
@@ -129,7 +133,7 @@ internal static partial class MobileWorldInteraction
 					if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.ContactBelongsToControl(touch)
 						|| MobileInventorySystem.OwnsContact(touch.Id) || MobileInventorySystem.BlocksControl(touch.Position)
 						|| MobileChatSystem.BlocksControl(touch.Position) || OverUi(touch.Position)) continue;
-					MobileJoystickInput.ParkAimOnlyCursor(touch.Position);
+					if (!stickHeld) MobileJoystickInput.ParkAimOnlyCursor(touch.Position);
 					aimOnlyFinger = touch.Id;
 					heldAimFinger = true;
 					break;
@@ -169,7 +173,7 @@ internal static partial class MobileWorldInteraction
 		if (!found) { contactId = NoContact; tilePending = rightOnlyContact = worldAltUse = directToolPress = false; }
 
 		bool startedContact = false;
-		if (!aimOnly && !mobileBag && !npcPanel && !MobileTrackpad.Enabled && contactId == NoContact) foreach (MobileTouchContact contact in MobileJoystickInput.ActiveContacts) {
+		if (!stickHeld && !aimOnly && !mobileBag && !npcPanel && !MobileTrackpad.Enabled && contactId == NoContact) foreach (MobileTouchContact contact in MobileJoystickInput.ActiveContacts) {
 			if (contact.State != TouchLocationState.Pressed || MobileJoystickInput.ContactBelongsToControl(contact)
 				|| contact.Position.X < 0 || contact.Position.Y < 0 || contact.Position.X >= PlayerInput.RealScreenWidth || contact.Position.Y >= PlayerInput.RealScreenHeight
 				|| MobileInventorySystem.OwnsContact(contact.Id) || MobileInventorySystem.BlocksControl(contact.Position) || OverUi(contact.Position)) continue;
@@ -192,7 +196,6 @@ internal static partial class MobileWorldInteraction
 			// still get their existing native right-click pass first.
 			directToolPress = empty && !rightOnlyContact;
 			directToolStarted = directToolPress;
-			toolPressStart = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 			break;
 		}
 
@@ -402,11 +405,9 @@ internal static partial class MobileWorldInteraction
 		// even when the next finger starts on an uncovered tile.
 		if (Main.playerInventory) {
 			if (MobileChatSystem.BlocksControl(point)) return true;
-			if (!MobileInventorySystem.MinimapVisible) return false;
 		}
 		else if (Main.blockMouse || Main.LocalPlayer.lastMouseInterface && !MobileJoystickInput.HasAnyControlTouch) return true;
-		return Main.mapStyle == 1 && MobileJoystickLayout.GetMinimapBounds(MobileJoystickConfig.Instance,
-			PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight).Contains(point.ToPoint());
+		return MobileMinimapSystem.TouchBounds().Contains(point.ToPoint());
 	}
 
 	internal static void HoverOverNpcs(On_Main.orig_HoverOverNPCs orig, Main main, Rectangle mouseRectangle)
