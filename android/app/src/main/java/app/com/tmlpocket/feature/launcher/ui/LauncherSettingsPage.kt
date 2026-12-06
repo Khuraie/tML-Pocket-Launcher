@@ -27,16 +27,22 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -251,34 +257,52 @@ private fun MemoryAllocationBlock(
         return
     }
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var liveTotalMiB by remember(totalRamMiB) { mutableStateOf(totalRamMiB.coerceAtLeast(1024)) }
     var liveAvailMiB by remember(initialAvailRamMiB) { mutableStateOf(initialAvailRamMiB.coerceAtLeast(0)) }
-    LaunchedEffect(context) {
-        val am = context.getSystemService(ActivityManager::class.java) ?: return@LaunchedEffect
-        val info = ActivityManager.MemoryInfo()
-        val mib = 1024L * 1024L
-        while (true) {
-            runCatching {
-                am.getMemoryInfo(info)
-                val t = (info.totalMem / mib).toInt()
-                if (t > 0) {
-                    liveTotalMiB = t
-                    liveAvailMiB = (info.availMem / mib).toInt().coerceIn(0, t)
+    LaunchedEffect(context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val am = context.getSystemService(ActivityManager::class.java) ?: return@repeatOnLifecycle
+            val info = ActivityManager.MemoryInfo()
+            val mib = 1024L * 1024L
+            while (true) {
+                val sample = withContext(Dispatchers.IO) {
+                    runCatching {
+                        am.getMemoryInfo(info)
+                        val t = (info.totalMem / mib).toInt()
+                        if (t > 0) t to (info.availMem / mib).toInt().coerceIn(0, t) else null
+                    }.getOrNull()
                 }
+                if (sample != null) {
+                    liveTotalMiB = sample.first
+                    liveAvailMiB = sample.second
+                }
+                delay(2000L)
             }
-            delay(2000L)
         }
     }
 
     val sliderMin = LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB
     val sliderMax = safeMaxHeapMiB.coerceAtLeast(sliderMin)
     val defaultMiB = (if (autoHeapMiB > 0) autoHeapMiB else (liveTotalMiB * 45) / 100).coerceIn(sliderMin, sliderMax)
-    var dragMiB by remember(savedHeapMiB) { mutableStateOf<Int?>(null) }
+    var dragMiB by remember { mutableStateOf<Int?>(null) }
+    var pendingMiB by remember { mutableStateOf<Int?>(null) }
     var showNumberDialog by rememberSaveable { mutableStateOf(false) }
     var inputText by rememberSaveable { mutableStateOf("") }
 
-    val isAuto = savedHeapMiB <= 0 && dragMiB == null
-    val effectiveMiB = (dragMiB ?: if (savedHeapMiB > 0) savedHeapMiB else defaultMiB).coerceIn(sliderMin, sliderMax)
+    LaunchedEffect(savedHeapMiB) {
+        if (pendingMiB == savedHeapMiB) pendingMiB = null
+    }
+    LaunchedEffect(pendingMiB) {
+        if (pendingMiB != null) {
+            delay(1500L)
+            pendingMiB = null
+        }
+    }
+
+    val displayedSaved = pendingMiB ?: savedHeapMiB
+    val isAuto = displayedSaved <= 0 && dragMiB == null
+    val effectiveMiB = (dragMiB ?: if (displayedSaved > 0) displayedSaved else defaultMiB).coerceIn(sliderMin, sliderMax)
     val liveUsedMiB = (liveTotalMiB - liveAvailMiB).coerceAtLeast(0)
     val usedPct = (liveUsedMiB.toFloat() / liveTotalMiB.coerceAtLeast(1)).coerceIn(0f, 1f)
     val allocPct = (effectiveMiB.toFloat() / liveTotalMiB.coerceAtLeast(1)).coerceIn(0f, (1f - usedPct).coerceAtLeast(0f))
@@ -289,6 +313,7 @@ private fun MemoryAllocationBlock(
     fun persist(nextMiB: Int) {
         val clean = if (nextMiB <= 0) 0 else nextMiB.coerceIn(sliderMin, sliderMax)
         dragMiB = null
+        pendingMiB = if (clean == savedHeapMiB) null else clean
         ui.save("managedHeapLimitMiB", clean)
     }
 
@@ -451,14 +476,23 @@ private fun MemoryAllocationBlock(
                 )
                 Row(
                     Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("${ui.t("已用")}: ${liveUsedMiB}MB / ${liveTotalMiB}MB", style = barTextStyle, maxLines = 1)
+                    Text(
+                        "${ui.t("已用")}: ${liveUsedMiB}MB / ${liveTotalMiB}MB",
+                        Modifier.weight(1f),
+                        style = barTextStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         "${ui.t(if (isAuto) "自动分配" else "已分配")}: ${effectiveMiB}MB",
                         style = barTextStyle,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
