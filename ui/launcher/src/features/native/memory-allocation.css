@@ -129,6 +129,12 @@
   color: #f8fafc;
 }
 
+.memory-alloc-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .memory-alloc-warn {
   margin: 0;
   font-size: 0.78rem;

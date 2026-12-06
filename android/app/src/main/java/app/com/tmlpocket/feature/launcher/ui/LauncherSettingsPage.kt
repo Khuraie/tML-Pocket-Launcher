@@ -284,7 +284,11 @@ private fun MemoryAllocationBlock(
 
     val sliderMin = LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB
     val sliderMax = safeMaxHeapMiB.coerceAtLeast(sliderMin)
-    val defaultMiB = (if (autoHeapMiB > 0) autoHeapMiB else (liveTotalMiB * 45) / 100).coerceIn(sliderMin, sliderMax)
+    val fallbackDefaultMiB = (((liveTotalMiB * 45) / 100) / 1024 * 1024).coerceIn(sliderMin, sliderMax)
+    val defaultMiB = (if (autoHeapMiB > 0) autoHeapMiB else fallbackDefaultMiB).coerceIn(sliderMin, sliderMax)
+    val quickPresets = remember(sliderMin, sliderMax) {
+        (1..12).map { it * 1024 }.filter { it in sliderMin..sliderMax }
+    }
     var dragMiB by remember { mutableStateOf<Int?>(null) }
     var pendingMiB by remember { mutableStateOf<Int?>(null) }
     var showNumberDialog by rememberSaveable { mutableStateOf(false) }
@@ -497,6 +501,24 @@ private fun MemoryAllocationBlock(
                 }
             }
 
+            if (quickPresets.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LauncherButton(
+                        onClick = { persist(0) },
+                        selected = isAuto,
+                    ) { Text(ui.t("自动"), fontSize = 11.sp) }
+                    for (mib in quickPresets) {
+                        LauncherButton(
+                            onClick = { persist(mib) },
+                            selected = !isAuto && effectiveMiB == mib,
+                        ) { Text("${mib / 1024} GB", fontSize = 11.sp) }
+                    }
+                }
+            }
+
             if (overAvailable) {
                 Text(
                     ui.t("当前分配已超过设备可用内存，过高设置可能导致系统强制结束游戏进程。"),
@@ -516,7 +538,6 @@ private fun MemoryAllocationBlock(
     }
 
     if (showNumberDialog) {
-        val presetOptions = listOf(1024, 2048, 3072, 4096, 6144, 8192, 10240, 12288).filter { it in sliderMin..sliderMax }
         fun confirmInput() {
             val parsed = inputText.trim().toIntOrNull()
             if (parsed != null && parsed > 0) {
@@ -546,12 +567,12 @@ private fun MemoryAllocationBlock(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (presetOptions.isNotEmpty()) {
+                    if (quickPresets.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            for (mib in presetOptions) {
+                            for (mib in quickPresets) {
                                 LauncherButton(
                                     onClick = { inputText = mib.toString() },
                                     selected = inputText.toIntOrNull() == mib,
@@ -599,7 +620,7 @@ private fun recommendRamSettings(
         else -> if (heavyModCount >= 3 || enabledMods >= 25) "balanced" else "default"
     }
     val heapLimitMiB = if (is64Bit && totalRamMiB > 6656 && (heavyModCount >= 3 || enabledMods >= 25)) {
-        val target = (((totalRamMiB * 65L) / 100L) / 256L * 256L).toInt()
+        val target = (((totalRamMiB * 65L) / 100L) / 1024L * 1024L).toInt()
             .coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxHeapMiB)
         if (target > autoHeapMiB) target else 0
     } else 0

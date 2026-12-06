@@ -48,7 +48,7 @@ function recommendRamSettings(
   if (is64Bit && totalRamMiB > 6656 && (heavyModCount >= 3 || enabledMods >= 25)) {
     const target = Math.max(
       512,
-      Math.min(safeMaxHeapMiB, Math.floor(((totalRamMiB * 65) / 100) / 256) * 256),
+      Math.min(safeMaxHeapMiB, Math.floor(((totalRamMiB * 65) / 100) / 1024) * 1024),
     );
     heapLimitMiB = target > autoHeapMiB ? target : 0;
   }

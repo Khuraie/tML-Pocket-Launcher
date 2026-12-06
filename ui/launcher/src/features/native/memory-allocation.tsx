@@ -66,9 +66,14 @@ export function MemoryAllocationSetting() {
     Math.min(liveMem?.maxLimitMiB ?? nativeState?.deviceInfo?.safeMaxHeapLimitMiB ?? Math.max(1024, totalMiB - 1024), 12288),
   );
   const defaultLimitMiB = clamp(
-    liveMem?.defaultLimitMiB ?? nativeState?.deviceInfo?.autoHeapLimitMiB ?? Math.round(totalMiB * 0.45),
+    liveMem?.defaultLimitMiB ??
+      nativeState?.deviceInfo?.autoHeapLimitMiB ??
+      Math.max(MIN_LIMIT_MIB, Math.floor((totalMiB * 0.45) / 1024) * 1024),
     MIN_LIMIT_MIB,
     maxMiB,
+  );
+  const quickPresets = Array.from({ length: 12 }, (_, i) => (i + 1) * 1024).filter(
+    (mib) => mib >= MIN_LIMIT_MIB && mib <= maxMiB,
   );
 
   const savedLimit = nativeState?.preferences.managedHeapLimitMiB ?? 0;
@@ -189,6 +194,23 @@ export function MemoryAllocationSetting() {
           <span>{`${isAuto ? t('自动分配') : t('已分配')}: ${effectiveMiB}MB`}</span>
         </div>
       </div>
+
+      {quickPresets.length > 0 && (
+        <div className="memory-alloc-presets">
+          <Button variant={isAuto ? 'primary' : 'ghost'} onClick={() => persist(0)}>
+            {t('自动')}
+          </Button>
+          {quickPresets.map((mib) => (
+            <Button
+              key={mib}
+              variant={!isAuto && effectiveMiB === mib ? 'primary' : 'ghost'}
+              onClick={() => persist(mib)}
+            >
+              {`${mib / 1024} GB`}
+            </Button>
+          ))}
+        </div>
+      )}
 
       {overAvailable && (
         <p className="memory-alloc-warn">
