@@ -2891,5 +2891,8 @@
   "自定义配置": "Custom",
   "当前已关闭（使用原版游戏特效）。打开右上角开关或点击下方任意档位即可启用。": "Currently Off (using vanilla game effects). Flip the switch above or tap any preset below to turn it on.",
   "⚠ 检测到已启用性能优化模组（{mods}）。同时开启本项可能导致重复挂钩并降低帧率，建议关闭本项或停用冲突模组。": "⚠ Optimization mod detected ({mods}). Stacking it with Game Effects & Speed can lower FPS — turn one off if FPS drops.",
-  "已检测到性能优化模组（{mods}），保持关闭可避免重复优化冲突。": "Optimization mod detected ({mods}) — keeping this off avoids double-optimization conflicts."
+  "已检测到性能优化模组（{mods}），保持关闭可避免重复优化冲突。": "Optimization mod detected ({mods}) — keeping this off avoids double-optimization conflicts.",
+  "快速加载模组（实验）": "Fast Mod Load (Experimental)",
+  "启动时跳过全量模组预编译（JITModsAsync），改为游玩时按需编译，可显著缩短大型模组包的加载时间并降低启动发热。首次触发部分模组特效可能有短暂微卡顿；排查模组崩溃时请关闭。下次启动生效。": "Skips eager pre-JIT of all mod methods during startup (JITModsAsync) and compiles them on demand while playing. Greatly cuts load times and startup heat on heavy modpacks. First use of some mod items/bosses may briefly hitch; turn off when troubleshooting mod crashes. Applies on the next launch.",
+  "跳过启动时全量模组预编译，大幅缩短大型模组加载时间": "Skip eager mod pre-JIT on startup for much faster heavy modpack loading"
 }

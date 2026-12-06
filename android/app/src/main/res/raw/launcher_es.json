@@ -2885,5 +2885,8 @@
   "自定义配置": "Personalizado",
   "当前已关闭（使用原版游戏特效）。打开右上角开关或点击下方任意档位即可启用。": "Desactivado actualmente (efectos originales del juego). Activa el interruptor arriba o toca cualquier ajuste abajo para habilitarlo.",
   "⚠ 检测到已启用性能优化模组（{mods}）。同时开启本项可能导致重复挂钩并降低帧率，建议关闭本项或停用冲突模组。": "⚠ Mod de optimización detectado ({mods}). Usarlo junto con Efectos del juego puede bajar los FPS; desactiva uno si bajan los FPS.",
-  "已检测到性能优化模组（{mods}），保持关闭可避免重复优化冲突。": "Mod de optimización detectado ({mods}): mantener esto desactivado evita conflictos de doble optimización."
+  "已检测到性能优化模组（{mods}），保持关闭可避免重复优化冲突。": "Mod de optimización detectado ({mods}): mantener esto desactivado evita conflictos de doble optimización.",
+  "快速加载模组（实验）": "Carga rápida de mods (experimental)",
+  "启动时跳过全量模组预编译（JITModsAsync），改为游玩时按需编译，可显著缩短大型模组包的加载时间并降低启动发热。首次触发部分模组特效可能有短暂微卡顿；排查模组崩溃时请关闭。下次启动生效。": "Omite la precompilación JIT completa de mods al iniciar (JITModsAsync) y compila bajo demanda al jugar. Reduce mucho el tiempo de carga y el calor en modpacks grandes. El primer uso de algunos objetos o jefes puede causar un breve tirón; desactívalo al depurar fallos de mods. Se aplica en el próximo inicio.",
+  "跳过启动时全量模组预编译，大幅缩短大型模组加载时间": "Omite la precompilación JIT al iniciar para cargar modpacks grandes mucho más rápido"
 }

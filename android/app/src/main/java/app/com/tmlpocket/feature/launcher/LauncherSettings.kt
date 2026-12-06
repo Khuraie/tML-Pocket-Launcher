@@ -105,6 +105,7 @@ class LauncherSettings(private val context: Context) {
                 "customResolutionEnabled",
                 "adpfEnabled",
                 "swappyEnabled",
+                "fastModLoad",
                 "discordPresence",
                 "autoBackup" -> require(value is Boolean)
                 "glass" -> require(value is Number && value.toInt() in 25..50)
@@ -250,7 +251,7 @@ class LauncherSettings(private val context: Context) {
             "customResolutionEnabled", "customResolutionWidth", "customResolutionHeight",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "managedMemoryMode", "managedHeapLimitMiB",
-            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled",
+            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad",
             "launchArguments", "autoBackup", "controlTextureSource",
         )
     }
