@@ -161,7 +161,7 @@ internal class LauncherController(private val context: Context) {
             .put("is64Bit", android.os.Process.is64Bit())
             .put("totalRamMiB", totalBytes / (1024L * 1024L))
             .put("availableRamMiB", memInfo.availMem / (1024L * 1024L))
-            .put("autoHeapLimitMiB", GameRuntime.autoManagedHeapLimitMiB(totalBytes))
+            .put("autoHeapLimitMiB", GameRuntime.autoManagedHeapLimitMiB(totalBytes, memInfo.availMem))
             .put("safeMaxHeapLimitMiB", GameRuntime.safeMaxManagedHeapLimitMiB(totalBytes))
     }
 
@@ -171,7 +171,7 @@ internal class LauncherController(private val context: Context) {
         val totalMiB = (totalBytes / mib).toInt().coerceAtLeast(1024)
         val availableMiB = (memInfo.availMem / mib).toInt().coerceIn(0, totalMiB)
         val usedMiB = (totalMiB - availableMiB).coerceAtLeast(0)
-        val defaultLimitMiB = GameRuntime.autoManagedHeapLimitMiB(totalBytes)
+        val defaultLimitMiB = GameRuntime.autoManagedHeapLimitMiB(totalBytes, memInfo.availMem)
             .coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, LauncherSettings.MAX_MANAGED_HEAP_LIMIT_MIB)
         val maxLimitMiB = GameRuntime.safeMaxManagedHeapLimitMiB(totalBytes)
             .coerceAtLeast(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB)

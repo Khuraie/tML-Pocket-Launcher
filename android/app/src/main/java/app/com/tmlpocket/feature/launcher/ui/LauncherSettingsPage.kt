@@ -37,6 +37,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
+import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -284,8 +285,11 @@ private fun MemoryAllocationBlock(
 
     val sliderMin = LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB
     val sliderMax = safeMaxHeapMiB.coerceAtLeast(sliderMin)
-    val fallbackDefaultMiB = (((liveTotalMiB * 45) / 100) / 1024 * 1024).coerceIn(sliderMin, sliderMax)
-    val defaultMiB = (if (autoHeapMiB > 0) autoHeapMiB else fallbackDefaultMiB).coerceIn(sliderMin, sliderMax)
+    val liveAutoMiB = GameRuntime.autoManagedHeapLimitMiB(
+        liveTotalMiB.toLong() * 1024L * 1024L,
+        liveAvailMiB.toLong() * 1024L * 1024L,
+    )
+    val defaultMiB = (if (liveAutoMiB > 0) liveAutoMiB else autoHeapMiB).coerceIn(sliderMin, sliderMax)
     val quickPresets = remember(sliderMin, sliderMax) {
         (1..12).map { it * 1024 }.filter { it in sliderMin..sliderMax }
     }
@@ -329,26 +333,15 @@ private fun MemoryAllocationBlock(
             Modifier.fillMaxWidth().padding(horizontal = padH, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(ui.t(".NET 堆内存上限"), fontSize = 13.sp, lineHeight = 19.sp)
-                    Text(
-                        ui.t("调整 tModLoader 的 .NET 托管堆上限。原生纹理与 GPU 显存另行占用，游戏内总 RAM 会高于此值。下次启动生效。"),
-                        Modifier.padding(top = 4.dp),
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (!isAuto) {
-                    LauncherButton(onClick = { persist(0) }) {
-                        Text(ui.t("自动"), fontSize = 11.sp)
-                    }
-                }
+            Column(Modifier.fillMaxWidth()) {
+                Text(ui.t(".NET 堆内存上限"), fontSize = 13.sp, lineHeight = 19.sp)
+                Text(
+                    ui.t("调整 tModLoader 的 .NET 托管堆上限。原生纹理与 GPU 显存另行占用，游戏内总 RAM 会高于此值。下次启动生效。"),
+                    Modifier.padding(top = 4.dp),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             val stepperPill: @Composable () -> Unit = {

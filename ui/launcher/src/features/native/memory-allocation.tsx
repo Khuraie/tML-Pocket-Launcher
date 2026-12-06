@@ -65,13 +65,17 @@ export function MemoryAllocationSetting() {
     MIN_LIMIT_MIB + 256,
     Math.min(liveMem?.maxLimitMiB ?? nativeState?.deviceInfo?.safeMaxHeapLimitMiB ?? Math.max(1024, totalMiB - 1024), 12288),
   );
-  const defaultLimitMiB = clamp(
+  const rawDefaultMiB = Math.min(
     liveMem?.defaultLimitMiB ??
       nativeState?.deviceInfo?.autoHeapLimitMiB ??
-      Math.max(MIN_LIMIT_MIB, Math.floor((totalMiB * 0.45) / 1024) * 1024),
-    MIN_LIMIT_MIB,
-    maxMiB,
+      Math.round(totalMiB * 0.6),
+    availableMiB > 0 ? availableMiB : totalMiB,
   );
+  const snappedDefaultMiB =
+    rawDefaultMiB >= 2048
+      ? Math.floor(rawDefaultMiB / 1024) * 1024
+      : Math.max(MIN_LIMIT_MIB, Math.floor(rawDefaultMiB / 512) * 512);
+  const defaultLimitMiB = clamp(snappedDefaultMiB, MIN_LIMIT_MIB, maxMiB);
   const quickPresets = Array.from({ length: 12 }, (_, i) => (i + 1) * 1024).filter(
     (mib) => mib >= MIN_LIMIT_MIB && mib <= maxMiB,
   );

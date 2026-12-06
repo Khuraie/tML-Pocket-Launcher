@@ -175,18 +175,20 @@ object GameRuntime {
         }
     }
 
-    internal fun autoManagedHeapLimitMiB(totalMemBytes: Long): Int {
+    internal fun autoManagedHeapLimitMiB(totalMemBytes: Long, availMemBytes: Long = 0L): Int {
         if (totalMemBytes <= 0L) return 0
         val mib = 1024L * 1024L
         val gib = 1024L * mib
         // Marketed 4 GB / 6 GB phones report ~3.5-3.85 GiB / ~5.4-5.85 GiB in MemTotal.
         val fourGbClass = 3328L * mib
-        val rawMiB = if (totalMemBytes >= fourGbClass) {
+        val totalCapMiB = if (totalMemBytes >= fourGbClass) {
             (minOf(totalMemBytes * 60L / 100L, totalMemBytes - 2L * gib, 12L * gib).coerceAtLeast(1536L * mib) / mib).toInt()
         } else {
             ((totalMemBytes * 50L / 100L).coerceAtLeast(512L * mib) / mib).toInt()
         }
-        val capped = rawMiB.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxManagedHeapLimitMiB(totalMemBytes))
+        val availMiB = if (availMemBytes > 0L) (availMemBytes / mib).toInt() else Int.MAX_VALUE
+        val targetMiB = minOf(totalCapMiB, availMiB)
+        val capped = targetMiB.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxManagedHeapLimitMiB(totalMemBytes))
         return if (capped >= 2048) {
             (capped / 1024) * 1024
         } else {
@@ -221,7 +223,7 @@ object GameRuntime {
         val mib = 1024L * 1024L
         val fourGbClass = 3328L * mib
         val sixGbClass = 5120L * mib
-        val autoMiB = autoManagedHeapLimitMiB(totalMem)
+        val autoMiB = autoManagedHeapLimitMiB(totalMem, memInfo.availMem)
         val safeMaxMiB = safeMaxManagedHeapLimitMiB(totalMem)
         val effectiveMiB = if (requestedHeapLimitMiB > 0) {
             requestedHeapLimitMiB.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxMiB)
