@@ -509,6 +509,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     fun hideStartupStatus() {
+        app.com.tmlpocket.feature.renderers.TurnipDriver.markFirstFrame(this)
         crashSession?.let { GameCrashReports.firstFrame(this, it) }
         startupVisible = false
         removeStartupView()

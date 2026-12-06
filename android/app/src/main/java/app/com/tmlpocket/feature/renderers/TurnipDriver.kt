@@ -14,15 +14,17 @@ import java.io.IOException
 import java.util.concurrent.FutureTask
 
 object TurnipDriver {
+    private const val DRIVER_TAG = "turnip-51359de9"
+
     // The custom loader is currently enabled on 4 KiB page-size devices.
     val compatible: Boolean by lazy {
         Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a" &&
-            Os.sysconf(OsConstants._SC_PAGESIZE) == 4096L && run {
+            Os.sysconf(OsConstants._SC_PAGESIZE) == 4096L && runCatching {
                 // Leave SDL's render thread and Compose's EGL context untouched.
                 val probe = FutureTask { isAdreno() }
                 Thread(probe, "Turnip GPU check").start()
                 probe.get()
-            }
+            }.getOrDefault(false)
     }
 
     private fun isAdreno(): Boolean {
@@ -48,16 +50,32 @@ object TurnipDriver {
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
             if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
-            EGL14.eglTerminate(display)
+            // Never call eglTerminate on EGL_DEFAULT_DISPLAY: it is shared process-wide with HWUI/Compose.
             EGL14.eglReleaseThread()
         }
     }
 
     private external fun prepare(nativeDir: String, driverDir: String): Boolean
 
+    private fun pendingMarker(context: Context): File =
+        File(File(context.codeCacheDir, DRIVER_TAG), ".launch-pending")
+
+    fun markFirstFrame(context: Context) {
+        runCatching { pendingMarker(context).delete() }
+    }
+
+    fun clearCrashFallback(context: Context) {
+        runCatching { pendingMarker(context).delete() }
+    }
+
     fun enable(context: Context): Boolean {
         if (!compatible) return false
-        val dir = File(context.codeCacheDir, "turnip-51359de9")
+        val dir = File(context.codeCacheDir, DRIVER_TAG)
+        val pending = pendingMarker(context)
+        if (pending.isFile && runCatching { pending.readText().trim() == Build.FINGERPRINT }.getOrDefault(false)) {
+            Log.w("tMLPocketTurnip", "Turnip crashed before first frame on previous launch; falling back to system Vulkan")
+            return false
+        }
         val driver = File(dir, "libvulkan_freedreno.so")
         return try {
             if (!driver.isFile) {
@@ -71,7 +89,9 @@ object TurnipDriver {
                 } finally { tmp.delete() }
             }
             System.loadLibrary("tml_turnip")
-            prepare(context.applicationInfo.nativeLibraryDir + "/", dir.absolutePath + "/")
+            val ok = prepare(context.applicationInfo.nativeLibraryDir + "/", dir.absolutePath + "/")
+            if (ok) runCatching { pending.writeText(Build.FINGERPRINT) }
+            ok
         } catch (failure: LinkageError) {
             Log.w("tMLPocketTurnip", "Turnip loader unavailable", failure)
             false

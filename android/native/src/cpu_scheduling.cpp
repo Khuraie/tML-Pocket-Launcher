@@ -63,8 +63,17 @@ void mobile_launcher::configure_game_thread_scheduling() {
         return;
     }
     int lowest = INT_MAX;
+    int highest = 0;
     for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-        if (CPU_ISSET(cpu, &allowed) && scores[cpu] < lowest) lowest = scores[cpu];
+        if (!CPU_ISSET(cpu, &allowed)) continue;
+        if (scores[cpu] < lowest) lowest = scores[cpu];
+        if (scores[cpu] > highest) highest = scores[cpu];
+    }
+    // All-big SoCs (e.g. Snapdragon 8 Elite, Dimensity 9300/9400) have no slow LITTLE cluster;
+    // pinning above lowest would trap the game thread on just 1-2 prime cores and worsen heat/throttling.
+    if (highest > 0 && static_cast<long long>(lowest) * 100LL >= static_cast<long long>(highest) * 55LL) {
+        log_info("CPU scheduling: all-big topology detected; keeping system scheduling");
+        return;
     }
     // Include both big and prime cores on three-cluster devices.
     cpu_set_t performance;
