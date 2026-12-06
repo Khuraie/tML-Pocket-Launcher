@@ -284,6 +284,9 @@ class MainActivity : ComponentActivity() {
                 val result = runCatching { wallpaper.remove() }
                 runOnUiThread { respond(id, result) }
             }
+            "system.memoryInfo" -> {
+                respond(id, Result.success(controller.systemMemoryJson()))
+            }
             "system.childProcessLimit" -> {
                 val status = if (Build.VERSION.SDK_INT < 31) "unsupported" else {
                     when (runCatching { Settings.Global.getString(contentResolver, "settings_enable_monitor_phantom_procs") }.getOrNull()) {

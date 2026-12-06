@@ -2788,5 +2788,11 @@
   "Steam 无权下载资源库 {depot}：{detail}": "Steam denegó el acceso al depósito {depot} ({detail}).",
   "正在从 {source} 下载 {release}…": "Descargando {release} desde {source}…",
   "正在下载 {release} · {size}": "Descargando {release} · {size}",
-  "编译成功 · {detail}": "Compilación completada · {detail}"
+  "编译成功 · {detail}": "Compilación completada · {detail}",
+  "调整 tModLoader 的 .NET 托管堆上限。原生纹理与 GPU 显存另行占用，游戏内总 RAM 会高于此值。下次启动生效。": "Ajusta el límite del montón administrado de .NET para tModLoader. Las texturas nativas y la memoria GPU se asignan por separado, por lo que la RAM total en el juego será mayor. Se aplica en el próximo inicio.",
+  "自动": "Auto",
+  "已用": "Usado",
+  "已分配": "Asignado",
+  "自动分配": "Auto",
+  "当前分配已超过设备可用内存，过高设置可能导致系统强制结束游戏进程。": "La asignación supera la memoria disponible actual y puede hacer que el sistema cierre el juego."
 }

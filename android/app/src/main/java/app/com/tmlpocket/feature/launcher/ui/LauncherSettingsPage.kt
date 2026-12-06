@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -7,14 +8,24 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,6 +36,7 @@ import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -221,6 +233,319 @@ private data class RamRecommendation(
     val heapLimitMiB: Int,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemoryAllocationBlock(
+    ui: LauncherUi,
+    is64Bit: Boolean,
+    totalRamMiB: Int,
+    initialAvailRamMiB: Int,
+    autoHeapMiB: Int,
+    safeMaxHeapMiB: Int,
+    savedHeapMiB: Int,
+) {
+    if (!is64Bit) {
+        SettingsRow(ui, ".NET 堆内存上限") {
+            SettingsBadge(ui.t("仅 64 位支持"))
+        }
+        return
+    }
+    val context = LocalContext.current
+    var liveTotalMiB by remember(totalRamMiB) { mutableStateOf(totalRamMiB.coerceAtLeast(1024)) }
+    var liveAvailMiB by remember(initialAvailRamMiB) { mutableStateOf(initialAvailRamMiB.coerceAtLeast(0)) }
+    LaunchedEffect(context) {
+        val am = context.getSystemService(ActivityManager::class.java) ?: return@LaunchedEffect
+        val info = ActivityManager.MemoryInfo()
+        val mib = 1024L * 1024L
+        while (true) {
+            runCatching {
+                am.getMemoryInfo(info)
+                val t = (info.totalMem / mib).toInt()
+                if (t > 0) {
+                    liveTotalMiB = t
+                    liveAvailMiB = (info.availMem / mib).toInt().coerceIn(0, t)
+                }
+            }
+            delay(2000L)
+        }
+    }
+
+    val sliderMin = LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB
+    val sliderMax = safeMaxHeapMiB.coerceAtLeast(sliderMin)
+    val defaultMiB = (if (autoHeapMiB > 0) autoHeapMiB else (liveTotalMiB * 45) / 100).coerceIn(sliderMin, sliderMax)
+    var dragMiB by remember(savedHeapMiB) { mutableStateOf<Int?>(null) }
+    var showNumberDialog by rememberSaveable { mutableStateOf(false) }
+    var inputText by rememberSaveable { mutableStateOf("") }
+
+    val isAuto = savedHeapMiB <= 0 && dragMiB == null
+    val effectiveMiB = (dragMiB ?: if (savedHeapMiB > 0) savedHeapMiB else defaultMiB).coerceIn(sliderMin, sliderMax)
+    val liveUsedMiB = (liveTotalMiB - liveAvailMiB).coerceAtLeast(0)
+    val usedPct = (liveUsedMiB.toFloat() / liveTotalMiB.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val allocPct = (effectiveMiB.toFloat() / liveTotalMiB.coerceAtLeast(1)).coerceIn(0f, (1f - usedPct).coerceAtLeast(0f))
+    val restPct = (1f - usedPct - allocPct).coerceAtLeast(0f)
+    val overAvailable = liveAvailMiB > 0 && effectiveMiB > liveAvailMiB
+    val highWarning = !isAuto && liveTotalMiB > 0 && effectiveMiB > (liveTotalMiB * 65) / 100
+
+    fun persist(nextMiB: Int) {
+        val clean = if (nextMiB <= 0) 0 else nextMiB.coerceIn(sliderMin, sliderMax)
+        dragMiB = null
+        ui.save("managedHeapLimitMiB", clean)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val narrow = maxWidth <= 480.dp
+        val stackControls = maxWidth < 340.dp
+        val padH = if (narrow) 18.dp else 22.dp
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = padH, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(ui.t(".NET 堆内存上限"), fontSize = 13.sp, lineHeight = 19.sp)
+                    Text(
+                        ui.t("调整 tModLoader 的 .NET 托管堆上限。原生纹理与 GPU 显存另行占用，游戏内总 RAM 会高于此值。下次启动生效。"),
+                        Modifier.padding(top = 4.dp),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!isAuto) {
+                    LauncherButton(onClick = { persist(0) }) {
+                        Text(ui.t("自动"), fontSize = 11.sp)
+                    }
+                }
+            }
+
+            val stepperPill: @Composable () -> Unit = {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .clickable {
+                                    inputText = effectiveMiB.toString()
+                                    showNumberDialog = true
+                                }
+                                .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
+                        ) {
+                            Text(
+                                if (isAuto) "${ui.t("自动")} · ${effectiveMiB}MB" else "${effectiveMiB}MB",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(18.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant),
+                        )
+                        val canDec = effectiveMiB > sliderMin
+                        Box(
+                            Modifier
+                                .clickable(enabled = canDec) { persist(effectiveMiB - 1) }
+                                .padding(horizontal = 9.dp, vertical = 7.dp)
+                                .alpha(if (canDec) 1f else 0.35f),
+                        ) {
+                            Text("◀", fontSize = 11.sp)
+                        }
+                        Box(
+                            Modifier
+                                .width(1.dp)
+                                .height(18.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant),
+                        )
+                        val canInc = effectiveMiB < sliderMax
+                        Box(
+                            Modifier
+                                .clickable(enabled = canInc) { persist(effectiveMiB + 1) }
+                                .padding(horizontal = 9.dp, vertical = 7.dp)
+                                .alpha(if (canInc) 1f else 0.35f),
+                        ) {
+                            Text("▶", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+
+            if (sliderMax > sliderMin) {
+                if (stackControls) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Slider(
+                            value = effectiveMiB.toFloat(),
+                            onValueChange = { dragMiB = it.roundToInt().coerceIn(sliderMin, sliderMax) },
+                            onValueChangeFinished = { dragMiB?.let { persist(it) } },
+                            valueRange = sliderMin.toFloat()..sliderMax.toFloat(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { stepperPill() }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Slider(
+                            value = effectiveMiB.toFloat(),
+                            onValueChange = { dragMiB = it.roundToInt().coerceIn(sliderMin, sliderMax) },
+                            onValueChangeFinished = { dragMiB?.let { persist(it) } },
+                            valueRange = sliderMin.toFloat()..sliderMax.toFloat(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        stepperPill()
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { stepperPill() }
+            }
+
+            val barShape = RoundedCornerShape(6.dp)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .clip(barShape)
+                    .background(Color(0xFF232830))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), barShape),
+            ) {
+                Row(Modifier.fillMaxSize()) {
+                    if (usedPct > 0.0001f) {
+                        Box(
+                            Modifier
+                                .fillMaxHeight()
+                                .weight(usedPct)
+                                .background(Color(0xFF6B7280).copy(alpha = 0.85f)),
+                        )
+                    }
+                    if (allocPct > 0.0001f) {
+                        Box(
+                            Modifier
+                                .fillMaxHeight()
+                                .weight(allocPct)
+                                .background(
+                                    if (overAvailable) Color(0xFFD97706)
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+                                ),
+                        )
+                    }
+                    if (restPct > 0.0001f) {
+                        Spacer(Modifier.weight(restPct))
+                    }
+                }
+                val barTextStyle = TextStyle(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFF8FAFC),
+                    shadow = Shadow(color = Color(0x99000000), offset = Offset(0f, 1f), blurRadius = 2f),
+                )
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${ui.t("已用")}: ${liveUsedMiB}MB / ${liveTotalMiB}MB", style = barTextStyle, maxLines = 1)
+                    Text(
+                        "${ui.t(if (isAuto) "自动分配" else "已分配")}: ${effectiveMiB}MB",
+                        style = barTextStyle,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            if (overAvailable) {
+                Text(
+                    ui.t("当前分配已超过设备可用内存，过高设置可能导致系统强制结束游戏进程。"),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = Color(0xFFF59E0B),
+                )
+            } else if (highWarning) {
+                Text(
+                    ui.t("高于 65% 设备内存可能导致 Android 在无崩溃日志的情况下直接终止游戏。"),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+
+    if (showNumberDialog) {
+        val presetOptions = listOf(1024, 2048, 3072, 4096, 6144, 8192, 10240, 12288).filter { it in sliderMin..sliderMax }
+        fun confirmInput() {
+            val parsed = inputText.trim().toIntOrNull()
+            if (parsed != null && parsed > 0) {
+                persist(parsed.coerceIn(sliderMin, sliderMax))
+            }
+            showNumberDialog = false
+        }
+        LauncherAlertDialog(
+            onDismissRequest = { showNumberDialog = false },
+            title = { Text(ui.t(".NET 堆内存上限")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { raw -> inputText = raw.filter(Char::isDigit).take(5) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        suffix = { Text("MB") },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { confirmInput() }),
+                    )
+                    Text(
+                        "${sliderMin}MB – ${sliderMax}MB (${ui.t("默认")}: ${defaultMiB}MB)",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (presetOptions.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (mib in presetOptions) {
+                                LauncherButton(
+                                    onClick = { inputText = mib.toString() },
+                                    selected = inputText.toIntOrNull() == mib,
+                                ) { Text("${mib / 1024} GB", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingAction(ui, "自动") {
+                        persist(0)
+                        showNumberDialog = false
+                    }
+                    SettingAction(ui, "取消") { showNumberDialog = false }
+                }
+            },
+            confirmButton = {
+                LauncherButton(
+                    onClick = { confirmInput() },
+                    highlighted = true,
+                ) { Text(ui.t("确认")) }
+            },
+        )
+    }
+}
+
 private fun recommendRamSettings(
     totalRamMiB: Int,
     autoHeapMiB: Int,
@@ -297,8 +622,6 @@ private fun RuntimeSettings(ui: LauncherUi) {
     val recDetail = ui.t("建议：回收={gc} · 堆上限={heap}")
         .replace("{gc}", ui.t(memoryModeLabels[ramRec.memoryMode] ?: ramRec.memoryMode))
         .replace("{heap}", recHeapText)
-    var editHeapLimit by rememberSaveable { mutableStateOf(false) }
-    var draftHeapMiB by rememberSaveable { mutableStateOf(savedHeapMiB) }
     var editArgs by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("unknown") }
     LaunchedEffect(ui.state) { status = runCatching { ui.request("system.childProcessLimit").toString() }.getOrDefault("unknown") }
@@ -334,22 +657,15 @@ private fun RuntimeSettings(ui: LauncherUi) {
             }
         }
         Choice(ui,".NET 内存回收",currentMemoryMode,memoryModeLabels) { ui.save("managedMemoryMode",it) }
-        val heapDisplay = when {
-            !is64Bit -> ui.t("仅 64 位支持")
-            savedHeapMiB > 0 -> "${savedHeapMiB} MB (${formatMiB(savedHeapMiB)})"
-            autoHeapMiB > 0 -> "${ui.t("自动（推荐）")} · ${formatMiB(autoHeapMiB)}"
-            else -> ui.t("自动（推荐）")
-        }
-        SettingsRow(ui, ".NET 堆内存上限", "${ui.t(settingDescriptions[".NET 堆内存上限"].orEmpty())}\n${ui.t("当前值：{value}").replace("{value}", heapDisplay)}") {
-            if (!is64Bit) {
-                SettingsBadge(ui.t("仅 64 位支持"))
-            } else {
-                LauncherButton(onClick = {
-                    draftHeapMiB = savedHeapMiB
-                    editHeapLimit = true
-                }) { Text(ui.t("调整上限")) }
-            }
-        }
+        MemoryAllocationBlock(
+            ui = ui,
+            is64Bit = is64Bit,
+            totalRamMiB = totalRamMiB,
+            initialAvailRamMiB = availRamMiB,
+            autoHeapMiB = autoHeapMiB,
+            safeMaxHeapMiB = safeMaxHeapMiB,
+            savedHeapMiB = savedHeapMiB,
+        )
         SettingToggle(ui,"adpfEnabled","ADPF 性能提示",true)
         SettingToggle(ui,"swappyEnabled","Swappy 帧步调控制",true)
         SettingsRow(ui,"启动前校验") { SettingsBadge(ui.t("始终启用")) }
@@ -377,94 +693,6 @@ private fun RuntimeSettings(ui: LauncherUi) {
             SettingToggle(ui, "discordPresence", "Discord 游戏状态", true)
         }
         SettingsRow(ui,"启动参数") { LauncherButton(onClick = { editArgs = true }) { Text(ui.t("编辑参数")) } }
-    }
-    if (editHeapLimit) {
-        var saving by remember { mutableStateOf(false) }
-        val sliderMin = LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB
-        val sliderMax = safeMaxHeapMiB.coerceAtLeast(sliderMin)
-        val effectiveDraft = if (draftHeapMiB > 0) draftHeapMiB.coerceIn(sliderMin, sliderMax) else autoHeapMiB.coerceIn(sliderMin, sliderMax)
-        val highWarning = draftHeapMiB > 0 && totalRamMiB > 0 && draftHeapMiB > (totalRamMiB * 65) / 100
-        val presetOptions = listOf(1024, 2048, 3072, 4096, 6144, 8192, 10240, 12288).filter { it in sliderMin..sliderMax }
-        LauncherAlertDialog(
-            onDismissRequest = { if (!saving) editHeapLimit = false },
-            title = { Text(ui.t(".NET 堆内存上限")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (totalRamMiB > 0) {
-                        Text(
-                            ui.t("设备内存 {total} · 自动推荐 {auto} · 安全上限 {max}")
-                                .replace("{total}", formatMiB(totalRamMiB))
-                                .replace("{auto}", formatMiB(autoHeapMiB.coerceAtLeast(sliderMin)))
-                                .replace("{max}", formatMiB(sliderMax)),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Text(
-                        ui.t("当前值：{value}").replace(
-                            "{value}",
-                            if (draftHeapMiB == 0) "${ui.t("自动（推荐）")} (${formatMiB(autoHeapMiB.coerceAtLeast(sliderMin))})"
-                            else "$effectiveDraft MB (${formatMiB(effectiveDraft)})",
-                        ),
-                        fontSize = 13.sp,
-                    )
-                    if (sliderMax > sliderMin) {
-                        Slider(
-                            value = effectiveDraft.toFloat(),
-                            onValueChange = { raw ->
-                                val snapped = ((raw / 256f).roundToInt() * 256).coerceIn(sliderMin, sliderMax)
-                                draftHeapMiB = snapped
-                            },
-                            valueRange = sliderMin.toFloat()..sliderMax.toFloat(),
-                        )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LauncherButton(
-                            onClick = { draftHeapMiB = 0 },
-                            selected = draftHeapMiB == 0,
-                        ) { Text(ui.t("自动（推荐）"), fontSize = 11.sp) }
-                        for (mib in presetOptions) {
-                            LauncherButton(
-                                onClick = { draftHeapMiB = mib },
-                                selected = draftHeapMiB == mib,
-                            ) { Text("${mib / 1024} GB", fontSize = 11.sp) }
-                        }
-                    }
-                    Text(
-                        ui.t("限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。"),
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (highWarning) {
-                        Text(
-                            ui.t("高于 65% 设备内存可能导致 Android 在无崩溃日志的情况下直接终止游戏。"),
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            dismissButton = {
-                SettingAction(ui, "取消") { if (!saving) editHeapLimit = false }
-            },
-            confirmButton = {
-                LauncherButton(
-                    onClick = {
-                        saving = true
-                        ui.run {
-                            try {
-                                ui.request("settings.save", params("preferences" to params("managedHeapLimitMiB" to draftHeapMiB)))
-                                editHeapLimit = false
-                            } finally {
-                                saving = false
-                            }
-                        }
-                    },
-                    enabled = !saving,
-                    highlighted = true,
-                ) { Text(ui.t("保存")) }
-            },
-        )
     }
     if (editArgs) {
         val stored = p.optJSONArray("launchArguments")

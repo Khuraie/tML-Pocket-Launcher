@@ -425,6 +425,16 @@ const settings: Record<string, string> = {
     'View folders, save backups, Wi-Fi-only downloads, and cache cleanup',
   '版本检查更新、诊断日志、社区链接与开源许可':
     'Updates, diagnostic logs, community links, and open-source licenses',
+  '调整 tModLoader 的 .NET 托管堆上限。原生纹理与 GPU 显存另行占用，游戏内总 RAM 会高于此值。下次启动生效。':
+    "Adjust tModLoader's .NET managed heap limit. Native textures and GPU buffers use separate memory, so total in-game RAM will be higher. Applies on the next launch.",
+  自动: 'Auto',
+  减少内存分配: 'Decrease memory allocation',
+  增加内存分配: 'Increase memory allocation',
+  已用: 'Used',
+  已分配: 'Allocated',
+  自动分配: 'Auto',
+  '当前分配已超过设备可用内存，过高设置可能导致系统强制结束游戏进程。':
+    'Allocation exceeds currently available memory and may cause the OS to terminate the game.',
 };
 
 export default settings;

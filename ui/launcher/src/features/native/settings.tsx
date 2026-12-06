@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, SettingRow, Switch } from '../../components/ui';
 import { Select } from '../../components/form-controls';
+import { MemoryAllocationSetting } from './memory-allocation';
 import { useGameActions } from '../game-actions';
 import { nativeRequest } from '../../native/bridge';
 import type { NativePreferences } from '../../native/models';
@@ -99,16 +100,6 @@ export function NativeRuntimeSettings() {
     balanced: t('均衡'),
     aggressive: t('更省内存'),
   };
-  const heapPresets = [1024, 2048, 3072, 4096, 6144, 8192, 10240, 12288].filter(
-    (mib) => mib >= 512 && mib <= safeMaxHeapMiB,
-  );
-  const heapSelectOptions: [string, string][] = [
-    ['0', autoHeapMiB > 0 ? `${t('自动（推荐）')} · ${formatMiB(autoHeapMiB)}` : t('自动（推荐）')],
-    ...heapPresets.map((mib): [string, string] => [String(mib), `${mib / 1024} GB (${mib} MB)`]),
-  ];
-  if (savedHeapMiB > 0 && !heapPresets.includes(savedHeapMiB)) {
-    heapSelectOptions.push([String(savedHeapMiB), `${savedHeapMiB} MB (${formatMiB(savedHeapMiB)})`]);
-  }
   const deviceLine = deviceInfo
     ? `${deviceInfo.model}${deviceInfo.androidVersion ? ` · Android ${deviceInfo.androidVersion}` : ''} (${is64Bit ? '64-bit' : '32-bit'})${deviceInfo.soc ? ` · ${deviceInfo.soc}` : ''} (${deviceInfo.cpuCores}C)`
     : '';
@@ -209,25 +200,7 @@ export function NativeRuntimeSettings() {
               }
             />
           </SettingRow>
-          <SettingRow
-            title={t('.NET 堆内存上限')}
-            description={
-              totalRamMiB > 0
-                ? `${t('限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。')} ${t('设备内存 {total} · 自动推荐 {auto} · 安全上限 {max}').replace('{total}', formatMiB(totalRamMiB)).replace('{auto}', formatMiB(Math.max(512, autoHeapMiB))).replace('{max}', formatMiB(safeMaxHeapMiB))}`
-                : t('限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。')
-            }
-          >
-            {!is64Bit ? (
-              <Badge>{t('仅 64 位支持')}</Badge>
-            ) : (
-              <Select
-                label={t('.NET 堆内存上限')}
-                value={String(savedHeapMiB)}
-                options={heapSelectOptions}
-                onChange={(value) => save({ managedHeapLimitMiB: Number(value) })}
-              />
-            )}
-          </SettingRow>
+          <MemoryAllocationSetting />
           <SettingRow
             title={t('启动前校验')}
             description={t('检查实际资源、模组依赖和补丁目标版本。')}

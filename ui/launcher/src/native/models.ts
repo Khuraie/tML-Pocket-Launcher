@@ -141,10 +141,18 @@ export interface NativeSnapshot {
     autoHeapLimitMiB: number;
     safeMaxHeapLimitMiB: number;
   };
+  systemMemory?: NativeSystemMemory;
   deviceTotalRamMiB?: number;
   preferences: NativePreferences;
   appVersion: string;
   discordPresenceAvailable?: boolean;
+}
+export interface NativeSystemMemory {
+  totalMiB: number;
+  availableMiB: number;
+  usedMiB: number;
+  defaultLimitMiB: number;
+  maxLimitMiB: number;
 }
 export interface NativeRelease {
   id: string;
