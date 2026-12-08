@@ -153,16 +153,14 @@ internal class GlassScene {
         val transparency = p.optInt("liquidTransparency", 48).coerceIn(0, 100)
         val reduceTransparency = ((48 - transparency) / 48f).coerceIn(0f, 1f)
         val tintAmount = (100 - transparency).toFloat().coerceIn(0f, 100f)
-        val customTint =
-            runCatching { Color(android.graphics.Color.parseColor(p.getString("liquidTint"))) }
-                .getOrDefault(Color.Unspecified)
+        val customTint = Color.Unspecified
         return GlassFrame(
             viewport = viewport,
             regions = visible,
             pointer = if (p.optBoolean("motion", true)) pointer else null,
             blur = p.optInt("liquidBlur", 18),
-            refraction = if (p.optBoolean("liquidLensing", true)) 90 else 0,
-            dispersion = if (p.optBoolean("liquidLensing", true)) 65 else 0,
+            refraction = 90,
+            dispersion = 65,
             highlight = p.optInt("liquidHighlight", 65),
             clear = clear,
             dark = dark,
@@ -220,7 +218,7 @@ private fun measuredOpacity(dark: Boolean, tintAmount: Float): Float {
 
 @Composable
 internal fun LauncherGlassHost(preferences: JSONObject, content: @Composable () -> Unit) {
-    val enabled = preferences.optString("themeStyle") == "liquid"
+    val enabled = preferences.optString("themeStyle", "liquid") == "liquid"
     val dark = MaterialTheme.colorScheme.background.luminance() < .4f
     val context = LocalContext.current
     val contrast =
@@ -237,12 +235,7 @@ internal fun LauncherGlassHost(preferences: JSONObject, content: @Composable () 
             }.getOrDefault(1f)
         }
     val motionEnabled = preferences.optBoolean("motion", true) && systemAnimatorScale > 0f
-    val tintHex = preferences.optString("liquidTint")
-    val tint =
-        remember(tintHex) {
-            if (tintHex.isEmpty()) Color.Unspecified
-            else runCatching { Color(android.graphics.Color.parseColor(tintHex)) }.getOrDefault(Color.Unspecified)
-        }
+    val tint = Color.Unspecified
     val transparencyPref = preferences.optInt("liquidTransparency", 48).coerceIn(0, 100)
     val reduceTransparency = if (increaseContrast) 1f else ((48 - transparencyPref) / 48f).coerceIn(0f, 1f)
     val tintAmount = (100 - transparencyPref).toFloat().coerceIn(0f, 100f)

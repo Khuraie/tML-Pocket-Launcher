@@ -8,6 +8,8 @@
   "MobileControls/Buff": [52, 52],
   "MobileControls/Chat": [52, 52],
   "MobileControls/ChatBubble": [32, 26],
+  "MobileControls/DashGlyph": [32, 32],
+  "MobileControls/DashGlyphLeft": [32, 32],
   "MobileControls/DirectionalArrowsOriginal": [36, 36],
   "MobileControls/GrappleHook": [52, 52],
   "MobileControls/GrappleHookIdle": [52, 52],

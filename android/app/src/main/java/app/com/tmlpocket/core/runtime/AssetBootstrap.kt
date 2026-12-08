@@ -190,6 +190,7 @@ object AssetBootstrap {
             runtimeRoot = runtimeRoot.absolutePath,
             workingDirectory = installed.tmlRoot.absolutePath,
             arguments = arrayOf("-tmlsavedirectory", userData.absolutePath) + arguments,
+            tmlVersion = installed.version,
             tmlAssembly = File(installed.tmlRoot, "tModLoader.dll").absolutePath,
             contentDirectory = installed.contentRoot.absolutePath,
             terrariaDirectory = installed.terrariaRoot.absolutePath,

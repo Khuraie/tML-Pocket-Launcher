@@ -3,7 +3,7 @@ import { TintPalette } from './tint-palette';
 import { LaunchEmblem } from './launch/emblem';
 import type { ReactNode } from 'react';
 import { LiquidSettings } from './liquid-settings';
-import { readAnimation, saveAnimation } from './launch/animation-store';
+import { ArtworkInputError, readAnimation, saveAnimation } from './launch/animation-store';
 import {
   Badge,
   Button,
@@ -15,7 +15,7 @@ import {
 import { Select, Slider } from '../components/form-controls';
 import { DemoControl } from '../components/demo-control';
 import { useWorkspaceActions } from './home';
-import type { SettingsTab } from '../domain/types';
+import type { Preferences, SettingsTab } from '../domain/types';
 import type { PerformanceProfile } from '../native/models';
 import { projectCommunity, projectUrl } from '../domain/project';
 import { prepareBackground } from '../native/background';
@@ -59,7 +59,7 @@ const settingsCategories: SettingsCategoryItem[] = [
   },
   {
     value: 'patches',
-    label: '补丁',
+    label: '游戏补丁',
     symbol: 'patch',
     id: 'settings-tab-patches',
     content: () => <NativePatchesPage />,
@@ -117,14 +117,15 @@ const searchableSettings: SearchableSetting[] = [
   { tab: 'rendering', title: '解锁高刷新率', description: '请求屏幕支持的最高刷新率', keywords: 'refresh rate 90hz 120hz 120fps', nativeOnly: true },
   { tab: 'rendering', title: '游戏帧率上限', description: '按实例保存，重启游戏后生效。', keywords: 'fps cap frame rate 60 120 unlimited', nativeOnly: true },
   { tab: 'rendering', title: '纹理备份存到磁盘（实验）', description: '将纹理备份写入磁盘缓存以节省常驻内存', keywords: 'texture originals disk cache', nativeOnly: true },
-  { tab: 'patches', title: '补丁管理', description: '内置适配随启动器更新。', keywords: 'patch perfconfig optimization suite', nativeOnly: true },
+  { tab: 'patches', title: '游戏补丁', description: '内置适配随启动器更新。', keywords: 'patch perfconfig optimization suite', nativeOnly: true },
   { tab: 'controls', title: '单指点按映射为鼠标左键', description: '直接触控单指轻点映射为左键点击', keywords: 'tap click touch mouse', nativeOnly: true },
   { tab: 'controls', title: '键鼠自动隐藏触控', description: '使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏', keywords: 'kbm keyboard mouse auto hide hotbar', nativeOnly: true },
   { tab: 'controls', title: '模组快捷键轮盘', description: '4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）', keywords: 'hotkey wheel calamity rage adrenaline dash', nativeOnly: true },
   { tab: 'appearance', title: '界面语言', description: '切换启动器显示语言', keywords: 'language locale i18n' },
   { tab: 'appearance', title: '主题模式与样式', description: '浅色/深色、泰拉风、玻璃风与液态玻璃效果', keywords: 'theme dark light tml liquid glass skin' },
   { tab: 'appearance', title: '启动器方向', description: '横屏或竖屏显示启动器', keywords: 'orientation landscape portrait' },
-  { tab: 'appearance', title: '游戏加载动画', description: '自定义启动加载动图（GIF / WebP）', keywords: 'loading animation gif webp campfire' },
+  { tab: 'appearance', title: '游戏加载背景', description: 'PNG / JPEG / GIF / WebP / MP4', keywords: 'loading background wallpaper' },
+  { tab: 'appearance', title: '游戏加载动画', description: '自定义启动动画（GIF / WebP / MP4）', keywords: 'loading animation gif webp mp4' },
   { tab: 'appearance', title: '自定义背景', description: '纯色、自定义色调、图片或本地视频背景', keywords: 'wallpaper background tint video image' },
   { tab: 'storage', title: '游戏与用户数据', description: '查看目录、存档备份、仅 Wi-Fi 下载与缓存清理', keywords: 'storage folder backup wifi cache downloads' },
   { tab: 'about', title: '关于启动器', description: '版本检查更新、诊断日志、社区链接与开源许可', keywords: 'about version update logs license qq discord github' },
@@ -243,7 +244,10 @@ export function SettingsPage() {
     </div>
   );
 }
-function LoadingAnimationSetting({ motion }: { motion: boolean }) {
+function LoadingAnimationSetting({ motion, theme, background = false }: {
+  motion: boolean; theme: Preferences['themeStyle']; background?: boolean;
+}) {
+  const slot = background ? 'background' : 'selected';
   const { t } = useTranslation();
   const { notify } = useWorkspaceActions();
   const picker = useRef<HTMLInputElement>(null);
@@ -251,32 +255,35 @@ function LoadingAnimationSetting({ motion }: { motion: boolean }) {
   const [busy, setBusy] = useState(true);
   useEffect(() => {
     let active = true;
-    void readAnimation().then((data) => {
+    void readAnimation(slot).then((data) => {
       if (active) setName(data?.name ?? '');
     }).catch(() => {}).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, []);
+  }, [slot]);
   const change = async (file?: File) => {
     setBusy(true);
     try {
-      await saveAnimation(file);
+      await saveAnimation(file, slot);
       setName(file?.name ?? '');
     } catch (error) {
-      notify(t(error instanceof Error && !(error instanceof DOMException) ? error.message : '加载动画保存失败'));
+      const fallback = file
+        ? (background ? '加载背景保存失败' : '加载动画保存失败')
+        : (background ? '无法恢复主题背景' : '无法恢复默认动画');
+      notify(t(error instanceof ArtworkInputError ? error.message : fallback));
     } finally {
       setBusy(false);
     }
   };
-  return <SettingRow title={t('游戏加载动画')} description={name || t('默认像素篝火，可选择自己的 GIF 或 WebP 动图。')}>
+  return <SettingRow title={t(background ? '游戏加载背景' : '游戏加载动画')} description={name || (background ? 'PNG / JPEG / GIF / WebP / MP4' : t('自定义启动动画（GIF / WebP / MP4）'))}>
     <div className="loading-animation-settings">
-      <LaunchEmblem custom animate={motion} />
-      <input ref={picker} type="file" hidden accept="image/gif,image/webp" onChange={(event) => {
+      <LaunchEmblem custom background={background} theme={theme} animate={motion} />
+      <input ref={picker} type="file" hidden accept={background ? 'image/jpeg,image/png,image/gif,image/webp,video/mp4' : 'image/gif,image/webp,video/mp4'} onChange={(event) => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
         if (file) void change(file);
       }} />
-      <Button disabled={busy} onClick={() => picker.current?.click()}>{t('选择动图')}</Button>
-      {name && <Button disabled={busy} variant="ghost" onClick={() => void change()}>{t('恢复默认动画')}</Button>}
+      <Button disabled={busy} onClick={() => picker.current?.click()}>{t(background ? '选择背景文件' : '选择动图')}</Button>
+      {name && <Button disabled={busy} variant="ghost" onClick={() => void change()}>{t(background ? '恢复主题背景' : '恢复默认动画')}</Button>}
     </div>
   </SettingRow>;
 }
@@ -414,7 +421,8 @@ function Appearance() {
               onChange={(motion) => setPreferences({ motion })}
             />
           </SettingRow>
-          <LoadingAnimationSetting motion={prefs.motion} />
+          <LoadingAnimationSetting motion={prefs.motion} theme={prefs.themeStyle} />
+          <LoadingAnimationSetting background motion={prefs.motion} theme={prefs.themeStyle} />
         </div>
       </section>
       <section className="settings-section">

@@ -40,8 +40,14 @@ internal sealed class MobileAssignedKeybinds : MobileSystem
     private List<string> GetAssignedKeys(AssignedKeys next, ModKeybind key, InputMode mode)
     {
         var physical = next(key, mode);
-        if (mode != InputMode.Keyboard || physical.Count != 0 || !touchBindings.TryGetValue(key, out var touch))
-            return physical;
+        if (mode != InputMode.Keyboard || physical.Count != 0) return physical;
+        if (!touchBindings.TryGetValue(key, out var touch)) {
+            // Some mods require a binding before checking JustPressed. Advertise this virtual key
+            // only for the pulse, so equipping a generic Dash button still permits normal double taps.
+            string dash = MobileDashInput.ModKeyThisFrame;
+            return dash != null && registered.TryGetValue(dash, out var dashKey) && dashKey == key
+                ? new List<string>(1) { touchLabel ?? MobileSettingsCatalog.Text("Touch") } : physical;
+        }
         // Mods receive a mutable List. Keep their edits out of the profile and other bindings.
         if (touch.Count != 1 || touch[0] != touchLabel) {
             touch.Clear();

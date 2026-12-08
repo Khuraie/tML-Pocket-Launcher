@@ -1,0 +1,319 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -754,6 +754,9 @@
+ {
+     TextureCommonHeader header;
+ 
++#ifdef SDL_PLATFORM_ANDROID
++    struct WindowData *prerotatedWindow;
++#endif
+     VulkanTexture *activeTexture;
+ 
+     Uint32 textureCapacity;
+@@ -822,6 +825,10 @@
+     VkComponentMapping swapchainSwizzle;
+     bool usingFallbackFormat;
+ 
++#ifdef SDL_PLATFORM_ANDROID
++    VkSurfaceTransformFlagBitsKHR surfaceTransform;
++#endif
++
+     // Swapchain images
+     VulkanTextureContainer *textureContainers; // use containers so that swapchain textures can use the same API as other textures
+     Uint32 imageCount;
+@@ -1268,6 +1275,13 @@
+     WindowData **claimedWindows;
+     Uint32 claimedWindowCount;
+     Uint32 claimedWindowCapacity;
++
++#ifdef SDL_PLATFORM_ANDROID
++    // Only set for FNA's sampled 2D-backbuffer to swapchain blit contract.
++    SDL_GPUDevice *prerotateDevice;
++    SDL_GPUSampler *presentSamplers[2];
++    SDL_GPUGraphicsPipeline *presentPipelines[SDL_GPU_TEXTUREFORMAT_MAX_ENUM_VALUE];
++#endif
+ 
+     Uint32 queueFamilyIndex;
+     VkQueue unifiedQueue;
+@@ -4672,6 +4686,77 @@
+     return false;
+ }
+ 
++#ifdef SDL_PLATFORM_ANDROID
++static bool VULKAN_INTERNAL_PreparePresentPipeline(VulkanRenderer *renderer, SDL_GPUTextureFormat format)
++{
++    static const Uint32 vertexCode[] =
++#include "tml_present_vert.inc"
++    ;
++    static const Uint32 fragmentCode[] =
++#include "tml_present_frag.inc"
++    ;
++    SDL_GPUDevice *device = renderer->prerotateDevice;
++    SDL_LockMutex(renderer->windowLock);
++    for (unsigned i = 0; i < SDL_arraysize(renderer->presentSamplers); ++i) {
++        if (!renderer->presentSamplers[i]) {
++            SDL_GPUSamplerCreateInfo sampler = { 0 };
++            sampler.min_filter = sampler.mag_filter = i == 0 ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
++            sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
++            sampler.max_lod = VK_LOD_CLAMP_NONE;
++            renderer->presentSamplers[i] = SDL_CreateGPUSampler(device, &sampler);
++            if (!renderer->presentSamplers[i]) {
++                SDL_UnlockMutex(renderer->windowLock);
++                return false;
++            }
++        }
++    }
++    if (!renderer->presentPipelines[format]) {
++        SDL_GPUShaderCreateInfo vertex = { 0 }, fragment = { 0 };
++        SDL_GPUGraphicsPipelineCreateInfo pipeline = { 0 };
++        SDL_GPUColorTargetDescription target = { 0 };
++        vertex.code = (const Uint8 *)vertexCode;
++        vertex.code_size = sizeof(vertexCode);
++        vertex.format = SDL_GPU_SHADERFORMAT_SPIRV;
++        vertex.stage = SDL_GPU_SHADERSTAGE_VERTEX;
++        vertex.entrypoint = "main";
++        vertex.num_uniform_buffers = 1;
++        fragment.code = (const Uint8 *)fragmentCode;
++        fragment.code_size = sizeof(fragmentCode);
++        fragment.format = SDL_GPU_SHADERFORMAT_SPIRV;
++        fragment.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
++        fragment.entrypoint = "main";
++        fragment.num_samplers = 1;
++        pipeline.vertex_shader = SDL_CreateGPUShader(device, &vertex);
++        pipeline.fragment_shader = SDL_CreateGPUShader(device, &fragment);
++        if (pipeline.vertex_shader && pipeline.fragment_shader) {
++            target.format = format;
++            pipeline.target_info.color_target_descriptions = &target;
++            pipeline.target_info.num_color_targets = 1;
++            pipeline.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
++            pipeline.rasterizer_state.enable_depth_clip = true;
++            renderer->presentPipelines[format] = SDL_CreateGPUGraphicsPipeline(device, &pipeline);
++        }
++        SDL_ReleaseGPUShader(device, pipeline.vertex_shader);
++        SDL_ReleaseGPUShader(device, pipeline.fragment_shader);
++    }
++    bool ready = renderer->presentPipelines[format] != NULL;
++    SDL_UnlockMutex(renderer->windowLock);
++    return ready;
++}
++
++static void VULKAN_INTERNAL_CheckSurfaceRotation(VulkanRenderer *renderer, WindowData *windowData)
++{
++    // Some Android drivers report SUBOPTIMAL even when the extent is unchanged.
++    // Recreate for a new orientation without looping on a permanent SUBOPTIMAL.
++    VkSurfaceCapabilitiesKHR caps;
++    if (renderer->prerotateDevice && !windowData->needsSwapchainRecreate &&
++        renderer->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(renderer->physicalDevice, windowData->surface, &caps) == VK_SUCCESS &&
++        caps.currentTransform != windowData->surfaceTransform) {
++        windowData->needsSwapchainRecreate = true;
++    }
++}
++#endif
++
+ /* It would be nice if VULKAN_INTERNAL_CreateSwapchain could return a bool.
+  * Unfortunately, some Win32 NVIDIA drivers are stupid
+  * and will return surface extents of (0, 0)
+@@ -4844,6 +4929,25 @@
+     swapchainCreateInfo.pQueueFamilyIndices = NULL;
+ #ifdef SDL_PLATFORM_ANDROID
+     swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++    const VkSurfaceCapabilitiesKHR *caps = &swapchainSupportDetails.capabilities;
++    windowData->surfaceTransform = caps->currentTransform;
++    bool swapAxes = caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
++                    caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
++    if (renderer->prerotateDevice && (caps->supportedTransforms & caps->currentTransform) &&
++        (swapAxes || caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR)) {
++        SDL_GPUTextureFormat format = SwapchainCompositionToSDLFormat(windowData->swapchainComposition, windowData->usingFallbackFormat);
++        if (VULKAN_INTERNAL_PreparePresentPipeline(renderer, format)) {
++            swapchainCreateInfo.preTransform = caps->currentTransform;
++            // Android reports the requested window size in its current orientation.
++            // Clamp the rotated buffer axes against Vulkan's image extent limits.
++            Uint32 imageWidth = swapAxes ? windowData->swapchainCreateHeight : windowData->swapchainCreateWidth;
++            Uint32 imageHeight = swapAxes ? windowData->swapchainCreateWidth : windowData->swapchainCreateHeight;
++            swapchainCreateInfo.imageExtent.width = SDL_clamp(imageWidth, caps->minImageExtent.width, caps->maxImageExtent.width);
++            swapchainCreateInfo.imageExtent.height = SDL_clamp(imageHeight, caps->minImageExtent.height, caps->maxImageExtent.height);
++        } else {
++            SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Pre-rotation pipeline unavailable: %s", SDL_GetError());
++        }
++    }
+ #else
+     swapchainCreateInfo.preTransform = swapchainSupportDetails.capabilities.currentTransform;
+ #endif
+@@ -4869,6 +4973,29 @@
+         NULL,
+         &windowData->swapchain);
+ 
++#ifdef SDL_PLATFORM_ANDROID
++    if ((vulkanResult == VK_ERROR_INITIALIZATION_FAILED || vulkanResult == VK_ERROR_FORMAT_NOT_SUPPORTED) &&
++        swapchainCreateInfo.preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR &&
++        (caps->supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
++        SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Pre-rotated swapchain unavailable (%d), retrying identity", (int)vulkanResult);
++        swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++        swapchainCreateInfo.imageExtent.width = windowData->width;
++        swapchainCreateInfo.imageExtent.height = windowData->height;
++        vulkanResult = renderer->vkCreateSwapchainKHR(renderer->logicalDevice, &swapchainCreateInfo, NULL, &windowData->swapchain);
++    }
++    if (vulkanResult == VK_SUCCESS) {
++        if (swapchainCreateInfo.preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
++            windowData->width = swapAxes ? swapchainCreateInfo.imageExtent.height : swapchainCreateInfo.imageExtent.width;
++            windowData->height = swapAxes ? swapchainCreateInfo.imageExtent.width : swapchainCreateInfo.imageExtent.height;
++        }
++        if (SDL_GetHintBoolean("TML_RENDER_DIAGNOSTICS", false) || SDL_GetHintBoolean("TML_VULKAN_DIAGNOSTICS", false)) {
++            SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "Vulkan present currentTransform=0x%x preTransform=0x%x logical=%ux%u image=%ux%u",
++                        (unsigned)caps->currentTransform, (unsigned)swapchainCreateInfo.preTransform,
++                        windowData->width, windowData->height, swapchainCreateInfo.imageExtent.width, swapchainCreateInfo.imageExtent.height);
++        }
++    }
++#endif
++
+     if (swapchainSupportDetails.formatsLength > 0) {
+         SDL_free(swapchainSupportDetails.formats);
+     }
+@@ -4923,8 +5050,13 @@
+         // Initialize dummy container
+         SDL_zero(windowData->textureContainers[i]);
+         windowData->textureContainers[i].canBeCycled = false;
+-        windowData->textureContainers[i].header.info.width = windowData->width;
+-        windowData->textureContainers[i].header.info.height = windowData->height;
++        windowData->textureContainers[i].header.info.width = swapchainCreateInfo.imageExtent.width;
++        windowData->textureContainers[i].header.info.height = swapchainCreateInfo.imageExtent.height;
++#ifdef SDL_PLATFORM_ANDROID
++        if (swapchainCreateInfo.preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
++            windowData->textureContainers[i].prerotatedWindow = windowData;
++        }
++#endif
+         windowData->textureContainers[i].header.info.layer_count_or_depth = 1;
+         windowData->textureContainers[i].header.info.format = SwapchainCompositionToSDLFormat(
+             windowData->swapchainComposition,
+@@ -5616,6 +5748,17 @@
+ 
+     SDL_free(renderer->claimedWindows);
+ 
++#ifdef SDL_PLATFORM_ANDROID
++    if (renderer->prerotateDevice) {
++        for (unsigned i = 0; i < SDL_arraysize(renderer->presentPipelines); ++i) {
++            SDL_ReleaseGPUGraphicsPipeline(device, renderer->presentPipelines[i]);
++        }
++        for (unsigned i = 0; i < SDL_arraysize(renderer->presentSamplers); ++i) {
++            SDL_ReleaseGPUSampler(device, renderer->presentSamplers[i]);
++        }
++    }
++#endif
++
+     VULKAN_Wait(device->driverData);
+ 
+     SDL_free(renderer->submittedCommandBuffers);
+@@ -7606,6 +7749,9 @@
+ 
+     container->canBeCycled = true;
+     container->activeTexture = texture;
++#ifdef SDL_PLATFORM_ANDROID
++    container->prerotatedWindow = NULL;
++#endif
+     container->textureCapacity = 1;
+     container->textureCount = 1;
+     container->textures = SDL_malloc(
+@@ -9933,6 +10079,50 @@
+     (void)commandBuffer;
+ }
+ 
++#ifdef SDL_PLATFORM_ANDROID
++static void VULKAN_INTERNAL_BlitPrerotated(SDL_GPUCommandBuffer *commandBuffer, const SDL_GPUBlitInfo *info, WindowData *window)
++{
++    VulkanRenderer *renderer = ((VulkanCommandBuffer *)commandBuffer)->renderer;
++    const SDL_GPUTextureCreateInfo *src = &((VulkanTextureContainer *)info->source.texture)->header.info;
++    SDL_GPUTextureFormat format = ((VulkanTextureContainer *)info->destination.texture)->header.info.format;
++    float srcW = (float)SDL_max(1u, src->width >> info->source.mip_level);
++    float srcH = (float)SDL_max(1u, src->height >> info->source.mip_level);
++    // std140 layout shared with present.vert.
++    struct {
++        float source[4], destination[4];
++        Uint32 transform;
++        float mipLevel, padding[2];
++    } params = {
++        { info->source.x / srcW, info->source.y / srcH, info->source.w / srcW, info->source.h / srcH },
++        { (float)info->destination.x / window->width, (float)info->destination.y / window->height,
++          (float)info->destination.w / window->width, (float)info->destination.h / window->height },
++        (Uint32)window->surfaceTransform, (float)info->source.mip_level, { 0, 0 }
++    };
++    if (info->flip_mode & SDL_FLIP_HORIZONTAL) {
++        params.source[0] += params.source[2];
++        params.source[2] = -params.source[2];
++    }
++    if (info->flip_mode & SDL_FLIP_VERTICAL) {
++        params.source[1] += params.source[3];
++        params.source[3] = -params.source[3];
++    }
++    SDL_GPUColorTargetInfo target = { 0 };
++    target.texture = info->destination.texture;
++    target.load_op = info->load_op;
++    target.clear_color = info->clear_color;
++    target.store_op = SDL_GPU_STOREOP_STORE;
++    SDL_GPUTextureSamplerBinding binding = {
++        info->source.texture, renderer->presentSamplers[info->filter == SDL_GPU_FILTER_LINEAR]
++    };
++    VULKAN_BeginRenderPass(commandBuffer, &target, 1, NULL);
++    VULKAN_BindGraphicsPipeline(commandBuffer, renderer->presentPipelines[format]);
++    VULKAN_BindFragmentSamplers(commandBuffer, 0, &binding, 1);
++    VULKAN_PushVertexUniformData(commandBuffer, 0, &params, sizeof(params));
++    VULKAN_DrawPrimitives(commandBuffer, 4, 1, 0, 0);
++    VULKAN_EndRenderPass(commandBuffer);
++}
++#endif
++
+ static void VULKAN_Blit(
+     SDL_GPUCommandBuffer *commandBuffer,
+     const SDL_GPUBlitInfo *info)
+@@ -9947,6 +10137,14 @@
+     Uint32 dstLayer = dstHeader->info.type == SDL_GPU_TEXTURETYPE_3D ? 0 : info->destination.layer_or_depth_plane;
+     Uint32 dstDepth = dstHeader->info.type == SDL_GPU_TEXTURETYPE_3D ? info->destination.layer_or_depth_plane : 0;
+     int32_t swap;
++
++#ifdef SDL_PLATFORM_ANDROID
++    WindowData *prerotatedWindow = ((VulkanTextureContainer *)info->destination.texture)->prerotatedWindow;
++    if (prerotatedWindow) {
++        VULKAN_INTERNAL_BlitPrerotated(commandBuffer, info, prerotatedWindow);
++        return;
++    }
++#endif
+ 
+     // Using BeginRenderPass to clear because vkCmdClearColorImage requires barriers anyway
+     if (info->load_op == SDL_GPU_LOADOP_CLEAR) {
+@@ -10772,6 +10970,11 @@
+             &swapchainImageIndex);
+ 
+         if (acquireResult == VK_SUCCESS || acquireResult == VK_SUBOPTIMAL_KHR) {
++#ifdef SDL_PLATFORM_ANDROID
++            if (acquireResult == VK_SUBOPTIMAL_KHR) {
++                VULKAN_INTERNAL_CheckSurfaceRotation(renderer, windowData);
++            }
++#endif
+             break;  // we got the next image!
+         }
+ 
+@@ -11445,8 +11648,11 @@
+             presentData->windowData->inFlightFences[presentData->windowData->frameCounter] = (SDL_GPUFence*)vulkanCommandBuffer->inFlightFence;
+             (void)SDL_AtomicIncRef(&vulkanCommandBuffer->inFlightFence->referenceCount);
+ 
+-// On the Android platform, VK_SUBOPTIMAL_KHR is returned whenever the device is rotated. We'll just ignore this for now.
+-#ifndef SDL_PLATFORM_ANDROID
++#ifdef SDL_PLATFORM_ANDROID
++            if (presentResult == VK_SUBOPTIMAL_KHR) {
++                VULKAN_INTERNAL_CheckSurfaceRotation(renderer, presentData->windowData);
++            }
++#else
+             if (presentResult == VK_SUBOPTIMAL_KHR) {
+                 presentData->windowData->needsSwapchainRecreate = true;
+             }
+@@ -12677,6 +12883,11 @@
+ 
+     result->driverData = (SDL_GPURenderer *)renderer;
+     result->shader_formats = SDL_GPU_SHADERFORMAT_SPIRV;
++#ifdef SDL_PLATFORM_ANDROID
++    if (SDL_GetBooleanProperty(props, "tml.gpu.device.create.android.prerotate_blit", false)) {
++        renderer->prerotateDevice = result;
++    }
++#endif
+ 
+     /*
+      * Create initial swapchain array

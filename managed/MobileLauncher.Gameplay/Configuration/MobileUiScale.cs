@@ -1,4 +1,5 @@
 using System;
+using Microsoft.Xna.Framework;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
@@ -16,11 +17,27 @@ internal static class MobileUiScale
 	private const float FullHudRatio = 1.05f;
 	internal static float HudRatio => FullHudRatio * SliderValue;
 
+	internal const float MinimapMinimum = .5f, MinimapMaximum = 1f, MinimapDefault = .7f;
+	internal static float MinimapPreference(float value) => float.IsFinite(value) ? Math.Clamp(value, MinimapMinimum, MinimapMaximum) : MinimapDefault;
+
 	internal static float MinimapRatio(float mapPreference)
 	{
 		const float smallest = .5f * FullHudRatio;
-		float mapProgress = (Math.Clamp(mapPreference, .5f, 1f) - .5f) * 2f;
+		float mapProgress = (MinimapPreference(mapPreference) - MinimapMinimum) / (MinimapMaximum - MinimapMinimum);
 		return (smallest + (2f - smallest) * mapProgress) * SliderValue;
+	}
+
+	internal static Point NativeMinimapSize(Point texture, float uiScale, float preference)
+	{
+		int width = Math.Max(1, (int)MathF.Round(texture.X * uiScale * MinimapPreference(preference)));
+		return new(width, Math.Max(1, (int)MathF.Round(width * (texture.Y / (float)texture.X))));
+	}
+
+	internal static Point CompactMinimapSize(int screenWidth, int screenHeight, float preference)
+	{
+		float resolution = Math.Min(screenHeight / 1080f, screenWidth / 1920f);
+		int width = Math.Max(1, (int)MathF.Round(360f * resolution * MinimapRatio(preference)));
+		return new(width, Math.Max(1, (int)MathF.Round(width * (MobileMinimapSystem.FrameHeight / (float)MobileMinimapSystem.FrameWidth))));
 	}
 
 	// Mod toolbars share Terraria's coordinate system for drawing, clipping and pointer input.
@@ -63,7 +80,7 @@ internal static class MobileUiScale
 		var mapCursor = new ILCursor(il);
 		if (mapCursor.TryGotoNext(MoveType.After, i => i.MatchLdstr("MapScale"), i => i.MatchLdsfld<Main>("InitialMapScale"))) {
 			mapCursor.Prev.OpCode = OpCodes.Ldc_R4;
-			mapCursor.Prev.Operand = .7f;
+			mapCursor.Prev.Operand = MinimapDefault;
 		}
 
 		var cursor = new ILCursor(il);

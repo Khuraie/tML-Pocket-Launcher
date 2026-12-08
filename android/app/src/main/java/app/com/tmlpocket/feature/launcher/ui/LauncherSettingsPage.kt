@@ -39,6 +39,7 @@ import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.runtime.GameRuntime
+import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -53,7 +54,7 @@ internal const val projectSite = "https://github.com/FireworkSky/tML-Pocket-Laun
 @Composable
 internal fun SettingsPage(page: String, ui: LauncherUi, scrollWithRail: Boolean = false) {
     val section = ui.settingSection
-    if (page == "settings" && section == "补丁") {
+    if (page == "settings" && section == "游戏补丁") {
         LibraryPage("patches",ui)
         return
     }
@@ -82,7 +83,7 @@ internal fun SettingsPage(page: String, ui: LauncherUi, scrollWithRail: Boolean 
 }
 
 @Composable
-private fun Choice(ui: LauncherUi, label: String, value: String, choices: Map<String,String>, before: (@Composable () -> Unit)? = null, change: (String)->Unit) {
+internal fun Choice(ui: LauncherUi, label: String, value: String, choices: Map<String,String>, before: (@Composable () -> Unit)? = null, change: (String)->Unit) {
     var expanded by remember { mutableStateOf(false) }
     SettingsRow(ui,label) {
         before?.invoke()
@@ -179,9 +180,11 @@ private fun AppearanceSettings(ui: LauncherUi) {
         SettingsHeading(ui.t("界面外观"))
         Choice(ui, "界面语言", p.optString("language","system"), mapOf("system" to "跟随系统", "zh-CN" to "简体中文", "en" to "English", "ru" to "Русский", "es" to "Español", "pt" to "Português")) { ui.save("language",it) }
         ThemeModeRow(ui)
-        Choice(ui, "主题样式", p.optString("themeStyle","tml"), mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.optString("themeStyle") == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
+        Choice(ui, "主题样式", p.optString("themeStyle","liquid"), mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.optString("themeStyle","liquid") == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
+        AnimationSettings(ui)
+        AnimationSettings(ui, background = true)
     }
     Spacer(Modifier.height(8.dp))
     SettingsPanel { WallpaperSettings(ui) }
@@ -204,6 +207,46 @@ private fun AppearanceSettings(ui: LauncherUi) {
         "activity" -> SettingsSheet(ui, "操作记录", "本次会话的最近 50 条记录；配置、下载和提示分开查看。", { sheet = "" }) {
             ActivityList(ui)
         }
+    }
+}
+
+@Composable
+private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
+    val custom = remember(version, background) { LoadingArtwork.custom(context, background).isFile }
+    fun updated() {
+        if (background) ui.loadingBackgroundVersion++ else ui.loadingArtworkVersion++
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LoadingArtwork.import(context, uri, background) }
+                    updated()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LoadingArtwork.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t(if (background) "加载背景保存失败" else "加载动画保存失败"))
+                } finally { busy = false }
+            }
+        }
+    }
+    SettingsRow(ui, if (background) "游戏加载背景" else "游戏加载动画",
+        if (background) "PNG / JPEG / GIF / WebP / MP4" else "自定义启动动画（GIF / WebP / MP4）") {
+        LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
+        TextButton(enabled = !busy, onClick = { picker.launch(if (background) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4")
+                else arrayOf("image/gif", "image/webp", "video/mp4")) }) {
+            Text(ui.t(if (background) "选择背景文件" else "选择动图"))
+        }
+        if (custom) TextButton(enabled = !busy, onClick = {
+            if (LoadingArtwork.custom(context, background).delete()) updated()
+            else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
+        }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
     }
 }
 
@@ -700,14 +743,13 @@ private fun RuntimeSettings(ui: LauncherUi) {
                 }
                 val fpsCap = p.optInt("gameFrameRateCap", 60)
                 val fpsCapText = if (fpsCap == 0) "unlimited" else "${fpsCap} FPS"
-                val sdlBackend = if (LauncherSettings.usesSdl2(p)) "sdl2" else "sdl3"
                 val rendererName = p.optString("rendererPlugin", "native")
-                val vkDriverSuffix = if (!LauncherSettings.usesSdl2(p) && rendererName == "vulkan") " (${p.optString("vulkanDriver", "system")})" else ""
+                val vkDriverSuffix = if (rendererName == "vulkan") " (${p.optString("vulkanDriver", "system")})" else ""
                 val report = buildString {
                     appendLine("Device: $deviceLine")
                     if (totalRamMiB > 0) appendLine("RAM: ${formatMiB(totalRamMiB)} total (${formatMiB(availRamMiB)} free)")
                     appendLine("Profile: ${p.optString("performanceProfile", "balanced")} | FPS Cap: $fpsCapText | ADPF: ${if (p.optBoolean("adpfEnabled", true)) "on" else "off"} | Swappy: ${if (p.optBoolean("swappyEnabled", true)) "on" else "off"} | FastLoad: ${if (p.optBoolean("fastModLoad", false)) "on" else "off"}")
-                    appendLine("Renderer: $rendererName$vkDriverSuffix [$sdlBackend] | Res: $resText | ASTC: ${if (p.optBoolean("textureMemorySaving", false)) "on" else "off"} | HighHz: ${if (p.optBoolean("highRefreshRate", false)) "on" else "off"}")
+                    appendLine("Renderer: $rendererName$vkDriverSuffix [sdl3] | Res: $resText | ASTC: ${if (p.optBoolean("textureMemorySaving", false)) "on" else "off"} | HighHz: ${if (p.optBoolean("highRefreshRate", false)) "on" else "off"}")
                     appendLine("Game Effects: ${if (mobilePerfOn) "on ($effectsTier)" else "off"} (recommended: $recTier)")
                     appendLine("GC mode: $currentMemoryMode | Heap limit: ${if (savedHeapMiB > 0) "${savedHeapMiB} MiB" else "auto (${autoHeapMiB} MiB)"}")
                     appendLine("Mods: ${enabledMods.size} enabled" + if (heavyNames.isNotEmpty()) " (heavy: ${heavyNames.joinToString(", ")})" else "")
@@ -741,8 +783,32 @@ private fun RuntimeSettings(ui: LauncherUi) {
             safeMaxHeapMiB = safeMaxHeapMiB,
             savedHeapMiB = savedHeapMiB,
         )
+        val gameCores = p.optString("gameCores", "profile")
+        val ids = deviceInfo?.optJSONArray("cpuIds")
+        val available = List(ids?.length() ?: 0) { ids!!.getInt(it) }
+        val modes = linkedMapOf("profile" to "跟随性能模式", "system" to "系统调度")
+        if (available.isNotEmpty()) modes["custom"] = "自定义核心"
+        val selection = gameCores.split(',').mapNotNull(String::toIntOrNull).toSet()
+        Choice(ui, "游戏主线程核心", if (selection.isEmpty()) gameCores else "custom", modes) {
+            ui.save("gameCores", if (it == "custom") available.joinToString(",") else it)
+        }
+        if (selection.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (id in available) {
+                    LauncherButton(highlighted = id in selection, enabled = selection != setOf(id), onClick = {
+                        val next = if (id in selection) selection - id else selection + id
+                        ui.save("gameCores", next.sorted().joinToString(","))
+                    }) { Text("CPU $id") }
+                }
+            }
+        }
+        if (p.optInt("gameFrameRateCap", 60) > 0)
+            SettingToggle(ui,"steadyCores","限帧稳定时节省 CPU 功耗")
+        if (deviceInfo?.optBoolean("kgslAvailable") == true)
+            SettingToggle(ui,"gpuHighClock","Adreno GPU 高频（实验）")
         SettingToggle(ui,"adpfEnabled","ADPF 性能提示",true)
         SettingToggle(ui,"swappyEnabled","Swappy 帧步调控制",true)
+        SettingToggle(ui,"modLoadFastPath","模组加速加载",true)
         SettingToggle(ui,"fastModLoad","快速加载模组（实验）",false)
         SettingsRow(ui,"启动前校验") { SettingsBadge(ui.t("始终启用")) }
         if (supported.length() == 1) SettingsRow(ui,".NET 运行时") { Text(".NET " + supported.getString(0)) }
@@ -814,16 +880,11 @@ private fun RendererSettings(ui: LauncherUi) {
     var draftHeight by rememberSaveable { mutableStateOf(savedCustomH.toString()) }
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
-        if (LauncherSettings.supportsSdl2) {
-            Choice(ui,"FNA3D",p.optString("fna3dSdl","sdl3"),linkedMapOf("sdl3" to "SDL3","sdl2" to "SDL2 · OpenGL ES 3")) {
-                ui.save("fna3dSdl",it)
-            }
-        }
-        if (!LauncherSettings.usesSdl2(p)) Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
-        if (!LauncherSettings.usesSdl2(p) && (renderer == "native" || isAngle)) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
-        if (!LauncherSettings.usesSdl2(p) && (renderer in setOf("native","vulkan") || isAngle)) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
+        Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
+        if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
+        if (renderer in setOf("native","vulkan") || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
-        if (!LauncherSettings.usesSdl2(p) && (renderer == "vulkan" || dxvk)) {
+        if (renderer == "vulkan" || dxvk) {
             val compatible by produceState(false) {
                 value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TurnipDriver.compatible }
             }
@@ -846,6 +907,8 @@ private fun RendererSettings(ui: LauncherUi) {
                 TurnipDriver.clearCrashFallback(currentContext, it)
                 ui.save("vulkanDriver", it)
             }
+            if (compatible && selectedDriver != "system")
+                SettingToggle(ui, "turnipSysmem", "Turnip 系统内存渲染（实验）")
             if (compatible) {
                 SettingsRow(ui, "自定义 Vulkan 驱动") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -869,6 +932,14 @@ private fun RendererSettings(ui: LauncherUi) {
                 }
             }
             if (renderer == "vulkan") SettingToggle(ui,"vulkanDiagnostics","Vulkan 性能日志")
+        }
+        Toggle(ui, "仅诊断下次游戏启动", ui.state.optBoolean("renderDiagnosticsArmed")) {
+            ui.action("renderDiagnostics.arm", params("enabled" to it))
+        }
+        if (ui.state.optBoolean("hasRenderReport")) {
+            SettingsRow(ui, "最近一次渲染诊断") {
+                LauncherButton(onClick = { ui.action("renderDiagnostics.share") }) { Text(ui.t("导出报告")) }
+            }
         }
         Choice(ui,"内部渲染分辨率",resolutionMode,
             linkedMapOf("100" to "原始分辨率（关闭）","fixed" to "2400 × 1080","75" to "75%","60" to "60%（受游戏最低分辨率限制）","custom" to "自定义分辨率")) {
@@ -988,7 +1059,7 @@ private fun RendererSettings(ui: LauncherUi) {
             },
         )
     }
-    if (!LauncherSettings.usesSdl2(p) && (renderer in setOf("native","vulkan") || isAngle)) SettingsPanel {
+    if (renderer in setOf("native","vulkan") || isAngle) SettingsPanel {
         SettingsHeading(ui.t("纹理缓存"))
         SettingToggle(ui,"textureOriginalsOnDisk","纹理备份存到磁盘（实验）",true)
         Text(ui.t("按实例保存，重启游戏后生效。"),Modifier.padding(12.dp),style = MaterialTheme.typography.labelMedium)
@@ -996,7 +1067,7 @@ private fun RendererSettings(ui: LauncherUi) {
 }
 
 @Composable
-private fun InputSettings(ui: LauncherUi) {
+internal fun InputSettings(ui: LauncherUi) {
     val instance = ui.state.optString("activeInstance")
     var profile by remember(instance) { mutableStateOf<JSONObject?>(null) }
     var saving by remember(instance) { mutableStateOf(false) }

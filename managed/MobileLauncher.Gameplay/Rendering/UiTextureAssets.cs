@@ -47,6 +47,8 @@ internal static class UiTextureAssets
             || name.StartsWith("MobileControls/", StringComparison.Ordinal)
             || name.StartsWith("MobileHud/", StringComparison.Ordinal);
         var root = layoutArt ? LayoutRoot : Root;
+        if (string.IsNullOrEmpty(root) && name is ("MobileControls/DashGlyph" or "MobileControls/DashGlyphLeft"))
+            root = Root;
         var original = string.IsNullOrEmpty(root) ? null : Path.Combine(root, Aliases.GetValueOrDefault(name, name) + ".rawimg");
         return Paths[name] = File.Exists(original) ? original : drawn;
     }

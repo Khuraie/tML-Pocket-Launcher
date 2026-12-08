@@ -294,6 +294,7 @@ def prepare_launcher_assets() -> None:
         REPO_ROOT / "external/tML-Pocket-Patches/bin/Release/net10.0/MobileLauncher.Patches.dll",
         asset_root / "MobileLauncher.Patches.dll",
     )
+    shutil.copy2(REPO_ROOT / "external/tML-Pocket-Patches/bin/Release/net10.0/Pocket.Patches.Abstractions.dll", asset_root)
     shutil.copy2(
         REPO_ROOT / "external/tML-Pocket-Patches/LICENSE",
         asset_root / "RotatingartLauncher-LICENSE.txt",

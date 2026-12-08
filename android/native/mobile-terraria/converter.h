@@ -99,5 +99,6 @@ inline void save(const fs::path &path, View data)
     stream.close();
 }
 
-std::string convert(const fs::path &workspace, const fs::path &output, const Progress &progress);
+std::string convert(const fs::path &workspace, const fs::path &output, const Progress &progress,
+    const char **stageOut = nullptr);
 }

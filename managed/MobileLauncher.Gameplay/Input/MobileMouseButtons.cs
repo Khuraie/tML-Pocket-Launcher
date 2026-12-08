@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
 using MonoMod.RuntimeDetour;
@@ -15,12 +16,62 @@ internal static class MobileMouseButtons
 	private static Buttons active, previous;
 	private static Buttons heldControlButtons;
 	private static bool maskTouchLeft;
-	private static bool worldRightSnapshot;
+	private static bool rightSnapshot;
+
+	internal static void RightClickInventoryItem(Player player, int slot)
+		=> RightClickInventorySlot(player.inventory, Terraria.UI.ItemSlot.Context.InventoryItem, slot, null);
+
+	internal static void RightClickInventorySlot(Item[] items, int context, int slot, Vector2? position)
+	{
+		var mouse = PlayerInput.MouseInfo;
+		Vector2? savedPointer = controlPointer;
+		int x = Main.mouseX, y = Main.mouseY;
+		Item hover = Main.HoverItem;
+		string hoverName = Main.hoverItemName;
+		bool right = Main.mouseRight, release = Main.mouseRightRelease, snapshot = rightSnapshot;
+		try {
+			rightSnapshot = Main.mouseRight = Main.mouseRightRelease = true;
+			if (position is { } point) {
+				controlPointer = point;
+				Main.mouseX = (int)point.X;
+				Main.mouseY = (int)point.Y;
+			}
+			PlayerInput.MouseInfo = Merge(mouse, SnapshotButtons);
+			Main.HoverItem = items[slot];
+			Main.hoverItemName = Main.HoverItem.HoverName;
+			Terraria.UI.ItemSlot.RightClick(items, context, slot);
+		}
+		finally {
+			rightSnapshot = snapshot;
+			controlPointer = savedPointer;
+			Main.mouseX = x;
+			Main.mouseY = y;
+			PlayerInput.MouseInfo = mouse;
+			Main.mouseRight = right;
+			Main.mouseRightRelease = release;
+			Main.HoverItem = hover;
+			Main.hoverItemName = hoverName;
+		}
+	}
+	private static readonly FieldInfo fnaWheel = typeof(Mouse).GetField("INTERNAL_MouseWheel", BindingFlags.Static | BindingFlags.NonPublic);
+
 	internal static void Scroll(int notches)
 	{
 		if (notches == 0) return;
-		// FNA consumes SDL wheel events before the next input update and converts
-		// each notch to 120. All mouse snapshots then share the same counter.
+		if (fnaWheel?.GetValue(null) is int total) {
+			// Hardware was sampled before PostUpdateInput. Publish this notch to the
+			// same cumulative counter and to the snapshots mods will read this tick.
+			int delta = unchecked(notches * 120);
+			fnaWheel.SetValue(null, unchecked(total + delta));
+			var mouse = PlayerInput.MouseInfo;
+			PlayerInput.MouseInfo = new MouseState(mouse.X, mouse.Y, unchecked(mouse.ScrollWheelValue + delta),
+				mouse.LeftButton, mouse.MiddleButton, mouse.RightButton, mouse.XButton1, mouse.XButton2);
+			PlayerInput.ScrollWheelValue += delta;
+			PlayerInput.ScrollWheelDelta += delta;
+			PlayerInput.ScrollWheelDeltaForUI += delta;
+			return;
+		}
+		// Other FNA builds can still consume a wheel event during their next SDL poll.
 		var wheelEvent = new SDL2.SDL.SDL_Event {
 			wheel = new SDL2.SDL.SDL_MouseWheelEvent {
 				type = SDL2.SDL.SDL_EventType.SDL_MOUSEWHEEL,
@@ -53,10 +104,10 @@ internal static class MobileMouseButtons
 		=> new Hook(typeof(Mouse).GetMethod(nameof(Mouse.GetState), Type.EmptyTypes),
 			(Func<Func<MouseState>, MouseState>)ReadMouse);
 
-	internal static void BeginFrame() { previous = active; active = Buttons.None; controlPointer = null; maskTouchLeft = worldRightSnapshot = false; }
-	internal static void Reset() { active = previous = heldControlButtons = Buttons.None; controlPointer = lastPointer = null; maskTouchLeft = worldRightSnapshot = false; }
+	internal static void BeginFrame() { previous = active; active = Buttons.None; controlPointer = null; maskTouchLeft = rightSnapshot = false; }
+	internal static void Reset() { active = previous = heldControlButtons = Buttons.None; controlPointer = lastPointer = null; maskTouchLeft = rightSnapshot = false; }
 
-	private static Buttons SnapshotButtons => active | (worldRightSnapshot ? Buttons.Right : Buttons.None);
+	private static Buttons SnapshotButtons => active | (rightSnapshot ? Buttons.Right : Buttons.None);
 	private static MouseState ReadMouse(Func<MouseState> original)
 		=> Merge(original(), SnapshotButtons);
 
@@ -80,6 +131,10 @@ internal static class MobileMouseButtons
 			heldControlButtons = (left ? Buttons.Left : Buttons.None)
 				| (MobileWorldInteraction.RightControlHeld ? Buttons.Right : Buttons.None);
 		}
+		// Only publish a UI mouse pulse when the tooltip or storage UI actually reads it.
+		// Native slots receive their single explicit ItemSlot callback below the input pass.
+		var selectionPoint = MobileInventorySystem.SelectedRightPointer;
+		if (selectionPoint is { } point) PositionPointer(point);
 		active = heldControlButtons | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
 		// SDL can keep reporting its primary touch as a left click while another HUD finger remains.
 		maskTouchLeft = MobileTrackpad.EmulatesTouchMouse && MobileJoystickInput.CanUseWorldItem
@@ -87,7 +142,8 @@ internal static class MobileMouseButtons
 			&& !PlayerInput.Triggers.Current.MouseLeft;
 		// World interaction already publishes the logical right-click edges, including repeats.
 		// Mirror the hold only in the mouse snapshots so those edges are not recomputed.
-		worldRightSnapshot = MobileWorldInteraction.RightControlHeld;
+		rightSnapshot = MobileWorldInteraction.RightControlHeld || selectionPoint.HasValue;
+		if (selectionPoint.HasValue) Main.mouseRight = Main.mouseRightRelease = true;
 		if ((SnapshotButtons | previous) == Buttons.None && !maskTouchLeft) return;
 		PlayerInput.MouseInfo = Merge(PlayerInput.MouseInfo, SnapshotButtons);
 		if (((active | previous) & Buttons.Left) != 0)

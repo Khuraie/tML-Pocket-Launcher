@@ -7,6 +7,7 @@ data class PreparedGame(
     val runtimeRoot: String,
     val workingDirectory: String,
     val arguments: Array<String>,
+    val tmlVersion: String,
     val tmlAssembly: String,
     val contentDirectory: String,
     val terrariaDirectory: String,

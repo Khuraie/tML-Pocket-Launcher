@@ -21,11 +21,17 @@ public:
         }
     }
 
-    Bytes finish() {
+    void reset() {
+        data.clear();
+        pending = 0;
+        used = 0;
+    }
+
+    View finishInPlace() {
         if (used) bits(0, 16 - used);
         // The FNA decoder looks ahead by up to one word when reading a symbol.
         put(data, 0, 2);
-        return std::move(data);
+        return data;
     }
 
 private:
@@ -142,13 +148,14 @@ void addMatch(std::vector<Token> &tokens, int distance, int length, std::array<i
     tokens.push_back({256 + 8 * slot + primary, length >= 9 ? length - 9 : -1, extraOffset, offsetBits});
 }
 
-std::vector<Token> tokenize(View frame, std::array<int, 3> &recent)
+void tokenize(View frame, std::array<int, 3> &recent, Bytes &packed, std::vector<Token> &tokens)
 {
     // LZ4 and LZX both use backward references. Reuse the existing LZ4 match
     // finder and serialize its sequences as LZX literals and matches.
-    Bytes packed(LZ4_compressBound(frame.size()));
+    const size_t bound = static_cast<size_t>(LZ4_compressBound(static_cast<int>(frame.size())));
+    if (packed.size() < bound) packed.resize(bound);
     const int size = LZ4_compress_default(reinterpret_cast<const char *>(frame.data()),
-        reinterpret_cast<char *>(packed.data()), frame.size(), packed.size());
+        reinterpret_cast<char *>(packed.data()), frame.size(), bound);
     require(size > 0, "Could not find XNB compression matches");
     Reader sequences{View(packed).first(size)};
     const auto length = [&](int value) {
@@ -160,8 +167,8 @@ std::vector<Token> tokenize(View frame, std::array<int, 3> &recent)
         } while (extension == 255);
         return value;
     };
-    std::vector<Token> tokens;
-    tokens.reserve(frame.size());
+    tokens.clear();
+    if (tokens.capacity() < frame.size()) tokens.reserve(frame.size());
     while (sequences.pos < sequences.bytes.size()) {
         const auto descriptor = sequences.read<uint8_t>();
         for (auto literal : sequences.take(length(descriptor >> 4))) tokens.push_back({literal});
@@ -175,19 +182,22 @@ std::vector<Token> tokenize(View frame, std::array<int, 3> &recent)
             remaining -= count;
         }
     }
-    return tokens;
 }
 }
 
 Bytes encodeXnbLzx(View input)
 {
     Bytes encoded;
+    encoded.reserve(input.size() / 2 + 256);
+    Bytes packed;
+    std::vector<Token> tokens;
+    BitWriter writer;
     Huffman<mainSymbols> previousMain;
     Huffman<lengthSymbols> previousLengths;
     std::array<int, 3> recent{1, 1, 1};
     for (size_t offset = 0; offset < input.size(); offset += frameSize) {
         const auto frame = input.subspan(offset, std::min<size_t>(frameSize, input.size() - offset));
-        auto tokens = tokenize(frame, recent);
+        tokenize(frame, recent, packed, tokens);
         std::array<int, mainSymbols> mainFrequency{};
         std::array<int, lengthSymbols> lengthFrequency{};
         for (const auto &token : tokens) {
@@ -196,7 +206,7 @@ Bytes encodeXnbLzx(View input)
         }
         const auto main = buildTree(mainFrequency);
         const auto lengths = buildTree(lengthFrequency);
-        BitWriter writer;
+        writer.reset();
         if (!offset) writer.bits(0, 1); // No Intel executable transform.
         writer.bits(1, 3); // LZX verbatim block.
         writer.bits(frame.size(), 24);
@@ -208,7 +218,7 @@ Bytes encodeXnbLzx(View input)
             if (token.lengthCode >= 0) lengths.emit(writer, token.lengthCode);
             writer.bits(token.extraOffset, token.offsetBits);
         }
-        auto block = writer.finish();
+        const View block = writer.finishInPlace();
         require(block.size() < 0xff00, "LZX block exceeds the XNB frame limit");
         if (frame.size() != frameSize) {
             encoded.push_back(0xff);

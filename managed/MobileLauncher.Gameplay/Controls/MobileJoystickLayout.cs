@@ -179,13 +179,16 @@ internal static class MobileJoystickLayout
 		List<MobileCustomControl> PresetControls, bool PresetUsesMobilePositions, int PresetControlCount, float ControlScale, int EdgePadding,
 		float LeftOffsetX, float LeftOffsetY, float RightOffsetX, float RightOffsetY, MobileControlLayoutMode Mode, bool ShowTopButtons,
 		bool ShowModHotkeyWheel, int ModWheelCount, MobileHotbarOrientation Orientation, float UiScaleWanted, float ToolbarY,
-		MobileInterfaceLayoutProfile Profile, int ProfileVersion);
+		MobileInterfaceLayoutProfile Profile, int ProfileVersion, bool OverlayButtons);
 
 	private static bool hasCachedControlsLayout;
 	private static ControlsLayoutKey cachedControlsLayoutKey;
 	private static MobileControlLayout cachedControlsLayout;
 
-	public static MobileControlLayout CreateControlsLayout(MobileJoystickConfig config, int width, int height, MobileCustomPreset customPreset = null)
+	internal static bool OverlayMapVisible => Main.mapEnabled && Main.mapStyle == 2 && !Main.mapFullscreen && !Main.gameMenu;
+
+	public static MobileControlLayout CreateControlsLayout(MobileJoystickConfig config, int width, int height, MobileCustomPreset customPreset = null,
+		bool includeOverlayControls = true)
 	{
 		if (MobileMenuSystem.EditingCustomControls || MobileMenuSystem.DrawingEditorScene) {
 			hasCachedControlsLayout = false;
@@ -202,14 +205,40 @@ internal static class MobileJoystickLayout
 			active?.LeftStickOffsetX ?? 0f, active?.LeftStickOffsetY ?? 0f, active?.RightStickOffsetX ?? 0f, active?.RightStickOffsetY ?? 0f,
 			config?.ControlLayout ?? default, config?.ShowTopButtons ?? false, config?.ShowModHotkeyWheel ?? false, MobileModKeybinds.WheelSignature,
 			config?.HotbarOrientation ?? MobileHotbarOrientation.Vertical,
-			Main.UIScaleWanted, MobileResourceLayoutSystem.ToolbarCenterY(width, height), profile, profile?.Version ?? 0);
+			Main.UIScaleWanted, MobileResourceLayoutSystem.ToolbarCenterY(width, height), profile, profile?.Version ?? 0,
+			includeOverlayControls && OverlayMapVisible);
 		if (hasCachedControlsLayout && key.Equals(cachedControlsLayoutKey)) return cachedControlsLayout;
 
 		MobileControlLayout layout = BuildControlsLayout(config, width, height, null);
+		if (key.OverlayButtons) layout = AddMapOpacityButtons(layout, width, height);
 		cachedControlsLayoutKey = key;
 		cachedControlsLayout = layout;
 		hasCachedControlsLayout = true;
 		return layout;
+	}
+
+	private static MobileControlLayout AddMapOpacityButtons(MobileControlLayout layout, int width, int height)
+	{
+		var anchors = layout.Buttons.Where(b => IsToolbarButton(b) && b.Center.X >= width * .5f && b.Center.Y < height * .25f)
+			.OrderBy(b => b.Center.X).Take(2).ToArray();
+		if (anchors.Length < 2) return layout;
+		var buttons = new List<MobileControlButton>(layout.Buttons);
+		for (int i = 0; i < anchors.Length; i++) {
+			var anchor = anchors[i];
+			var action = i == 0 ? MobileControlAction.MapAlphaDown : MobileControlAction.MapAlphaUp;
+			string symbol = i == 0 ? "−" : "+";
+			var center = anchor.Center + new Vector2(0, MobileControlAvoidance.Bounds(anchor).Height);
+			var style = anchor.Launcher?.Clone();
+			if (style != null) {
+				style.Data["keycode"] = "ACTION_" + action;
+				style.Data["name"] = symbol;
+				style.Data.Remove("nativeTexture");
+			}
+			buttons.Add(new(action, GetDefaultTexture(action), center, anchor.Radius, "overlay-" + action,
+				launcher: style, dimensions: anchor.Dimensions, appearance: anchor.Appearance, name: symbol,
+				showInInventory: anchor.ShowInInventory));
+		}
+		return new(layout.JoystickCenter, layout.JoystickRadius, layout.AttackCenter, layout.AttackRadius, buttons.ToArray(), layout.Scale, layout.Sticks);
 	}
 
 	private static MobileControlLayout BuildControlsLayout(MobileJoystickConfig config, int width, int height, MobileCustomPreset customPreset)
@@ -459,7 +488,8 @@ internal static class MobileJoystickLayout
 		MobileControlAction.MapStyle or MobileControlAction.MapAlphaCycle => "MapStyle",
 		MobileControlAction.Settings or MobileControlAction.ToggleGameControls => "Settings",
 		MobileControlAction.TogglePointerMode or MobileControlAction.PerformanceDisplay or MobileControlAction.ShowKeyboard
-			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight => "PhoneTealCircle",
+			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight
+			or MobileControlAction.Dash => "PhoneTealCircle",
 		MobileControlAction.Chat => "ChatBubble",
 		MobileControlAction.ZoomIn => "ZoomIn",
 		MobileControlAction.ZoomOut => "ZoomOut",
@@ -481,6 +511,7 @@ internal static class MobileJoystickLayout
 
 	internal static bool IsToolbarButton(MobileControlButton button) => button.Action is MobileControlAction.Chat
 		or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay
+		or MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp
 		|| button.Launcher?.String("keycode") is "ACTION_Chat" or "ACTION_Map" or "ACTION_MapStyle" or "ACTION_PerformanceDisplay";
 
 	private static void SpaceCustomToolbar(List<MobileControlButton> buttons, int width, int height)
@@ -520,9 +551,11 @@ internal static class MobileJoystickLayout
 	internal static Rectangle DefaultMinimapBounds(MobileJoystickConfig config, int width, int height)
 	{
 		float scale = GetHudScale(width, height);
-		float resolutionScale = Math.Min(height / 1080f, width / 1920f);
-		int mapWidth = Math.Max(1, (int)MathF.Round(360f * resolutionScale * MobileUiScale.MinimapRatio(Main.MapScale)));
-		int mapHeight = Math.Max(1, (int)MathF.Round(mapWidth * (MobileMinimapSystem.FrameHeight / (float)MobileMinimapSystem.FrameWidth)));
+		Point size = MobileMinimapSystem.LogicalFrameSize;
+		// At 100% the native map has Terraria's own logical dimensions at the current UI scale.
+		Point mapSize = config?.LargeMinimap == true ? MobileUiScale.NativeMinimapSize(size, Main.UIScale, Main.MapScale)
+			: MobileUiScale.CompactMinimapSize(width, height, Main.MapScale);
+		int mapWidth = mapSize.X, mapHeight = mapSize.Y;
 		int edge = Math.Max(4, (int)((config?.EdgePadding ?? 18) * scale * .5f));
 		var bounds = new Rectangle(width - edge - (int)(40f * scale) - mapWidth, (int)(64f * scale), mapWidth, mapHeight);
 		return MobileResourceLayoutSystem.PlaceMinimap(bounds, width, height, Math.Max(1, (int)MathF.Round(3f * scale)));

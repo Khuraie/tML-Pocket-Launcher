@@ -3,6 +3,7 @@
 
 #include <array>
 #include <numeric>
+#include <unordered_set>
 
 namespace terraria {
 namespace {
@@ -33,11 +34,21 @@ void character(Bytes &out, uint16_t code)
         out.push_back(0x80 | (code & 63));
     }
 }
+void ensureParentDir(const fs::path &parent)
+{
+    thread_local std::unordered_set<std::string> created;
+    if (created.size() > 256) created.clear();
+    const std::string key = parent.string();
+    if (created.contains(key)) return;
+    fs::create_directories(parent);
+    created.insert(key);
+}
 }
 
 void writeXnb(const fs::path &path, std::span<const std::string_view> readers, View payload, bool compress)
 {
     Bytes header;
+    header.reserve(compress ? payload.size() + 256 : 256);
     sevenBit(header, readers.size());
     for (const auto reader : readers) {
         sevenBit(header, reader.size());
@@ -54,7 +65,7 @@ void writeXnb(const fs::path &path, std::span<const std::string_view> readers, V
     Bytes prefix{'X', 'N', 'B', 'w', 5, static_cast<uint8_t>(compress ? 0x81 : 1)};
     put(prefix, compress ? 14 + compressed.size() : 10 + contentLength);
     if (compress) put(prefix, contentLength);
-    fs::create_directories(path.parent_path());
+    ensureParentDir(path.parent_path());
     auto file = outputFile(path);
     write(file, prefix);
     if (compress) write(file, compressed);
@@ -71,9 +82,20 @@ Bytes texturePayload(Image image)
     payload.reserve(20 + image.rgba.size());
     for (uint32_t field : {0u, uint32_t(image.width), uint32_t(image.height), 1u, uint32_t(image.rgba.size())})
         put(payload, field);
-    for (size_t offset = 0; offset < image.rgba.size(); offset += 4)
-        for (size_t channel = 0; channel < 3; ++channel)
-            image.rgba[offset + channel] = image.rgba[offset + channel] * image.rgba[offset + 3] / 255;
+    uint8_t *rgba = image.rgba.data();
+    const size_t n = image.rgba.size();
+    for (size_t offset = 0; offset < n; offset += 4) {
+        const uint8_t a = rgba[offset + 3];
+        if (a == 0) {
+            rgba[offset] = 0;
+            rgba[offset + 1] = 0;
+            rgba[offset + 2] = 0;
+        } else if (a != 255) {
+            rgba[offset] = static_cast<uint8_t>((uint32_t(rgba[offset]) * a) / 255u);
+            rgba[offset + 1] = static_cast<uint8_t>((uint32_t(rgba[offset + 1]) * a) / 255u);
+            rgba[offset + 2] = static_cast<uint8_t>((uint32_t(rgba[offset + 2]) * a) / 255u);
+        }
+    }
     append(payload, image.rgba);
     return payload;
 }
@@ -146,9 +168,7 @@ Image loadAtlas(const UnityResources &unity, const std::string &path)
         }
     }
     if (const auto it = unity.assets.find(path + "_a"); it != unity.assets.end()) {
-        const auto alpha = unity.texture(it->second);
-        require(alpha.width == image.width && alpha.height == image.height, "Atlas alpha map size mismatch");
-        for (size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = alpha.rgba[i];
+        unity.applyAlpha(it->second, image);
     }
     return image;
 }

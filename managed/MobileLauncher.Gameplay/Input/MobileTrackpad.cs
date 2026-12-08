@@ -37,9 +37,17 @@ internal static class MobileTrackpad
     // owns its finger but keeps the mouse over the UI the player is operating.
     private static readonly HashSet<int> pointerControlFingers = new();
     private static bool parkDirectPointer;
+    private static int directPointerFinger = NoContact;
     private static bool usingSdlMouse;
     internal static bool EmulatesTouchMouse => usingSdlMouse && MobileTouchInput.UsingTouch;
+    internal static Vector2 WheelPointer => Enabled || parkDirectPointer && directPointerFinger != NoContact
+        ? ScreenPosition : MobileMouseButtons.LastPointer;
     internal static bool Enabled => !usingSdlMouse && !MobileTouchInput.UsingKeyboardMouse && MobileJoystickConfig.Instance?.ShowMouseCursor == true;
+    internal static bool WantsTapMouse => Main.hasFocus && !Enabled &&
+        (usingSdlMouse || MobileJoystickConfig.Instance is { EnableTouchInput: true } config
+            && (Main.gameMenu || config.SingleTapLeftClick)
+            && !MobileMenuSystem.UsesDirectEditorTouch && switchingContacts.Count == 0);
+    internal static bool RefreshTouchMouseMode() => usingSdlMouse = TouchMouseEnabled() != 0;
     internal static TouchCollection ControlContacts { get; private set; } = EmptyContacts;
     internal static IReadOnlyList<MobileTouchContact> PinchContacts => pinchContacts;
     internal static void CancelMapPress() => mapPressEligible = false;
@@ -60,34 +68,46 @@ internal static class MobileTrackpad
 
     internal static (Vector2 Position, bool Pressed)? Sample()
     {
-        usingSdlMouse = TouchMouseEnabled() != 0;
+        RefreshTouchMouseMode();
         if (StargazingTouch.Sample() is { } telescope) {
             MobileTouchInput.SampleTapMouse(false);
             ClearGesture();
             cursor = Vector2.Clamp(telescope.Position / Vector2.Max(Bounds - Vector2.One, Vector2.One), Vector2.Zero, Vector2.One);
             return telescope;
         }
-        var directMouse = MobileTouchInput.SampleTapMouse(Main.hasFocus && !Enabled &&
-            (usingSdlMouse || MobileJoystickConfig.Instance is { EnableTouchInput: true, SingleTapLeftClick: true }
-                && !MobileMenuSystem.UsesDirectEditorTouch && switchingContacts.Count == 0), mirrored: usingSdlMouse);
+        var directMouse = MobileTouchInput.SampleTapMouse(WantsTapMouse, mirrored: usingSdlMouse);
         if (!Enabled && Main.hasFocus && !MobileMenuSystem.UsesDirectEditorTouch && !Main.gameMenu) {
             var directTouches = MobileTouchInput.GetState();
-            bool otherTouch = false;
+            // Keep the release reserved across repeated polls of the same sample.
+            pointerControlFingers.RemoveWhere(id => !ContainsContact(directTouches, id));
+            TouchLocation? otherTouch = null;
             foreach (var touch in directTouches) {
                 if (touch.State == TouchLocationState.Pressed && MobileJoystickInput.StartsOnDirectControl(touch, pointerControlsOnly: true)) {
                     pointerControlFingers.Add(touch.Id);
                     parkDirectPointer = true;
                 }
-                if (!pointerControlFingers.Contains(touch.Id)) otherTouch = true;
+                if (pointerControlFingers.Contains(touch.Id)) continue;
+                if (touch.Id == directPointerFinger || !otherTouch.HasValue && touch.State == TouchLocationState.Pressed
+                    && !MobileJoystickInput.StartsOnDirectControl(touch)) otherTouch = touch;
             }
-            pointerControlFingers.RemoveWhere(id => !ContainsActiveContact(directTouches, id));
-            if (otherTouch || MobileTouchInput.UsingKeyboardMouse || PlayerInput.UsingGamepad) parkDirectPointer = false;
+            if (MobileTouchInput.UsingKeyboardMouse || PlayerInput.UsingGamepad) parkDirectPointer = false;
+            if (parkDirectPointer && otherTouch is { } other) {
+                if (pointerControlFingers.Count != 0 || other.Id == directPointerFinger) {
+                    // SDL can still mirror the wheel finger. Route the independent UI finger itself.
+                    directPointerFinger = other.Id;
+                    SetScreenPosition(MobileJoystickInput.ScaleTouchPosition(other.Position));
+                    return (other.Position, other.State is TouchLocationState.Pressed or TouchLocationState.Moved);
+                }
+                parkDirectPointer = false;
+            }
+            directPointerFinger = otherTouch?.Id ?? NoContact;
             if (parkDirectPointer) {
                 SetScreenPosition(MobileMouseButtons.LastPointer);
                 return (cursor * (Bounds - Vector2.One), false);
             }
         } else {
             pointerControlFingers.Clear();
+            directPointerFinger = NoContact;
             parkDirectPointer = false;
         }
         if (usingSdlMouse) {
@@ -96,6 +116,9 @@ internal static class MobileTrackpad
             // Android mirrors the same primary finger to SDL's mouse. Its state poll can
             // miss a whole tap or click the world beneath a shortcut that already owns it.
             if (directMouse.HasValue) return directMouse;
+            // An idle mirrored mouse may still be at its pre-dialog position. Let
+            // the touch adapter poll contacts until a finger or real mouse takes over.
+            if (Main.gameMenu && !MobileTouchInput.UsingKeyboardMouse) return null;
             var buttons = SDL2.SDL.SDL_GetMouseState(out int x, out int y);
             var window = SDL2.SDL.SDL_GetMouseFocus();
             var position = new Vector2(x, y);
@@ -279,6 +302,7 @@ internal static class MobileTrackpad
         ClearGesture();
         switchingContacts.Clear();
         pointerControlFingers.Clear();
+        directPointerFinger = NoContact;
         parkDirectPointer = false;
         hasLastSdlMouse = lastSdlMousePressed = false;
         lastSdlMousePosition = Vector2.Zero;

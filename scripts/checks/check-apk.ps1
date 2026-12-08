@@ -25,15 +25,16 @@ if ($entries -match '^assets/runtime-arm64-net11/dotnet\.tar\.xz$') {
     throw 'APK contains a downloadable .NET 11 runtime archive'
 }
 
+if ($entries -match '^lib/[^/]+/lib(SDL2_native|FNA3D_sdl2|FAudio_sdl2)\.so$') {
+    throw 'APK contains the retired native SDL2 backend'
+}
+
 foreach ($required in @(
     'lib/arm64-v8a/libmain.so',
     'lib/arm64-v8a/libtheorafile.so',
     'lib/arm64-v8a/libdotnethost.so',
     'lib/arm64-v8a/libSDL3.so',
     'lib/arm64-v8a/libSDL2_compat.so',
-    'lib/arm64-v8a/libSDL2_native.so',
-    'lib/arm64-v8a/libFNA3D_sdl2.so',
-    'lib/arm64-v8a/libFAudio_sdl2.so',
     'lib/arm64-v8a/libFNA3D_sdl3.so',
     'lib/arm64-v8a/libFAudio_sdl3.so',
     'lib/arm64-v8a/libc++_shared.so',
@@ -50,6 +51,9 @@ foreach ($required in @(
     'assets/launcher/MobileLauncher.Host.runtimeconfig.json',
     'assets/launcher/MobileLauncher.Bootstrap.dll',
     'assets/launcher/MobileLauncher.Patches.dll',
+    'assets/patches/Game/manifest.json',
+    'assets/patches/Mods/NoxusBoss/manifest.json',
+    'assets/launcher/Pocket.Patches.Abstractions.dll',
     'assets/launcher/RotatingartLauncher-LICENSE.txt',
     'assets/launcher/MobileLauncher.Gameplay.dll',
     'assets/launcher/Stores/MobileLauncher.Stores.dll',

@@ -31,6 +31,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 			return;
 		}
 		On_FancyClassicPlayerResourcesDisplaySet.DrawLifeBar += DrawFancyLife;
+		IL_FancyClassicPlayerResourcesDisplaySet.DrawLifeBar += ArrangeFancyHearts;
 		On_FancyClassicPlayerResourcesDisplaySet.DrawManaBar += DrawFancyMana;
 		IL_FancyClassicPlayerResourcesDisplaySet.DrawManaBar += WrapFancyStars;
 		IL_ClassicPlayerResourcesDisplaySet.DrawMana += WrapClassicStars;
@@ -53,6 +54,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 			return;
 		}
 		On_FancyClassicPlayerResourcesDisplaySet.DrawLifeBar -= DrawFancyLife;
+		IL_FancyClassicPlayerResourcesDisplaySet.DrawLifeBar -= ArrangeFancyHearts;
 		On_FancyClassicPlayerResourcesDisplaySet.DrawManaBar -= DrawFancyMana;
 		IL_FancyClassicPlayerResourcesDisplaySet.DrawManaBar -= WrapFancyStars;
 		IL_ClassicPlayerResourcesDisplaySet.DrawMana -= WrapClassicStars;
@@ -74,26 +76,34 @@ public class MobileResourceLayoutSystem : MobileSystem
 
 	private static ulong cachedToolbarTick = ulong.MaxValue;
 	private static int cachedToolbarWidth, cachedToolbarHeight;
-	private static Rectangle cachedToolbarBounds;
+	private readonly record struct ToolbarGeometry(Rectangle Bounds, Rectangle TopRow, Rectangle AlphaDown, Rectangle AlphaUp);
+	private static ToolbarGeometry cachedToolbar;
+	private static bool cachedOverlayVisible;
 
-	private static Rectangle Toolbar(int width, int height)
+	private static Rectangle Toolbar(int width, int height) => GetToolbar(width, height).Bounds;
+
+	private static ToolbarGeometry GetToolbar(int width, int height)
 	{
 		ulong tick = Main.GameUpdateCount;
-		if (tick == cachedToolbarTick && width == cachedToolbarWidth && height == cachedToolbarHeight && !MobileMenuSystem.DrawingEditorHud) {
-			return cachedToolbarBounds;
+		bool overlay = MobileJoystickLayout.OverlayMapVisible;
+		if (tick == cachedToolbarTick && width == cachedToolbarWidth && height == cachedToolbarHeight && overlay == cachedOverlayVisible && !MobileMenuSystem.DrawingEditorHud) {
+			return cachedToolbar;
 		}
 		var config = MobileJoystickConfig.Instance;
-		Rectangle bounds = Rectangle.Empty;
+		Rectangle bounds = Rectangle.Empty, topRow = Rectangle.Empty, down = Rectangle.Empty, up = Rectangle.Empty;
 		foreach (var button in MobileJoystickLayout.CreateControlsLayout(config, width, height).Buttons) {
 			if (!MobileJoystickLayout.IsToolbarButton(button) || button.Center.X < width * .5f || button.Center.Y >= height * .25f) continue;
-			var box = button.Bounds;
+			var box = MobileControlAvoidance.Bounds(button);
 			bounds = bounds.IsEmpty ? box : Rectangle.Union(bounds, box);
+			if (button.Action == MobileControlAction.MapAlphaDown) down = box;
+			else if (button.Action == MobileControlAction.MapAlphaUp) up = box;
+			else topRow = topRow.IsEmpty ? box : Rectangle.Union(topRow, box);
 		}
 		cachedToolbarTick = tick;
 		cachedToolbarWidth = width;
 		cachedToolbarHeight = height;
-		cachedToolbarBounds = bounds;
-		return bounds;
+		cachedOverlayVisible = overlay;
+		return cachedToolbar = new(bounds, topRow, down, up);
 	}
 
 	private static float RegionPixels(MobileInterfaceRegion region, int width, int height)
@@ -224,7 +234,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 	// Map drawing, hit testing and dependent HUD layers all need the same meter positions.
 	private readonly record struct MeterGeometry(Rectangle Bounds, Point Shift);
 	private readonly record struct MeterKey(ulong Tick, int Width, int Height, bool Inventory, float Ui,
-		MobileInterfaceLayoutProfile Profile, int ProfileVersion, bool VanillaMap, Rectangle Map);
+		MobileInterfaceLayoutProfile Profile, int ProfileVersion, bool VanillaMap, Rectangle Map, bool OverlayVisible);
 	private static MeterKey? meterKey;
 	private static MeterGeometry? cachedLife, cachedMana;
 
@@ -233,7 +243,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 		bool vanillaMap = MobileMinimapSystem.HasVanillaMinimap;
 		var profile = MobileMenuSystem.InterfaceLayoutDraft ?? MobileJoystickConfig.Instance?.InterfaceLayout;
 		var key = new MeterKey(Main.GameUpdateCount, width, height, Main.playerInventory, MobileUiScale.SliderValue,
-			profile, profile?.Version ?? 0, vanillaMap, vanillaMap ? MapObstacle(width, height) : Rectangle.Empty);
+			profile, profile?.Version ?? 0, vanillaMap, vanillaMap ? MapObstacle(width, height) : Rectangle.Empty, MobileJoystickLayout.OverlayMapVisible);
 		ref var cached = ref (region == MobileInterfaceRegion.Life ? ref cachedLife : ref cachedMana);
 		if (meterKey != key || MobileMenuSystem.DrawingEditorHud) {
 			meterKey = key;
@@ -250,7 +260,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 	private static Point MeterShift(MobileInterfaceRegion region, Rectangle bounds, int width, int height)
 	{
 		if (Main.playerInventory) return Point.Zero;
-		var toolbar = Toolbar(width, height);
+		var toolbar = GetToolbar(width, height);
 		var hotbar = MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height).Bounds;
 		Rectangle life = Rectangle.Empty;
 		if (Main.ResourceSetsManager?.ActiveSet is HorizontalBarsPlayerResourcesDisplaySet && horizontalHookAvailable) {
@@ -262,7 +272,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 		}
 		// With vanilla map artwork, the map stays put; move the meters around its viewport.
 		var map = MobileMinimapSystem.HasVanillaMinimap ? MapObstacle(width, height) : Rectangle.Empty;
-		var fit = FitHud(bounds, [toolbar, hotbar, life, map], width, height, 0);
+		var fit = FitHud(bounds, [toolbar.TopRow, toolbar.AlphaDown, toolbar.AlphaUp, hotbar, life, map], width, height, 0);
 		return new(fit.X - bounds.X, fit.Y - bounds.Y);
 	}
 
@@ -271,7 +281,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 		float ui = RegionPixels(region, width, height);
 		Rectangle Pixels(float x, float y, float w, float h) => new((int)MathF.Round(x * ui), (int)MathF.Round(y * ui),
 			Math.Max(1, (int)MathF.Round(w * ui)), Math.Max(1, (int)MathF.Round(h * ui)));
-		Rectangle toolbar = Toolbar(width, height);
+		Rectangle toolbar = GetToolbar(width, height).TopRow;
 		if (Main.ResourceSetsManager?.ActiveSet is HorizontalBarsPlayerResourcesDisplaySet) {
 			bool mana = region == MobileInterfaceRegion.Mana && horizontalHookAvailable;
 			return Pixels(width / ui - 316 + LifeOffset(width, toolbar, ui), mana ? 39 - LifeLift : 0, 278, (horizontalHookAvailable ? 48 : 88) - (mana ? 0 : LifeLift));
@@ -329,13 +339,18 @@ public class MobileResourceLayoutSystem : MobileSystem
 		Rectangle mana = layout.PlacedBounds(MobileInterfaceRegion.Mana);
 		Rectangle toolbar = Toolbar(width, height);
 		bool bars = Main.ResourceSetsManager?.ActiveSet is HorizontalBarsPlayerResourcesDisplaySet;
-		Rectangle frame = MobileMinimapSystem.VisibleFrame(map);
+		Rectangle hotbar = Main.playerInventory ? Rectangle.Empty : MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height).Bounds;
+		return AlignMinimap(map, MobileMinimapSystem.VisibleFrame(map), width, height, gap, bars, life, mana, toolbar, hotbar);
+	}
+
+	private static Rectangle AlignMinimap(Rectangle map, Rectangle frame, int width, int height, int gap, bool bars,
+		Rectangle life, Rectangle mana, Rectangle toolbar, Rectangle hotbar)
+	{
 		int insetX = frame.X - map.X, insetY = frame.Y - map.Y;
 		int right = bars ? width - gap : mana.Left - gap;
 		frame.X = right - frame.Width;
 		frame.Y = (bars ? Math.Max(life.Bottom, mana.Bottom) : life.Bottom) + gap;
 		if (frame.Left < toolbar.Right && toolbar.Left < frame.Right) frame.Y = Math.Max(frame.Y, toolbar.Bottom + gap);
-		Rectangle hotbar = Main.playerInventory ? Rectangle.Empty : MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height).Bounds;
 		Rectangle fit = FitHud(frame, [life, mana, toolbar, hotbar], width, height, gap, insetX, insetY);
 		map.X = fit.X - insetX;
 		map.Y = fit.Y - insetY;
@@ -406,7 +421,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 		if (!ReserveToolbar) return new(1f, Vector2.Zero);
 		MobileMenuSystem.RecordHudRegion(region);
 		int width = PlayerInput.RealScreenWidth;
-		Rectangle toolbar = Toolbar(width, PlayerInput.RealScreenHeight);
+		Rectangle toolbar = GetToolbar(width, PlayerInput.RealScreenHeight).TopRow;
 		float ui = RegionPixels(region, width, PlayerInput.RealScreenHeight);
 		Vector2 offset = region == MobileInterfaceRegion.Life ? new(LifeOffset(width, toolbar, ui), -LifeLift)
 			: new(0f, ManaTop(toolbar, ui, Main.ResourceSetsManager?.ActiveSet is ClassicPlayerResourcesDisplaySet) - top);
@@ -449,7 +464,48 @@ public class MobileResourceLayoutSystem : MobileSystem
 		orig(self);
 	}
 
-	private delegate void DrawStarPass(ref ResourceDrawSettings settings, SpriteBatch batch, ref bool hovered);
+	private delegate void DrawResourcePass(ref ResourceDrawSettings settings, SpriteBatch batch, ref bool hovered);
+
+	private static void ArrangeFancyHearts(ILContext il)
+	{
+		var cursor = new ILCursor(il);
+		while (cursor.TryGotoNext(i => i.MatchCall(typeof(ResourceDrawSettings), nameof(ResourceDrawSettings.Draw)))) {
+			cursor.Remove();
+			cursor.EmitDelegate<DrawResourcePass>(DrawFancyHeartRow);
+		}
+	}
+
+	private static void DrawFancyHeartRow(ref ResourceDrawSettings settings, SpriteBatch batch, ref bool hovered)
+	{
+		if (!ReserveToolbar || settings.ElementCount == 0) {
+			settings.Draw(batch, ref hovered);
+			return;
+		}
+
+		const int columns = 10;
+		const string folder = "Images/UI/PlayerResourceSets/FancyClassic/Heart_";
+		float pitch = Main.Assets.Request<Texture2D>(folder + "Middle").Width();
+		var row = settings;
+		if (row.OffsetSpriteAnchorByTexturePercentile.X != 0f) {
+			// Heart fills are center-anchored. Keep the original life index and pulse.
+			row.TopLeftAnchor.X += (columns - 1) * pitch;
+			row.OffsetPerDraw.X *= -1;
+			row.OffsetPerDrawByTexturePercentile.X *= -1;
+		} else {
+			// Pick end caps by their visual position while mods still receive the logical heart index.
+			row.TopLeftAnchor.X += (columns - row.ElementCount) * pitch;
+			float leftWidth = Main.Assets.Request<Texture2D>(folder + "Left").Width();
+			var panel = row.GetTextureMethod;
+			row.OffsetPerDrawByTexturePercentile = Vector2.Zero;
+			row.GetTextureMethod = (int index, int first, int last, out ReLogic.Content.Asset<Texture2D> texture,
+				out Vector2 offset, out float scale, out Rectangle? source) => {
+				int column = last - index;
+				panel(first + column, first, last, out texture, out offset, out scale, out source);
+				if (column > 0) offset.X += leftWidth + (column - 1) * pitch;
+			};
+		}
+		row.Draw(batch, ref hovered);
+	}
 
 	private static void WrapFancyStars(ILContext il)
 	{
@@ -457,7 +513,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 		var cursor = new ILCursor(il);
 		while (cursor.TryGotoNext(i => i.MatchCall(typeof(ResourceDrawSettings), nameof(ResourceDrawSettings.Draw)))) {
 			cursor.Remove();
-			cursor.EmitDelegate<DrawStarPass>(DrawFancyStarGrid);
+			cursor.EmitDelegate<DrawResourcePass>(DrawFancyStarGrid);
 		}
 	}
 
@@ -542,7 +598,7 @@ public class MobileResourceLayoutSystem : MobileSystem
 		}
 		int width = PlayerInput.RealScreenWidth;
 		int height = PlayerInput.RealScreenHeight;
-		float x = LifeOffset(width, Toolbar(width, height), RegionPixels(MobileInterfaceRegion.Life, width, height));
+		float x = LifeOffset(width, GetToolbar(width, height).TopRow, RegionPixels(MobileInterfaceRegion.Life, width, height));
 		horizontalLife = life;
 		horizontalMana = PlaceRightHud(MobileInterfaceRegion.Mana, width, new(x, -LifeLift));
 		horizontalMouse = new(Main.mouseX, Main.mouseY);

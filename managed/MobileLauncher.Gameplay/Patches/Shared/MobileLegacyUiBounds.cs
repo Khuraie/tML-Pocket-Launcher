@@ -12,7 +12,8 @@ public sealed partial class MobileExternalUiSystem
 {
 	private sealed class LegacyViewApi
 	{
-		internal string Layer, ModName;
+		internal string Layer, ModName, ContainerRoot;
+		internal Func<Type, LegacyViewApi, Func<object, Vector2>> ShownPosition;
 		internal Func<object, Vector2> Position, Origin, LocalPosition;
 		internal Action<object, Vector2> SetPosition;
 		internal Func<object, float> Width, Height, Scale;
@@ -32,13 +33,14 @@ public sealed partial class MobileExternalUiSystem
 		RegisterCheatSheetViews();
 	}
 
-	private static void RegisterLegacyView(Mod mod, string typeName, string layer, Func<IEnumerable<(string Name, object View)>> roots)
+	private static void RegisterLegacyView(Mod mod, string typeName, string layer, Func<IEnumerable<(string Name, object View)>> roots,
+		string containerRoot = null, Func<Type, LegacyViewApi, Func<object, Vector2>> shownPosition = null)
 	{
 		Type type = mod.Code.GetType(typeName);
 		if (type == null) return;
 		var api = new LegacyViewApi {
 			Layer = layer, ModName = mod.Name, BaseView = type,
-			Roots = roots,
+			Roots = roots, ContainerRoot = containerRoot, ShownPosition = shownPosition,
 			Position = CompilePropertyGetter<Vector2>(type.GetProperty("DrawPosition")),
 			LocalPosition = CompilePropertyGetter<Vector2>(type.GetProperty("Position")),
 			SetPosition = CompilePropertySetter<Vector2>(type.GetProperty("Position")),
@@ -81,7 +83,7 @@ public sealed partial class MobileExternalUiSystem
 			bool editing = MobileMenuSystem.DrawingModLayout || ExternalLayoutCount > 0;
 			foreach (var (key, root) in api.Roots())
 				if (root != null) CollectLegacyView(api, root, name, screen, 0, editing ? key : null,
-					containerOnly: api.ModName == "HEROsMod" && key == "masterView");
+					containerOnly: api.ContainerRoot != null && key == api.ContainerRoot);
 			if (drawingLegacyBounds.Count > before) MobileSpriteLayerLayout.PreferElementAdapter();
 		}
 	}

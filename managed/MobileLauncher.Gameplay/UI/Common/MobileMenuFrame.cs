@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Terraria;
 
 namespace MobileJoystick;
 
@@ -39,16 +41,91 @@ internal static class MobileMenuFrame
 		row.X + (int)(305 * scale), row.Center.Y - Math.Max(2, (int)(7 * scale)),
 		Math.Max(1, (int)(178 * scale)), Math.Max(4, (int)(14 * scale)));
 
-	internal static void Slider(SpriteBatch batch, Texture2D knob, Rectangle track, float fraction, float scale)
+	internal static void Slider(SpriteBatch batch, Texture2D knob, Rectangle track, float fraction, float scale, MobileSetting item)
 	{
 		Texture2D pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
 		batch.Draw(pixel, track, new Color(8, 11, 20));
 		int inset = Math.Max(1, (int)(2 * scale));
 		Rectangle inner = new(track.X + inset, track.Y + inset, Math.Max(1, track.Width - inset * 2), Math.Max(1, track.Height - inset * 2));
-		batch.Draw(pixel, inner, new Color(52, 56, 68));
+		if (item.TrackColor == null) {
+			batch.Draw(pixel, inner, new Color(52, 56, 68));
+		} else {
+			int steps = Math.Min(48, inner.Width);
+			var texel = new Rectangle(0, 0, 1, 1);
+			for (int i = 0; i < steps; i++) {
+				int left = inner.X + i * inner.Width / steps;
+				int right = inner.X + (i + 1) * inner.Width / steps;
+				float value = MathHelper.Lerp(item.Min, item.Max, i / (float)Math.Max(1, steps - 1));
+				batch.Draw(pixel, new Rectangle(left, inner.Y, right - left, inner.Height), texel, item.TrackColor(value));
+			}
+		}
 		int width = Math.Max(1, (int)(25 * scale)), height = Math.Max(1, (int)(32 * scale));
 		int x = track.X + (int)(MathHelper.Clamp(fraction, 0, 1) * track.Width);
 		batch.Draw(knob, new Rectangle(x - width / 2, track.Center.Y - height / 2, width, height), Color.White);
+	}
+
+	// The color page fits two pinned hue sliders and all five remaining controls in the viewport.
+	internal static void CursorHeader(SpriteBatch batch, MobileMenuLayout layout, List<MobileSetting> items,
+		Action<string, Rectangle> label, Action<MobileSetting, float> change, Vector2 pointer, bool pressed,
+		ref bool consumed, ref MobileSetting slider, ref Rectangle sliderBounds)
+	{
+		Texture2D knob = MenuTexture("PlayerSliderKnob");
+		for (int index = 0; index < 2; index++) {
+			int y = 84 + index * 40;
+			MobileSetting hue = items[index];
+			label(hue.Label, layout.At(16, y, 104, 38));
+			Rectangle bar = layout.At(172, y + 11, 163, 16);
+			if (pressed && !consumed && layout.At(162, y, 183, 38).Contains(pointer.ToPoint())) {
+				slider = hue;
+				sliderBounds = bar;
+				consumed = true;
+				change(hue, MathHelper.Clamp((pointer.X - bar.X) / bar.Width, 0f, 1f));
+			}
+			label(hue.Display(), layout.At(119, y, 46, 38));
+			Slider(batch, knob, bar, hue.Read(), layout.Scale, hue);
+		}
+		label(MobileSettingsCatalog.Text("CursorPreview"), layout.At(353, 82, 161, 29));
+		Rectangle swatch = layout.At(353, 112, 161, 49);
+		var pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
+		var texel = new Rectangle(0, 0, 1, 1);
+		batch.Draw(pixel, swatch, texel, new Color(29, 33, 46));
+		int inset = Math.Max(1, (int)(2 * layout.Scale));
+		swatch.Inflate(-inset, -inset);
+		batch.Draw(pixel, swatch, texel, new Color(97, 104, 120));
+		var ring = new Vector2(swatch.Left + swatch.Width * .31f, swatch.Center.Y);
+		var cross = new Vector2(swatch.Left + swatch.Width * .69f, swatch.Center.Y);
+		MobilePrecisionMagnifier.DrawCursorPreview(batch, ring, cross, 26f * layout.Scale);
+	}
+
+	private static readonly MobileCursorStyle[] cursorStyles = {
+		MobileCursorStyle.Vanilla, MobileCursorStyle.DottedDiagonalCross, MobileCursorStyle.TickedRing
+	};
+
+	internal static void CursorStyleField(SpriteBatch batch, Rectangle control, Rectangle row, float scale, MobileCursorStyle style)
+	{
+		var preview = new Rectangle(control.X, control.Y, control.Width - (int)(35 * scale), control.Height);
+		MobilePrecisionMagnifier.DrawCursorStylePreview(batch, preview, style);
+		DropdownDivider(batch, row, scale);
+		batch.Draw(MenuTexture("WorldDropdown"), new Rectangle(row.Right - (int)(37 * scale), row.Center.Y - (int)(9 * scale),
+			(int)(24 * scale), (int)(18 * scale)), Color.White);
+	}
+
+	internal static MobileCursorStyle? CursorStylePicker(SpriteBatch batch, MobileMenuLayout layout, MobileCursorStyle selected,
+		Action<Rectangle> drawHeading, Func<Rectangle, bool> hit, out Rectangle panel)
+	{
+		panel = layout.At(56, 158, 424, 164);
+		DrawTexture(batch, MenuTexture("CreationPopup"), panel, Color.White, layout.Scale, 12);
+		drawHeading(layout.At(68, 164, 400, 42));
+		MobileCursorStyle? picked = null;
+		for (int i = 0; i < cursorStyles.Length; i++) {
+			MobileCursorStyle style = cursorStyles[i];
+			int x = 68 + i * 136;
+			Rectangle card = layout.At(x, 212, 128, 96);
+			DrawTexture(batch, MenuTexture(style == selected ? "CreationOptionSelected" : "CreationOption"), card, Color.White, layout.Scale, 8);
+			MobilePrecisionMagnifier.DrawCursorStylePreview(batch, layout.At(x + 10, 226, 108, 68), style);
+			if (hit(card)) picked = style;
+		}
+		return picked;
 	}
 
 	internal static void DropdownDivider(SpriteBatch batch, Rectangle row, float scale)

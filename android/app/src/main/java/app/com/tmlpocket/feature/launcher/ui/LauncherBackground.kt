@@ -89,8 +89,9 @@ internal fun WallpaperSettings(ui: LauncherUi) {
             } finally { videoBusy = false }
         }
     }
+    val liquid = LocalLauncherSkin.current == "liquid"
     SettingsHeading(ui.t("自定义背景"))
-    SettingsRow(ui, "背景样式", "纯色、自定义色调、本地图片或视频。", minHeight = if (LocalConfiguration.current.screenWidthDp <= 480) 72.dp else 88.dp) {
+    SettingsRow(ui, "背景样式", if (liquid) "纯色、本地图片或视频。" else "纯色、自定义色调、本地图片或视频。", minHeight = if (LocalConfiguration.current.screenWidthDp <= 480) 72.dp else 88.dp) {
         when (background) {
             "custom" -> TextButton(onClick = {
                 ui.run {
@@ -169,7 +170,7 @@ internal fun LauncherBackground(ui: LauncherUi) {
     val surface = MaterialTheme.colorScheme.surface
     val background = p.optString("background")
     val version = ui.wallpaperVersion
-    val glass = p.optString("themeStyle") == "liquid"
+    val glass = p.optString("themeStyle", "liquid") == "liquid"
     val scene = LocalGlassScene.current
     val dark = surface.luminance() < .4f
     val view = LocalView.current
@@ -216,7 +217,9 @@ internal fun LauncherBackground(ui: LauncherUi) {
     val base = MaterialTheme.colorScheme.background
     Box(viewport.then(optical).background(base)) {
         when (background) {
-            "diy" -> {
+            "diy" -> if (glass) {
+                LiquidBackdrop(dark)
+            } else {
                 val hue = color(p.optString("backgroundTint"), Color(0xffa8bea6))
                 Spacer(
                     Modifier.fillMaxSize()
@@ -291,10 +294,10 @@ internal fun LauncherBackground(ui: LauncherUi) {
                         }
                     }
             }
-            else -> if (glass) LiquidBackdrop(dark) else if (p.optString("themeStyle","tml") == "tml") TmlBackdrop(dark)
+            else -> if (glass) LiquidBackdrop(dark) else if (p.optString("themeStyle","liquid") == "tml") TmlBackdrop(dark)
         }
         val clearGlass = glass && p.optString("liquidVariant", "clear") != "regular"
-        if (background in listOf("diy", "custom") || (background == "video" && clearGlass))
+        if (background == "custom" || (background == "diy" && !glass) || (background == "video" && clearGlass))
             Spacer(
                 Modifier.fillMaxSize()
                     .background(

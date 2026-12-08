@@ -31,8 +31,6 @@ import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.game.GameActivity
 import app.com.tmlpocket.feature.game.GameHostActivity
-import app.com.tmlpocket.feature.launcher.LauncherSettings
-import app.com.tmlpocket.feature.game.Sdl2GameActivity
 import app.com.tmlpocket.feature.game.GameLayoutEditor
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.installation.GameStorage
@@ -343,13 +341,14 @@ class MainActivity : ComponentActivity() {
                 if (!direct) startActivity(Intent(Settings.ACTION_SETTINGS))
                 respond(id, Result.success(direct))
             }
-            "gameDiagnostics.share", "crashReport.share", "crashReport.shareLatest", "crashReport.shareLauncher" -> {
+            "renderDiagnostics.share", "gameDiagnostics.share", "crashReport.share", "crashReport.shareLatest", "crashReport.shareLauncher" -> {
                 val session = if (method == "crashReport.share") requireNotNull(pendingCrash).session.also {
                     require(it == params.getString("session"))
                 } else null
                 crashWorker.execute {
                     val result = runCatching {
-                        if (method == "gameDiagnostics.share") GameCrashReports.shareRun(applicationContext)
+                        if (method == "renderDiagnostics.share") GameCrashReports.shareRendering(controller.settings.localizedContext())
+                        else if (method == "gameDiagnostics.share") GameCrashReports.shareRun(applicationContext)
                         else if (method == "crashReport.shareLauncher") LauncherDiagnostics.archive(applicationContext)
                         else GameCrashReports.archive(applicationContext,
                             session ?: GameCrashReports.mostRecentReport(applicationContext))
@@ -441,17 +440,22 @@ class MainActivity : ComponentActivity() {
                                 it.optString("version"),
                                 controller.settings.read().optString("rendererPlugin", "native"),
                             )
-                            startActivity(
-                                Intent(this, if (LauncherSettings.usesSdl2(controller.settings.read())) Sdl2GameActivity::class.java else GameActivity::class.java)
-                                    .putExtra("launcherArguments", args)
-                                    .putExtra("launchProgress", launchProgressReceiver())
-                                    .putExtra("crashSession", crashSession)
-                                    .putExtra("layoutEditor", editor?.code ?: 0)
-                                    .putExtra("instance", plan.getString("instance"))
-                                    .putExtra("packId", plan.getString("packId"))
-                                    .putExtra("tmlVersion", it.optString("version")),
-                                ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle(),
-                            )
+                            try {
+                                startActivity(
+                                    Intent(this, GameActivity::class.java)
+                                        .putExtra("launcherArguments", args)
+                                        .putExtra("launchProgress", launchProgressReceiver())
+                                        .putExtra("crashSession", crashSession)
+                                        .putExtra("layoutEditor", editor?.code ?: 0)
+                                        .putExtra("instance", plan.getString("instance"))
+                                        .putExtra("packId", plan.getString("packId"))
+                                        .putExtra("tmlVersion", it.optString("version")),
+                                    ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle(),
+                                )
+                            } catch (failure: RuntimeException) {
+                                GameCrashReports.failed(applicationContext, crashSession, failure)
+                                throw failure
+                            }
                             returningFromGame = true
                             controller.gameHandedOff()
                             Log.i("tMLPocketLauncher", "Game handed off to ${packageName}:game")

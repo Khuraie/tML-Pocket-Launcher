@@ -9,6 +9,12 @@ namespace MobileJoystick;
 public enum MobileControlLayoutMode { Simple, Advanced, Custom }
 public enum MobileHotbarOrientation { Vertical, Horizontal }
 public enum MobileTargetLockPriority { Nearest, NearCursor }
+public enum MobileCursorStyle {
+	Vanilla = 0,
+	DottedDiagonalCross = 2,
+	[System.Runtime.Serialization.EnumMember(Value = "BreathingRing")] // Also accept the old name in hand-edited profiles.
+	TickedRing = 13
+}
 
 public class MobileJoystickConfig
 {
@@ -37,8 +43,36 @@ public class MobileJoystickConfig
 			MobileControlsSession.Logger.Warn("Could not read mobile controls settings", error);
 			config = new MobileJoystickConfig();
 		}
+		// Previous profiles serialized both defaults. Migrate each size independently.
+		if (config.CursorSizeVersion < 1) {
+			if (config.AimReticleSize == 28f) config.AimReticleSize = DefaultCursorSize;
+			if (config.AimCrosshairSize == 36f) config.AimCrosshairSize = DefaultCursorSize;
+			config.CursorSizeVersion = 1;
+		}
 		config.Apply();
+		if (!config.BrightCursorApplied) {
+			ApplyBrightCursor(config);
+			// Publish the migration marker only after Terraria has saved both colors.
+			if (Main.SaveSettings()) {
+				config.BrightCursorApplied = true;
+				try { config.SaveFromMobileMenu(); }
+				catch (IOException error) { MobileControlsSession.Logger.Warn("Could not save the bright cursor preference", error); }
+			}
+		}
 	}
+
+	private static void ApplyBrightCursor(MobileJoystickConfig config)
+	{
+		var white = Microsoft.Xna.Framework.Color.White;
+		Main.mouseColorSlider.SetHSL(white);
+		Main.mouseBorderColorSlider.SetHSL(white);
+		Main.mouseColorSlider.Alpha = Main.mouseBorderColorSlider.Alpha = 1f;
+		Main.mouseColor = Main.MouseBorderColor = white;
+		config.CursorOpacity = 1f;
+	}
+
+	[JsonProperty]
+	private bool BrightCursorApplied { get; set; }
 
 	internal void SaveFromMobileMenu()
 	{
@@ -93,6 +127,8 @@ public class MobileJoystickConfig
 	[JsonIgnore]
 	public bool UseMobileMinimap { get; set; } = true;
 
+	public bool LargeMinimap { get; set; }
+
 	public MobileControlLayoutMode ControlLayout { get; set; } = DefaultControlLayout;
 
 	public MobileHotbarOrientation HotbarOrientation { get; set; } = MobileHotbarOrientation.Vertical;
@@ -145,9 +181,19 @@ public class MobileJoystickConfig
 
 	public float CursorOpacity { get; set; } = 1f;
 
-	public float AimReticleSize { get; set; } = 28f;
+	public MobileCursorStyle CursorStyle { get; set; } = MobileCursorStyle.Vanilla;
 
-	public float AimCrosshairSize { get; set; } = 36f;
+	[JsonProperty]
+	private int CursorSizeVersion { get; set; }
+
+	internal const int DefaultCursorThickness = 40;
+	public int CursorThickness { get; set; } = DefaultCursorThickness;
+
+	internal const float DefaultCursorSize = 40f;
+
+	public float AimReticleSize { get; set; } = DefaultCursorSize;
+
+	public float AimCrosshairSize { get; set; } = DefaultCursorSize;
 
 	internal MobileJoystickConfig ForDefaultLayout()
 	{
@@ -165,9 +211,11 @@ public class MobileJoystickConfig
 	{
 		AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", ShowMouseCursor || MobileTouchInput.UsingKeyboardMouse);
 		if (!Enum.IsDefined(TargetLockPriority)) TargetLockPriority = MobileTargetLockPriority.Nearest;
+		if (!Enum.IsDefined(CursorStyle)) CursorStyle = MobileCursorStyle.Vanilla;
 		EdgePadding = Math.Clamp(EdgePadding, 0, 96);
 		CursorSensitivity = Math.Clamp(CursorSensitivity, .25f, 3f);
 		CursorOpacity = Math.Clamp(CursorOpacity, .4f, 1f);
+		CursorThickness = Math.Clamp(CursorThickness, 0, 100);
 		AimReticleSize = Math.Clamp(AimReticleSize, 12f, 80f);
 		AimCrosshairSize = Math.Clamp(AimCrosshairSize, 12f, 80f);
 		StatusTextOffsetX = float.IsFinite(StatusTextOffsetX) ? Math.Clamp(StatusTextOffsetX, -.5f, .5f) : 0f;

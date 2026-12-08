@@ -165,7 +165,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                     }
                     Row(capsule, verticalAlignment = Alignment.CenterVertically) {
                     if (!liquid && (visiblePage == "mods" || visiblePage == "textures")) LibraryImportMenu(ui)
-                    if (visiblePage == "settings" && ui.settingSection == "补丁") LibraryImportButton(ui, "patch", "导入补丁") { ui.requiredPatches=false }
+                    if (visiblePage == "settings" && ui.settingSection == "游戏补丁") LibraryImportButton(ui, "patch", "导入补丁")
                     if (visiblePage != "controls" && resource == null) IconButton(onClick = { help = true },modifier = Modifier.size(40.dp)) {
                         Icon(painterResource(R.drawable.launcher_info),ui.t("使用说明"),Modifier.size(19.dp))
                     }

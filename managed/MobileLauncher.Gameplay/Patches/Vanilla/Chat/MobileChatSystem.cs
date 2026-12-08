@@ -179,7 +179,7 @@ public sealed class MobileChatSystem : MobileSystem
 					if (button.Action == action && button.Contains(pointer)) hit = true;
 				if (!hit) continue;
 				Close();
-				if (i == 1) { Main.mapStyle = Main.mapStyle == 1 ? 0 : 1; SoundEngine.PlaySound(SoundID.MenuTick); }
+				if (i == 1) MobileJoystickInput.PressMapStyle();
 				if (i == 2) Main.LocalPlayer.TryOpeningFullscreenMap();
 				break;
 			}
@@ -215,7 +215,7 @@ public sealed class MobileChatSystem : MobileSystem
 		}
 		foreach (MobileTouchContact contact in MobileJoystickInput.ActiveContacts) {
 			if (pointerId == -1 && (contact.State != TouchLocationState.Pressed || !BlocksControl(contact.Position)
-				|| MobileJoystickInput.NpcHudCovers(contact.Position))) continue;
+				|| MobileJoystickInput.ButtonOwnsContact(contact.Id) || MobileJoystickInput.NpcHudCovers(contact.Position))) continue;
 			if (pointerId != -1 && contact.Id != pointerId) continue;
 			pointerId = contactThisFrame = contact.Id;
 			point = contact.Position;
@@ -332,10 +332,16 @@ public sealed class MobileChatSystem : MobileSystem
 		historyClip ??= new RasterizerState { ScissorTestEnable = true, CullMode = CullMode.None };
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, historyClip);
 		try {
+			Rectangle details = open ? Rectangle.Empty : MobileInventorySystem.VisibleDetailBounds;
 			for (int i = 0; i < visible && i + offset < lines.Count; i++) {
 				TextSnippet[] snippets = lines[i + offset];
+				Vector2 position = new(layout.History.X, layout.History.Bottom - lineHeight * (i + 1));
+				if (details.Width > 0 && position.Y - 2 < details.Bottom && position.Y + lineHeight + 2 > details.Top) {
+					float width = ChatManager.GetStringSize(historyFont, snippets, Vector2.One).X * scale;
+					if (position.X - 2 < details.Right && position.X + width + 2 > details.Left) continue;
+				}
 				ChatManager.DrawColorCodedStringWithShadow(Main.spriteBatch, historyFont, snippets,
-					new(layout.History.X, layout.History.Bottom - lineHeight * (i + 1)), 0f, Vector2.Zero, new(scale), out int hovered);
+					position, 0f, Vector2.Zero, new(scale), out int hovered);
 				if (open && hovered >= 0) {
 					snippets[hovered].OnHover();
 					if (Main.mouseLeft && Main.mouseLeftRelease) snippets[hovered].OnClick();
@@ -350,7 +356,7 @@ public sealed class MobileChatSystem : MobileSystem
 		var lines = new List<TextSnippet[]>();
 		var line = new List<TextSnippet>(); float x = 0;
 		void Next() { lines.Add(line.ToArray()); line.Clear(); x = 0; }
-		foreach (TextSnippet snippet in ChatManager.ParseMessage(text, color)) {
+		foreach (TextSnippet snippet in ChatManager.ParseMessage(text.ReplaceLineEndings("\n"), color)) {
 			if (snippet.UniqueDraw(true, out Vector2 size, Main.spriteBatch)) {
 				if (x > 0 && x + size.X > width) Next(); line.Add(snippet); x += size.X; continue;
 			}

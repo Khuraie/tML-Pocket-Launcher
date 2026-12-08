@@ -67,7 +67,7 @@ internal static partial class MobileJoystickInput
 			if (contact.State == TouchLocationState.Pressed) {
 				minimapZoomFingers.Remove(contact.Id);
 				int button = MobileMinimapSystem.ZoomButtonAt(contact.Position);
-				if (button < 0 || MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)) continue;
+				if (button < 0 || ButtonOwnsContact(contact.Id) || MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)) continue;
 				minimapZoomFingers.Add(contact.Id);
 				MobileMinimapSystem.ActivateZoomButton(button);
 			}
@@ -122,7 +122,7 @@ internal static partial class MobileJoystickInput
 		Rectangle minimap = MobileMinimapSystem.TouchBounds();
 		foreach (MobileTouchContact contact in touches) {
 			Point point = contact.Position.ToPoint();
-			if (contact.Id < 0 || contact.IsReleased || IsRadialContact(contact.Id) || minimap.Contains(point)
+			if (contact.Id < 0 || contact.IsReleased || ButtonOwnsContact(contact.Id) || IsRadialContact(contact.Id) || minimap.Contains(point)
 				|| MobileInventorySystem.OwnsContact(contact.Id) || MobileInventorySystem.BlocksControl(contact.Position)
 				|| MobileExternalUiSystem.BlocksInventory(contact.Position) || contact.Id == joystickFingerId
 				|| contact.Id == attackFingerId || TouchesAnyControl(contact)
@@ -177,7 +177,7 @@ internal static partial class MobileJoystickInput
 		IReadOnlyList<MobileTouchContact> touches = MobileTrackpad.Enabled ? MobileTrackpad.PinchContacts : Contacts;
 		foreach (var contact in touches) {
 			if (contact.IsReleased) continue;
-			if (TouchesMapButton(contact.Position)) continue;
+			if (ButtonOwnsContact(contact.Id) || TouchesMapButton(contact.Position)) continue;
 			if (!first.HasValue) first = contact;
 			else { second = contact; break; }
 		}

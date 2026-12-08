@@ -15,7 +15,7 @@ using System.Linq;
 
 namespace MobileJoystick;
 
-internal enum MobileSettingKind { Toggle, Slider, Choice, Action }
+internal enum MobileSettingKind { Toggle, Slider, Choice, Action, CursorStyle }
 
 internal sealed class MobileSetting
 {
@@ -23,6 +23,7 @@ internal sealed class MobileSetting
 	public string Label => LabelText();
 	public MobileSettingKind Kind;
 	public Func<float> Read;
+	public Func<float, Color> TrackColor;
 	public Action<float> Write;
 	public Func<string> Display;
 	public Action Activate;
@@ -105,7 +106,11 @@ internal static class MobileSettingsCatalog
 					MobileUiScale.Minimum, MobileUiScale.Maximum);
 				Slider("UIFontSize", () => c.UIFontScale, v => c.UIFontScale = v, .9f, 1.4f, true);
 				Slider("GameZoom", () => Main.GameZoomTarget, v => Main.GameZoomTarget = v, 1f, 2f);
-				Slider("MinimapScale", () => Main.MapScale, v => Main.MapScale = v, .5f, 1f);
+				Slider("MinimapScale", () => MobileUiScale.MinimapPreference(Main.MapScale), v => Main.MapScale = MobileUiScale.MinimapPreference(v),
+					MobileUiScale.MinimapMinimum, MobileUiScale.MinimapMaximum);
+				Choice("MinimapSize", () => new[] { Text("Small"), Text("Large") },
+					() => c.LargeMinimap ? 1 : 0, v => c.LargeMinimap = v == 1);
+				items[^1].ModSetting = true;
 				Toggle("ItemNames", () => Main.showItemText, v => Main.showItemText = v);
 				Toggle("HighlightNewItems", () => ItemSlot.Options.HighlightNewItems, v => ItemSlot.Options.HighlightNewItems = v);
 				Toggle("OpaqueTooltips", () => Main.SettingsEnabled_OpaqueBoxBehindTooltips, v => Main.SettingsEnabled_OpaqueBoxBehindTooltips = v);
@@ -152,6 +157,10 @@ internal static class MobileSettingsCatalog
 				Toggle("SmartAxeAfterPickaxe", () => Player.SmartCursorSettings.SmartAxeAfterPickaxe, v => Player.SmartCursorSettings.SmartAxeAfterPickaxe = v);
 				Toggle("LeftStickUpToJump", () => c.JoystickUpJumps, v => c.JoystickUpJumps = v, true);
 				Action("KeyBindings", keybinds);
+				items.Add(new MobileSetting {
+					LabelText = () => Text("CursorStyle"), Kind = MobileSettingKind.CursorStyle,
+					Read = () => (int)c.CursorStyle, Write = v => c.CursorStyle = (MobileCursorStyle)(int)v, ModSetting = true
+				});
 				Action("CursorAndBorderColors", cursorColors);
 				Choice("TargetLockMode", () => new[] { Text("NearestTarget"), Text("TargetNearCursor") },
 					() => (int)c.TargetLockPriority, v => c.TargetLockPriority = (MobileTargetLockPriority)v);
@@ -177,6 +186,7 @@ internal static class MobileSettingsCatalog
 				Slider("StatusTextOffsetX", () => c.StatusTextOffsetX, v => c.StatusTextOffsetX = v, -.5f, .5f, true);
 				Slider("StatusTextOffsetY", () => c.StatusTextOffsetY, v => c.StatusTextOffsetY = v, -.705f, .295f, true);
 				Slider("StatusTextScale", () => c.StatusTextScale, v => c.StatusTextScale = v, .5f, 2f, true);
+				Slider("CursorThickness", () => c.CursorThickness, v => c.CursorThickness = (int)MathF.Round(v), 0, 100, true, false);
 				Slider("ReticleSize", () => c.AimReticleSize, v => c.AimReticleSize = MathF.Round(v / 2f) * 2f, 12, 80, true, false);
 				Slider("CrosshairSize", () => c.AimCrosshairSize, v => c.AimCrosshairSize = MathF.Round(v / 2f) * 2f, 12, 80, true, false);
 				Slider("AimDistance", () => c.AimDistance, v => c.AimDistance = (int)v, 160, 720, true, false);
@@ -191,14 +201,17 @@ internal static class MobileSettingsCatalog
 				Slider("Opacity", () => c.Opacity, v => c.Opacity=v, .35f, 1, true);
 				break;
 			case 9:
-				foreach (bool border in new[]{false,true}) {
-					for(int component=0;component<3;component++) {
-						int axis=component;
+				// The header uses the first two sliders for cursor and border hue.
+				for (int component = 0; component < 3; component++) {
+					int axis = component;
+					foreach (bool border in new[]{false,true}) {
 						string key = (border ? "Border" : "Cursor") + (component == 0 ? "Hue" : component == 1 ? "Saturation" : "Lightness");
 						Slider(key, () => MobileNativeSettings.CursorComponent(border,axis), v => MobileNativeSettings.SetCursorComponent(border,axis,v), !border && axis==2 ? .15f : 0,1);
+						items[^1].TrackColor = value => MobileNativeSettings.CursorTrackColor(border, axis, value);
 					}
 				}
 				Slider("BorderOpacity", () => Main.mouseBorderColorSlider.Alpha, v => {Main.mouseBorderColorSlider.Alpha=v; Main.MouseBorderColor=Main.mouseBorderColorSlider.GetColor();},0,1);
+				items[^1].TrackColor = value => Color.Lerp(new Color(100, 105, 120), new Color(Main.MouseBorderColor.R, Main.MouseBorderColor.G, Main.MouseBorderColor.B), value);
 				break;
 		}
 		return items;
@@ -206,6 +219,6 @@ internal static class MobileSettingsCatalog
 
 	internal static List<MobileSetting> ModConfigs(Action<ModConfig> open) => MobileNativeSettings.Configs()
 		.OrderBy(c => c.Mod.DisplayName).ThenBy(c => c.DisplayName.Value)
-		.Select(c => new MobileSetting { LabelText=()=>c.Mod.DisplayName+" · "+c.DisplayName.Value, Kind=MobileSettingKind.Action,
+		.Select(c => new MobileSetting { LabelText=()=>(c.Mod.DisplayName+" · "+c.DisplayName.Value).ReplaceLineEndings(" "), Kind=MobileSettingKind.Action,
 			Display=()=>Text("Open"), Activate=()=>open(c) }).ToList();
 }

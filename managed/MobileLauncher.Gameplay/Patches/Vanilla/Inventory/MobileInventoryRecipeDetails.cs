@@ -31,7 +31,7 @@ public partial class MobileInventorySystem
 	private readonly List<Item> recipeDetailMaterials = new();
 	private readonly Item emptyHoverItem = new();
 	private readonly RasterizerState recipeDetailsClip = new() { ScissorTestEnable = true, CullMode = CullMode.None };
-	private bool recipeDetailCacheValid;
+	private bool recipeDetailCacheValid, detailHudButtonHeld;
 	private bool cachedDetailIsItem, cachedDetailExpanded, cachedDetailGuideSession, cachedDetailGuideQuery, cachedDetailStaticName;
 	private int cachedDetailRecipe = -1, cachedDetailType, cachedDetailStack, cachedDetailPrefix;
 	private bool cachedDetailFavorited;
@@ -59,6 +59,7 @@ public partial class MobileInventorySystem
 		itemDetailsSource = null;
 		itemDetailsItem = null;
 		cachedDetailItem = null;
+		detailHudButtonHeld = false;
 		recipeDetailCacheValid = false;
 		recipeDetailsOpen = recipeDetailsDragging = false;
 		recipeDetailsScroll = recipeDetailsMaxScroll = 0;
@@ -73,8 +74,10 @@ public partial class MobileInventorySystem
 		itemDetailsSource = null;
 		itemDetailsItem = null;
 		cachedDetailItem = null;
+		detailHudButtonHeld = false;
 		recipeDetailCacheValid = false;
 		recipeDetailsOpen = true;
+		drawnDetailBounds = Rectangle.Empty;
 		expandedTooltip = true;
 		detailTap = false;
 		recipeDetailsAnchor = anchor;
@@ -89,7 +92,13 @@ public partial class MobileInventorySystem
 		// already on screen to decide whether to leave this press for crafting.
 		if (rightPage == 0 && display.Owner == null && !MobileShop && !Main.InReforgeMenu
 			&& !guideSession && MobileInventoryNative.CanCraft)
+		{
+			if (pointerPressed && !used && !craftingCategoryOpen && layout.CraftAction.Contains(pointer.ToPoint())) {
+				CloseRecipeDetails();
+				return;
+			}
 			YieldDetailsToCraftRecipe();
+		}
 		ReadRecipeDetailsPointer();
 	}
 
@@ -100,8 +109,6 @@ public partial class MobileInventorySystem
 			recipeDetailsExpires = InventoryUiTick + 300;
 		if (InventoryUiTick >= recipeDetailsExpires) { CloseRecipeDetails(); return; }
 		if (pointerPressed) {
-			if (rightPage == 1 && !MobileShop && !Main.InReforgeMenu && (layout.CraftAction.Contains(pointer.ToPoint())
-				|| layout.EquipmentVisibility.Contains(pointer.ToPoint()))) { CloseRecipeDetails(); return; }
 			if (!itemDetailsSource.HasValue && (layout.CraftFilterButton(craftingExpanded).Contains(pointer.ToPoint())
 				|| layout.CraftSearchButton(craftingExpanded).Contains(pointer.ToPoint())
 				|| layout.CraftAction.Contains(pointer.ToPoint()))) { CloseRecipeDetails(); return; }
@@ -141,6 +148,37 @@ public partial class MobileInventorySystem
 		itemDetailsItem = source.Item;
 	}
 
+	internal static void RouteItemDetailsInput()
+	{
+		var bag = Instance;
+		bool hadHudButton = bag.detailHudButtonHeld;
+		bag.detailHudButtonHeld = false;
+		if (!Active || !Main.hasFocus || !bag.recipeDetailsOpen || bag.itemDetailsSource is not { } source || source.Item.IsAir
+			|| !ReferenceEquals(source.Item, bag.itemDetailsItem) || bag.dragging || bag.pointerPressed) return;
+
+		// Read the merged hardware and HUD samples after the virtual buttons are published.
+		MouseState mouse = PlayerInput.MouseInfo, old = PlayerInput.MouseInfoOld;
+		bool edge = mouse.MiddleButton != old.MiddleButton || mouse.RightButton != old.RightButton;
+		bool wheel = PlayerInput.ScrollWheelDelta != 0;
+		if (!wheel && !edge && mouse.MiddleButton == ButtonState.Released && mouse.RightButton == ButtonState.Released) return;
+		if (SelectedItemRightHeld && SelectedRightPointer != source.Bounds.Center.ToVector2()) return;
+		bool hudButton = SelectedItemRightHeld || MobileJoystickInput.IsActionDown(MobileControlAction.MouseMiddle);
+		bool hudWheel = wheel && (MobileJoystickInput.IsActionDown(MobileControlAction.PreviousHotbarSlot)
+			|| MobileJoystickInput.IsActionDown(MobileControlAction.NextHotbarSlot));
+		Point cursor = bag.pointer.ToPoint();
+		bool targetSlot = hudButton || hadHudButton && edge;
+		if (!targetSlot && !hudWheel && !source.Bounds.Contains(cursor) && !bag.recipeDetailsBounds.Contains(cursor)) return;
+
+		bag.detailHudButtonHeld = hudButton;
+		if (targetSlot) MobileMouseButtons.PositionPointer(source.Bounds.Center.ToVector2());
+		Main.HoverItem = source.Item;
+		Main.hoverItemName = source.Item.HoverName;
+		Main.LocalPlayer.mouseInterface = true;
+		if (wheel) PlayerInput.LockVanillaMouseScroll("MobileJoystick: Item details");
+		bag.recipeDetailsExpires = InventoryUiTick + 300;
+		if (wheel || edge) bag.recipeDetailCacheValid = false;
+	}
+
 	internal static Item TouchRecipeItem()
 	{
 		if (!Active) return null;
@@ -172,11 +210,21 @@ public partial class MobileInventorySystem
 		finally { Main.keyState = previousKeys; }
 	}
 
-	private void DrawRecipeDetails()
+	private Rectangle drawnDetailBounds;
+
+	internal static Rectangle VisibleDetailBounds {
+		get {
+			var view = Main.playerInventory ? Instance : Instance.hotbarDetailsView;
+			return view is { recipeDetailsOpen: true } && (Main.playerInventory ? Active : CanInspectHotbar)
+				? view.drawnDetailBounds : Rectangle.Empty;
+		}
+	}
+
+	private Rectangle DrawRecipeDetails()
 	{
 		bool itemDetails = itemDetailsSource.HasValue;
-		if (!recipeDetailsOpen || (!itemDetails && selectedRecipe < 0) || craftingCategoryOpen || inventoryToolsOpen) return;
-		if (itemDetails && (itemDetailsSource.Value.Item.IsAir || !ReferenceEquals(itemDetailsSource.Value.Item, itemDetailsItem))) { CloseRecipeDetails(); return; }
+		if (!recipeDetailsOpen || (!itemDetails && selectedRecipe < 0) || craftingCategoryOpen || inventoryToolsOpen) return Rectangle.Empty;
+		if (itemDetails && (itemDetailsSource.Value.Item.IsAir || !ReferenceEquals(itemDetailsSource.Value.Item, itemDetailsItem))) { CloseRecipeDetails(); return Rectangle.Empty; }
 		Recipe recipe = itemDetails ? null : Main.recipe[selectedRecipe];
 		Item sourceKeyItem = itemDetails ? itemDetailsSource.Value.Item : recipe.createItem;
 		// Native tooltips draw in logical UI units, independently of inventory slot size.
@@ -227,17 +275,20 @@ public partial class MobileInventorySystem
 				foreach (Condition condition in recipe.Conditions)
 					recipeDetailLines.Add(new TooltipLine(tooltipOwner, "GuideCondition", condition.Description.Value));
 			}
+			// GetStringSize applies its scale to line advances, but returns the final
+			// glyph height in font units. Measure at the draw scale, then apply UIScale once.
+			float MeasureWidth(string text) => ChatManager.GetStringSize(font, text, Vector2.One).X * scale;
 			float desiredWidth = 170 * layout.Scale;
 			foreach (TooltipLine line in recipeDetailLines) desiredWidth = Math.Max(desiredWidth,
-				ChatManager.GetStringSize(font, line.Text, new Vector2(scale)).X + padding * 2);
+				MeasureWidth(line.Text) + padding * 2);
 			desiredWidth = Math.Max(desiredWidth, Math.Min(8, recipeDetailMaterials.Count) * 36 * layout.Scale + padding * 2);
 			Rectangle measurePanel = DetailsBounds(desiredWidth, 1);
 			float contentWidth = Math.Max(1, measurePanel.Width - padding * 2), contentHeight = 0;
 			recipeDetailSizes.Clear();
 			foreach (TooltipLine line in recipeDetailLines) {
-				line.Text = MobileTooltipText.Wrap(line.Text, contentWidth,
-					text => ChatManager.GetStringSize(font, text, new Vector2(scale)).X);
-				Vector2 size = ChatManager.GetStringSize(font, line.Text, new Vector2(scale));
+				line.Text = MobileTooltipText.Wrap(line.Text, contentWidth, MeasureWidth);
+				Vector2 logical = ChatManager.GetStringSize(font, line.Text, Vector2.One);
+				Vector2 size = new(logical.X * scale, MobileTooltipText.Height(line.Text, logical.Y, font.LineSpacing, scale));
 				if (line.Mod == "Terraria" && line.Name == "OneDropLogo") size = TextureAssets.OneDropLogo.Value.Size() * scale;
 				recipeDetailSizes.Add(size);
 				contentHeight += Math.Max(size.Y, 20 * layout.Scale) + gap;
@@ -275,6 +326,7 @@ public partial class MobileInventorySystem
 		Main.rare = item.rare;
 		float header = 0f;
 		Rectangle panel = recipeDetailsBounds = DetailsBounds(cachedDetailDesiredWidth, cachedDetailContentHeight + padding * 2 + header);
+		drawnDetailBounds = panel;
 		recipeDetailsMaxScroll = Math.Max(0, cachedDetailContentHeight - panel.Height + padding * 2 + header);
 		recipeDetailsScroll = Math.Clamp(recipeDetailsScroll, 0, recipeDetailsMaxScroll);
 		InventoryFrame(panel, "Slot", new Color(90, 90, 140, 235) * opacity);
@@ -371,12 +423,13 @@ public partial class MobileInventorySystem
 			Main.HoverItem = emptyHoverItem;
 			Main.hoverItemName = "";
 		}
-		if (recipeDetailsMaxScroll <= 0) return;
+		if (recipeDetailsMaxScroll <= 0) return panel;
 		var track = new Rectangle(panel.Left + 3, panel.Top + 8, Math.Max(2, (int)(2 * layout.Scale)), panel.Height - 16);
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, track, Color.Black * (.45f * opacity));
 		int thumb = Math.Max(8, (int)(track.Height * track.Height / (track.Height + recipeDetailsMaxScroll)));
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value,
 			new Rectangle(track.X, track.Y + (int)((track.Height - thumb) * recipeDetailsScroll / recipeDetailsMaxScroll), track.Width, thumb), Color.LightSlateGray * opacity);
+		return panel;
 	}
 
 	private static Color RecipeDetailColor(TooltipLine line, Item item)

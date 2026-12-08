@@ -1,0 +1,209 @@
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -94,6 +94,8 @@
+ 	uint8_t external;
+ 	uint8_t tryAstc;
+ 	TmlAstcOriginal *astcOriginal;
++	GLuint colorFramebuffer;
++	uint8_t cacheColorFramebuffer;
+ };
+ 
+ static OpenGLTexture NullTexture =
+@@ -271,6 +273,7 @@
+ 	GLuint currentReadFramebuffer;
+ 	GLuint currentDrawFramebuffer;
+ 	GLuint targetFramebuffer;
++	GLuint boundColorFramebuffer;
+ 	TmlAstcEncoder *astcEncoder;
+ 	TmlGetGlError astcGetError;
+ 	uint8_t loggedAstcUpload;
+@@ -2604,7 +2607,7 @@
+ 
+ 	realDepthBias = rasterizerState->depthBias * XNAToGL_DepthBiasScale[
+ 		renderer->renderTargetBound ?
+-			renderer->currentDepthStencilFormat :
++			(renderer->boundColorFramebuffer ? FNA3D_DEPTHFORMAT_NONE : renderer->currentDepthStencilFormat) :
+ 			renderer->backbuffer->depthFormat
+ 	];
+ 	if (	realDepthBias != renderer->depthBias ||
+@@ -2971,6 +2974,47 @@
+ 
+ /* Render Targets */
+ 
++static uint8_t OPENGL_INTERNAL_BindColorFramebuffer(OpenGLRenderer *renderer, OpenGLTexture *color)
++{
++	if (!color->cacheColorFramebuffer)
++	{
++		return 0;
++	}
++	if (color->colorFramebuffer != 0)
++	{
++		BindFramebuffer(renderer, color->colorFramebuffer);
++		return 1;
++	}
++
++	renderer->glGenFramebuffers(1, &color->colorFramebuffer);
++	if (color->colorFramebuffer == 0)
++	{
++		return 0;
++	}
++	BindFramebuffer(renderer, color->colorFramebuffer);
++	renderer->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color->handle, 0);
++	return 1;
++}
++
++static void OPENGL_INTERNAL_DiscardTarget(OpenGLRenderer *renderer, GLuint depthBuffer, FNA3D_DepthFormat depthFormat)
++{
++	if (renderer->discardTargetOnBind)
++	{
++		GLenum discard[3] = { GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
++		GLsizei count = 1;
++		if (depthBuffer != 0)
++		{
++			count = depthFormat == FNA3D_DEPTHFORMAT_D24S8 ? 3 : 2;
++		}
++		renderer->glInvalidateFramebuffer(GL_FRAMEBUFFER, count, discard);
++		if (!renderer->loggedTargetDiscard)
++		{
++			FNA3D_LogInfo("GLES offscreen target discard active");
++			renderer->loggedTargetDiscard = 1;
++		}
++	}
++}
++
+ static void OPENGL_SetRenderTargets(
+ 	FNA3D_Renderer *driverData,
+ 	FNA3D_RenderTargetBinding *renderTargets,
+@@ -2992,6 +3036,7 @@
+ 		renderer->perfTotalSetRenderTargetCalls += 1;
+ 	}
+ 
++	renderer->boundColorFramebuffer = 0;
+ 	/* Bind the right framebuffer, if needed */
+ 	if (numRenderTargets <= 0)
+ 	{
+@@ -3005,11 +3050,26 @@
+ 		ApplySRGBFlag(renderer, renderer->backbuffer->isSrgb);
+ 		return;
+ 	}
+-	else
+-	{
+-		BindFramebuffer(renderer, renderer->targetFramebuffer);
+-		renderer->renderTargetBound = 1;
+-	}
++
++	/* Keep the shared FBO's attachment cache intact for MRT, depth, and MSAA. */
++	renderer->renderTargetBound = 1;
++	if (renderer->useES3 && numRenderTargets == 1 && depthStencilBuffer == NULL &&
++		renderTargets[0].type == FNA3D_RENDERTARGET_TYPE_2D && renderTargets[0].colorBuffer == NULL &&
++		renderTargets[0].multiSampleCount <= 1)
++	{
++		OpenGLTexture *color = (OpenGLTexture*) renderTargets[0].texture;
++		if (OPENGL_INTERNAL_BindColorFramebuffer(renderer, color))
++		{
++			renderer->boundColorFramebuffer = color->colorFramebuffer;
++			ApplySRGBFlag(renderer, color->format == FNA3D_SURFACEFORMAT_COLORSRGB_EXT);
++			if (!preserveTargetContents)
++			{
++				OPENGL_INTERNAL_DiscardTarget(renderer, 0, FNA3D_DEPTHFORMAT_NONE);
++			}
++			return;
++		}
++	}
++	BindFramebuffer(renderer, renderer->targetFramebuffer);
+ 
+ 	for (i = 0; i < numRenderTargets; i += 1)
+ 	{
+@@ -3182,22 +3242,10 @@
+ 		renderer->currentRenderbuffer = handle;
+ 	}
+ 
+-	/* The managed API supplies the first target's usage. With multiple
+-	 * attachments their individual load requirements are unknown. */
+-	if (renderer->discardTargetOnBind && !preserveTargetContents && numRenderTargets == 1)
+-	{
+-		GLenum discard[3] = { GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
+-		GLsizei count = 1;
+-		if (handle != 0)
+-		{
+-			count = depthFormat == FNA3D_DEPTHFORMAT_D24S8 ? 3 : 2;
+-		}
+-		renderer->glInvalidateFramebuffer(GL_FRAMEBUFFER, count, discard);
+-		if (!renderer->loggedTargetDiscard)
+-		{
+-			FNA3D_LogInfo("GLES offscreen target discard active");
+-			renderer->loggedTargetDiscard = 1;
+-		}
++	/* The managed API supplies only the first target's usage. */
++	if (numRenderTargets == 1 && !preserveTargetContents)
++	{
++		OPENGL_INTERNAL_DiscardTarget(renderer, handle, depthFormat);
+ 	}
+ }
+ 
+@@ -3596,7 +3644,7 @@
+ 			{
+ 				renderer->glBindFramebuffer(
+ 					GL_FRAMEBUFFER,
+-					renderer->targetFramebuffer
++					renderer->boundColorFramebuffer ? renderer->boundColorFramebuffer : renderer->targetFramebuffer
+ 				);
+ 			}
+ 
+@@ -3677,7 +3725,11 @@
+ 
+ 	prevReadBuffer = renderer->currentReadFramebuffer;
+ 	prevWriteBuffer = renderer->currentDrawFramebuffer;
+-	if (texUnbound)
++	if (texture->colorFramebuffer && level == 0)
++	{
++		BindReadFramebuffer(renderer, texture->colorFramebuffer);
++	}
++	else if (texUnbound)
+ 	{
+ 		BindFramebuffer(renderer, renderer->resolveFramebufferRead);
+ 		renderer->glFramebufferTexture2D(
+@@ -3952,6 +4004,8 @@
+ 	result->external = 0;
+ 	result->tryAstc = 0;
+ 	result->astcOriginal = NULL;
++	result->colorFramebuffer = 0;
++	result->cacheColorFramebuffer = 0;
+ 
+ 	BindTexture(renderer, result);
+ 	renderer->glTexParameteri(
+@@ -4056,6 +4110,7 @@
+ 
+ 	result->twod.width = width;
+ 	result->twod.height = height;
++	result->cacheColorFramebuffer = isRenderTarget;
+ 	result->tryAstc = renderer->astcEncoder && format == FNA3D_SURFACEFORMAT_COLOR &&
+ 		levelCount == 1 && !isRenderTarget;
+ 
+@@ -4271,6 +4326,26 @@
+ 			/* Remove this texture from the sampler cache */
+ 			renderer->textures[i] = &NullTexture;
+ 		}
++	}
++	if (texture->colorFramebuffer)
++	{
++		GLuint fbo = texture->colorFramebuffer;
++		GLuint backbuffer = renderer->backbuffer->type == BACKBUFFER_TYPE_OPENGL ?
++			renderer->backbuffer->opengl.handle : renderer->realBackbufferFBO;
++		if (renderer->boundColorFramebuffer == fbo)
++		{
++			renderer->boundColorFramebuffer = 0;
++			renderer->renderTargetBound = 0;
++		}
++		if (renderer->currentReadFramebuffer == fbo)
++		{
++			BindReadFramebuffer(renderer, backbuffer);
++		}
++		if (renderer->currentDrawFramebuffer == fbo)
++		{
++			BindDrawFramebuffer(renderer, backbuffer);
++		}
++		renderer->glDeleteFramebuffers(1, &fbo);
+ 	}
+ 	if (!texture->external)
+ 	{

@@ -79,11 +79,11 @@ The tML catalog is keyed by `legacy` or canonical UUIDs; filesystem destinations
 
 ## Native and managed boundaries
 
-SDL2 owns rendering and native input. The JNI bridge provides Android clipboard, IME, display, lifecycle and input events. `NativeCoreClr` package names, JNI entry symbols and native class lookups must change together. Numeric input event IDs and C ABI struct layout are versioned contracts; do not reorder enum members.
+SDL3 owns rendering and native input. The JNI bridge provides Android clipboard, IME, display, lifecycle and input events. `NativeCoreClr` package names, JNI entry symbols and native class lookups must change together. Numeric input event IDs and C ABI struct layout are versioned contracts; do not reorder enum members.
 
 The Android application ID and source namespace are `app.com.tmlpocket`. Manifest activity names use complete source class names. Android creates the external application directory under `Android/data/app.com.tmlpocket/`; private runtime and game data remain under the application's internal files directory. The former template application ID is a separate installation and its data is not automatically migrated. The published renderer-discovery action stays `dev.tml.mobilelauncher.action.RENDERER_PLUGIN` so existing renderer APKs remain discoverable.
 
-FNA.dll comes from the selected tML release. SDL2/FNA3D/FAudio are Android native libraries built by the launcher. Windows/Linux native libraries included in release ZIPs cannot replace the APK's Android libraries.
+FNA.dll comes from the selected tML release. The launcher builds FNA3D and FAudio against SDL3. It loads sdl2-compat to translate the game's SDL2 API calls to SDL3. Windows/Linux native libraries included in release ZIPs cannot replace the APK's Android libraries.
 
 ## Repository scope
 

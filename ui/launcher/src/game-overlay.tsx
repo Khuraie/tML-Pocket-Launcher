@@ -3,6 +3,7 @@ import { useEffect, useRef, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Dialog } from 'radix-ui';
 import { Button } from './components/ui';
+import type { Preferences } from './domain/types';
 import { LaunchEmblem } from './features/launch/emblem';
 import './styles/game-overlay.css';
 
@@ -66,11 +67,13 @@ function StartupFailure({
   labels,
   logs,
   motion,
+  skin,
 }: {
   failure: Failure;
   labels: Labels;
   logs?: string;
   motion: boolean;
+  skin: Preferences['themeStyle'];
 }) {
   const logButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -92,6 +95,7 @@ function StartupFailure({
         else send('return');
       }}
     >
+      <LaunchEmblem background custom theme={skin} />
       <header className="game-launch-top">
         <span>
           tModLoader <small>Mobile</small>
@@ -99,7 +103,7 @@ function StartupFailure({
         <span className="game-launch-version">{failure.version}</span>
       </header>
       <div className="game-launch-center">
-        <LaunchEmblem />
+        <LaunchEmblem custom theme={skin} />
         <h2>{failure.title}</h2>
       </div>
       <div className="game-launch-status" role="status" aria-live="polite">
@@ -264,6 +268,7 @@ if (bridge) {
             failure={state.failure}
             labels={state.labels}
             logs={state.logs}
+            skin={state.skin === 'liquid' || state.skin === 'tml' ? state.skin : 'default'}
             motion={state.motion}
           />
         )}

@@ -30,13 +30,25 @@ export interface NativePack {
   mods: string[];
 }
 export interface NativePatch {
+  workshopPreview?: string;
+  settings?: Array<{ key: string; label: string; type: 'boolean' | 'integer' | 'choice'; default: boolean | number | string; min?: number; max?: number; choices?: string[] }>;
+  values?: Record<string, boolean | number | string>;
+  defaultArguments?: string[];
+  codePatch?: boolean;
+  revision?: string;
+  author?: string;
+  lastRun?: { state: string; message: string };
+  scope?: 'game' | 'mod';
+  targetMod?: string;
+  targetModVersion?: string;
+  configFile?: string;
   builtin?: boolean;
   required?: boolean;
   version?: string;
   id: string;
   name: string;
   description: string;
-  targetVersion: string;
+  targetVersion?: string;
   launchArguments: string[];
   enabled: boolean;
 }
@@ -48,11 +60,14 @@ export interface NativePreferences extends Partial<Preferences> {
   wifiOnly?: boolean;
   launchArguments?: string[];
   rendererPlugin?: string;
-  fna3dSdl?: 'sdl2' | 'sdl3';
-  supportsSdl2?: boolean;
   dotnetRuntime?: '10' | '11';
   cpuScheduling?: 'system' | 'performance';
   performanceProfile?: PerformanceProfile;
+  gameCores?: string;
+  steadyCores?: boolean;
+  gpuHighClock?: boolean;
+  turnipSysmem?: boolean;
+  vulkanDriver?: 'system' | 'turnip';
   renderResolutionPercent?: number;
   fixed1080p?: boolean;
   customResolutionEnabled?: boolean;
@@ -132,10 +147,13 @@ export interface NativeSnapshot {
   packs: NativePack[];
   patches: NativePatch[];
   renderers?: NativeRenderer[];
+  engineEffects?: { tier?: string };
   deviceInfo?: {
     model: string;
     soc: string;
     cpuCores: number;
+    cpuIds?: number[];
+    kgslAvailable?: boolean;
     androidVersion: string;
     sdkInt: number;
     is64Bit: boolean;
@@ -145,6 +163,8 @@ export interface NativeSnapshot {
     safeMaxHeapLimitMiB: number;
   };
   systemMemory?: NativeSystemMemory;
+  renderDiagnosticsArmed?: boolean;
+  hasRenderReport?: boolean;
   deviceTotalRamMiB?: number;
   preferences: NativePreferences;
   appVersion: string;

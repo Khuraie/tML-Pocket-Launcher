@@ -23,11 +23,12 @@ internal static class MobileHudArtwork
 		var (glyph, selected) = action switch {
 			MobileControlAction.PerformanceDisplay => ("PerformanceGlyph", MobilePerformanceHud.Visible),
 			MobileControlAction.Chat => MobileChatSystem.IsOpen ? ("HudChatSelected", true) : ("HudChat", false),
-			MobileControlAction.MapStyle => Main.mapStyle == 1 && !Main.mapFullscreen ? ("HudMinimapSelected", true) : ("HudMinimap", false),
+			MobileControlAction.MapStyle => Main.mapStyle is 1 or 2 && !Main.mapFullscreen ? ("HudMinimapSelected", true) : ("HudMinimap", false),
 			MobileControlAction.Map => Main.mapFullscreen ? ("HudMapSelected", true) : ("HudMap", false),
 			_ => (null, false)
 		};
-		if (glyph == null) return false;
+		bool opacityButton = action is MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp;
+		if (glyph == null && !opacityButton) return false;
 		// Saved default layouts use Chat, while new action bindings use ChatBubble.
 		if (!MobileControlArtwork.UsesDefaultTexture(textureName, MobileJoystickLayout.GetDefaultTexture(action))
 			&& !(action == MobileControlAction.Chat && MobileControlArtwork.UsesDefaultTexture(textureName, "Chat"))) return false;
@@ -41,7 +42,7 @@ internal static class MobileHudArtwork
 			: pressed ? tint : tint * .95f;
 		Vector2 center = new(bounds.X + bounds.Width * .5f, bounds.Y + bounds.Height * .5f);
 		float size = Math.Min(bounds.Width, bounds.Height) * .72f;
-		if (!DefaultControlTextures.TryDraw(batch, glyph, center, size, ink))
+		if (opacityButton || !DefaultControlTextures.TryDraw(batch, glyph, center, size, ink))
 			MobileControlArtwork.DrawActionIcon(batch, action, center, size, selected ? tint.MultiplyRGB(new Color(244, 218, 106)) : ink);
 		return true;
 	}

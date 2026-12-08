@@ -10,8 +10,11 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 {
 	private const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
-	internal static bool BlocksInventory(Vector2 point) => MobileCalamityUiSystem.HitsDifficulty(point)
-		|| MobileInventorySystem.FargoNativeHit(point) || BrowserElement(point) != null || HitsForeignInterface(point);
+	internal static bool BlocksInventory(Vector2 point) => MobileCalamityUiSystem.HitsSummonPanel(point) || BlocksMachineSlot(point);
+
+	// The codebreaker's own item slots still receive taps over its panel background.
+	internal static bool BlocksMachineSlot(Vector2 point) => MobileCalamityUiSystem.HitsEnchantPanel(point)
+		|| MobileCalamityUiSystem.HitsDifficulty(point) || MobileInventorySystem.FargoNativeHit(point) || BrowserElement(point) != null || HitsForeignInterface(point);
 
 	public override void Load()
 	{
@@ -42,12 +45,14 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 	{
 		RegisterBrowserLayout();
 		RegisterBossLogButton();
+		statSign = StatSignLayout.Register();
 	}
 
 	private static void UpdateExternalInterface(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
 	{
 		if (Main.ingameOptionsWindow && IsForeignState(self.CurrentState) && MobileMenuSystem.DrawingEditorScene) return;
 		if (SuspendBrowserInput(self)) return;
+		if (statSign != null && self.CurrentState == statSign.Root) statSign.Apply();
 		ApplyObservedBeforeInput(self.CurrentState);
 		MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
 	}
@@ -68,6 +73,8 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		if (!Main.dedServ) On_UserInterface.Update -= UpdateExternalInterface;
 		UnloadRecipeBrowser();
 		UnloadMagicStorage();
+		statSign?.Restore();
+		statSign = null;
 		UnloadForeignInterfaces();
 	}
 }

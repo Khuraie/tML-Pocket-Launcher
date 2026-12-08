@@ -40,7 +40,10 @@ internal object MobileTerrariaPackage {
         val recipes = context.assets.open("mobile-controls/control-sprites.json").bufferedReader().use {
             JSONObject(it.readText()).getJSONObject("assets")
         }
-        return recipes.keys().asSequence().all { File(root, "$it.rawimg").length() > 12 }
+        // New optional controls can use TouchDrawings until the next PE asset conversion.
+        return recipes.keys().asSequence().all { name ->
+            File(root, "$name.rawimg").length() > 12 || recipes.getJSONObject(name).optBoolean("optional")
+        }
     }
 
     fun interface Progress {
@@ -67,7 +70,7 @@ internal object MobileTerrariaPackage {
     }
 
     // Refresh installed content on the next explicit conversion after changing output rules.
-    private const val CONVERTER_REVISION = 10
+    private const val CONVERTER_REVISION = 11
 
     fun fingerprint(info: PackageInfo): String =
         "${info.packageName}:${info.longVersionCode}:${info.lastUpdateTime}:$CONVERTER_REVISION"

@@ -89,6 +89,16 @@ internal static class MobileNativeSettings
 		return component == 0 ? hsl.X : component == 1 ? hsl.Y : hsl.Z;
 	}
 
+	internal static Color CursorTrackColor(bool border, int component, float value)
+	{
+		var hsl = (border ? Main.mouseBorderColorSlider : Main.mouseColorSlider).GetHSLVector();
+		return component switch {
+			0 => Main.hslToRgb(value, 1f, .5f),
+			1 => Main.hslToRgb(hsl.X, value, hsl.Z),
+			_ => Main.hslToRgb(hsl.X, hsl.Y, value)
+		};
+	}
+
 	internal static void SetCursorComponent(bool border, int component, float value)
 	{
 		var color = border ? Main.mouseBorderColorSlider : Main.mouseColorSlider;

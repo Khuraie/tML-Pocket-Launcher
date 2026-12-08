@@ -34,7 +34,7 @@ object NativeCoreClr {
     private external fun nativePostEditorCommand(command: ByteArray): Boolean
 
     @JvmStatic
-    external fun nativeStartGameLog(path: String): Boolean
+    external fun nativeStartGameLog(path: String, diagnose: Boolean): Boolean
 
     @JvmStatic
     external fun nativeRegisterBridgeActivity(activity: android.app.Activity)

@@ -779,6 +779,20 @@
       "offset": [0, 0],
       "scale": 1
     },
+    "mobile.action.dash": {
+      "displayName": "Dash",
+      "file": "MobileControls/DashGlyph.png",
+      "category": "action",
+      "offset": [0, 0],
+      "scale": 1
+    },
+    "mobile.action.dash-left": {
+      "displayName": "Dash left",
+      "file": "MobileControls/DashGlyphLeft.png",
+      "category": "action",
+      "offset": [0, 0],
+      "scale": 1
+    },
     "mobile.action.keyboard": {
       "displayName": "Keyboard",
       "file": "MobileControls/KeyboardGlyph.png",
@@ -901,6 +915,8 @@
     "MouseWheelDownGlyph": "mobile.action.mouse-wheel-down",
     "MouseMiddleGlyph": "mobile.action.mouse-middle",
     "MouseLeftAndRightGlyph": "mobile.action.mouse-left-and-right",
+    "DashGlyph": "mobile.action.dash",
+    "DashGlyphLeft": "mobile.action.dash-left",
     "PerformanceGlyph": "mobile.action.performance",
     "TrackpadGlyph": "mobile.action.trackpad",
     "DirectTouchGlyph": "mobile.action.direct-touch"

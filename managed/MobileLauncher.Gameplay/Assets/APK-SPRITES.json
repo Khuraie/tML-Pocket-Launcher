@@ -2,6 +2,14 @@
   "bundle_sha256": "82189edb50c84944f23267a9de724ccb440c690f5313f99747714956f45dbe21",
   "alpha": "premultiplied RGB, integer floor",
   "assets": {
+    "MobileControls/DashGlyph": {
+      "sprite": "2FA15B74",
+      "optional": true
+    },
+    "MobileControls/DashGlyphLeft": {
+      "sprite": "6E9F0831",
+      "optional": true
+    },
     "MobileControls/AimOnlyMode": {
       "layers": [
         {

@@ -81,8 +81,18 @@ val prepareMobileControlAssets by tasks.registering(MobileControlAssets::class) 
     }
     into(assetsDirectory)
 }
+val preparePatchCatalog by tasks.registering(MobileControlAssets::class) {
+    from("../../external/tML-Pocket-Patches") {
+        include("Game/manifest.json", "Mods/*/manifest.json")
+        into("patches")
+    }
+    into(assetsDirectory)
+    assetsDirectory.set(layout.buildDirectory.dir("generated/patchCatalog"))
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(preparePatchCatalog) { it.assetsDirectory }
         variant.sources.assets?.addGeneratedSourceDirectory(prepareMobileControlAssets) { it.assetsDirectory }
         if (arm32) variant.sources.assets?.addGeneratedSourceDirectory(prepareDotnet11Runtime) { it.assetsDirectory }
         // The ARMv7 native build can run independently of the ARM64-only runtime assets.
@@ -232,7 +242,8 @@ android {
         }
     }
 
-    if (!arm32) sourceSets["main"].assets.srcDir("src/arm64/assets")
+
+    if (!arm32) sourceSets["main"].assets.directories.add("src/arm64/assets")
 
     packaging {
         dex {

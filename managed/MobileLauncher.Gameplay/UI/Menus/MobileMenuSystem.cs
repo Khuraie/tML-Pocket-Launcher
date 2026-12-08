@@ -153,7 +153,7 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileControlAction.Unbound, MobileControlAction.ZoomOut, MobileControlAction.SwitchLoadout,
 		MobileControlAction.ToggleGameControls, MobileControlAction.TogglePointerMode, MobileControlAction.PerformanceDisplay, MobileControlAction.ShowKeyboard,
 		MobileControlAction.PreviousHotbarSlot, MobileControlAction.NextHotbarSlot,
-		MobileControlAction.MouseMiddle, MobileControlAction.MouseLeftAndRight
+		MobileControlAction.MouseMiddle, MobileControlAction.MouseLeftAndRight, MobileControlAction.Dash
 	};
 	private bool draggingLeftStick, draggingRightStick;
 	private Vector2 dragStartPointer;
@@ -961,6 +961,11 @@ public partial class MobileMenuSystem : MobileSystem
 				new Rectangle(0, height / 3, width, (int)(42 * layout.Scale)), .8f, true, new Color(225, 230, 240));
 			return;
 		}
+		// Draw inactive mod panels from their artwork, without running their click handlers.
+		var selectedPanel = interfaceEditor.SelectedExternalUi;
+		foreach (var adapter in adapters)
+			if (adapter != selectedPanel && adapter.DrawPreview != null && adapter.Visible) adapter.DrawPreview(sb, adapter.Bounds);
+		if (selectedPanel?.DrawPreview != null && selectedPanel.Visible) selectedPanel.DrawPreview(sb, selectedPanel.Bounds);
 		DrawModUiConflicts(sb, width, height, panels);
 		foreach (var panel in panels)
 			if (panel.AdapterId == null)
@@ -1123,7 +1128,7 @@ public partial class MobileMenuSystem : MobileSystem
 			Point contact = pressPosition.ToPoint();
 			var hits = adapters.Where(adapter => adapter.Visible && adapter.Bounds.Contains(contact))
 				.OrderByDescending(adapter => adapter.Id == interfaceEditor.SelectedExternalUiId && ResizeHandle(adapter.Bounds).Contains(contact))
-				.ThenByDescending(adapter => adapter.Id == interfaceEditor.SelectedExternalUiId && MobileSpriteLayerLayout.IsLayerAdapter(adapter.Id))
+				.ThenByDescending(adapter => adapter.Id == interfaceEditor.SelectedExternalUiId && (adapter.DrawPreview != null || MobileSpriteLayerLayout.IsLayerAdapter(adapter.Id)))
 				.ThenBy(adapter => (long)adapter.Bounds.Width * adapter.Bounds.Height)
 				.ThenBy(adapter => MobileSpriteLayerLayout.IsLayerAdapter(adapter.Id));
 			foreach (var adapter in hits) {
@@ -2374,6 +2379,7 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileControlAction.ShowKeyboard => T("ShowKeyboard"),
 		MobileControlAction.MouseMiddle => T("MouseMiddleClick"),
 		MobileControlAction.MouseLeftAndRight => T("MouseLeftAndRightClick"),
+		MobileControlAction.Dash => T("Dash"),
 		MobileControlAction.Mount => T("QuickMount"),
 		MobileControlAction.QuickPotions => T("QuickPotions"),
 		MobileControlAction.Zoom => T("Zoom"),
@@ -2703,7 +2709,7 @@ public partial class MobileMenuSystem : MobileSystem
 		}
 
 		Rectangle viewport = layout.Viewport;
-		float maximum = Math.Max(0, items.Count * 52 - 326);
+		float maximum = category == 9 ? 0 : Math.Max(0, items.Count * 52 - 326);
 		if (dropdown == null && slider == null && viewport.Contains(pointer.ToPoint())) {
 			scroll -= PlayerInput.ScrollWheelDelta / 120f * 40;
 			if (down && !pressed && viewport.Contains(pressPosition.ToPoint()) && Math.Abs(pointer.Y - pressPosition.Y) > 8 * layout.Scale) scrolling = true;
@@ -2717,8 +2723,11 @@ public partial class MobileMenuSystem : MobileSystem
 		Main.graphics.GraphicsDevice.ScissorRectangle = viewport;
 		Begin(sb, clip);
 		try {
-			for (int i = 0; i < items.Count; i++) {
-				Rectangle r = layout.Row(i, scroll);
+			if (category == 9) MobileMenuFrame.CursorHeader(sb, layout, items,
+				(text, bounds) => Label(sb, text, bounds, .78f, true), Change, pointer, pressed,
+				ref consumed, ref slider, ref sliderBounds);
+			for (int i = category == 9 ? 2 : 0; i < items.Count; i++) {
+				Rectangle r = category == 9 ? layout.CursorAdjustmentRow(i - 2) : layout.Row(i, scroll);
 				if (!r.Intersects(viewport)) continue;
 				DrawSetting(sb, items[i], r, dropdown == null && viewport.Contains(pointer.ToPoint()));
 			}
@@ -2762,13 +2771,17 @@ public partial class MobileMenuSystem : MobileSystem
 			case MobileSettingKind.Slider:
 				Rectangle bar = MobileMenuFrame.SliderTrack(r, s);
 				float fraction = MathHelper.Clamp((item.Read()-item.Min)/(item.Max-item.Min),0,1);
-				MobileMenuFrame.Slider(sb, Texture("PlayerSliderKnob"), bar, fraction, s);
+				MobileMenuFrame.Slider(sb, Texture("PlayerSliderKnob"), bar, fraction, s, item);
 				Label(sb, item.Display(), new Rectangle(r.X+(int)(225*s), r.Y, (int)(68*s), r.Height), .8f, true);
 				Rectangle sliderHit = new(bar.X-(int)(12*s), r.Y, bar.Width+(int)(24*s), r.Height);
 				if (canInput && !consumed && pressed && sliderHit.Contains(pointer.ToPoint())) {
 					slider = item; sliderBounds = bar; consumed = true;
 					Change(item, MathHelper.Lerp(item.Min,item.Max,MathHelper.Clamp((pointer.X-bar.X)/bar.Width,0,1)));
 				}
+				break;
+			case MobileSettingKind.CursorStyle:
+				MobileMenuFrame.CursorStyleField(sb, control, r, s, (MobileCursorStyle)(int)item.Read());
+				if (canInput && Hit(r)) dropdown = item;
 				break;
 			case MobileSettingKind.Choice:
 				Label(sb, item.Choices[Math.Clamp((int)item.Read(),0,item.Choices.Length-1)], new Rectangle(control.X, control.Y, control.Width-(int)(35*s), control.Height), .7f, true);
@@ -2795,6 +2808,18 @@ public partial class MobileMenuSystem : MobileSystem
 	{
 		MobileSetting item = dropdown;
 		sb.Draw(TextureAssets.MagicPixel.Value, layout.Panel, Color.Black * .6f);
+		if (item.Kind == MobileSettingKind.CursorStyle) {
+			var picked = MobileMenuFrame.CursorStylePicker(sb, layout, (MobileCursorStyle)(int)item.Read(),
+				bounds => Label(sb, item.Label, bounds, .8f, true), Hit, out Rectangle picker);
+			if (picked.HasValue) {
+				Change(item, (int)picked.Value);
+				if (Save()) dropdown = null;
+			} else if (!consumed && released && !picker.Contains(clickReleasePosition.ToPoint())) {
+				dropdown = null;
+				consumed = true;
+			}
+			return;
+		}
 		Rectangle panel = layout.DropdownPanel(item.Choices.Length, out float rowStep);
 		Nine(sb, "CreationPopup", panel, Color.White, 12);
 		Label(sb, item.Label, new Rectangle(panel.X+8,panel.Y+4,panel.Width-16,(int)(46*layout.Scale)), .8f,true);

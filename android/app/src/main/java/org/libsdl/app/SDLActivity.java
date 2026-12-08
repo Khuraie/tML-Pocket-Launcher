@@ -45,6 +45,7 @@ import java.util.Locale;
 /**
     SDL Activity
 */
+@SuppressWarnings("deprecation")
 public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHostActivity implements View.OnSystemUiVisibilityChangeListener {
     private static final String TAG = "SDL";
     private static final int SDL_MAJOR_VERSION = 3;
@@ -251,7 +252,6 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
      * This method returns the name of the shared object with the application entry point
      * It can be overridden by derived classes.
      */
-    @Override protected boolean getUsesSdl2() { return false; }
     @Override protected android.view.SurfaceView sdlSurface() { return mSurface; }
     @Override protected boolean sdlLoadFailed() { return mBrokenLibraries; }
     @Override protected boolean sdlEditorFocused() { return mTextEdit != null && mTextEdit.isFocused(); }
@@ -1967,6 +1967,7 @@ class SDLMain implements Runnable {
     }
 }
 
+@SuppressWarnings("deprecation")
 class SDLClipboardHandler implements
     ClipboardManager.OnPrimaryClipChangedListener {
 

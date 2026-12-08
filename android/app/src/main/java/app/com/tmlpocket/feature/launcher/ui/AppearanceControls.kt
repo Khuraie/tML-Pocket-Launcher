@@ -80,11 +80,14 @@ internal fun WallpaperCards(ui: LauncherUi, background: String, busy: Boolean, c
     val liquid = LocalLauncherSkin.current == "liquid"
     val thumbnail = if (background == "custom") wallpaperBitmap(ui.wallpaperVersion, 320) else null
     val gap = if (compact) 9.dp else 12.dp
+    val options = if (liquid) listOf("none" to "纯色", "custom" to "图片背景", "video" to "视频背景")
+        else listOf("none" to "纯色", "diy" to "自定色", "custom" to "图片背景", "video" to "视频背景")
+    val effectiveBackground = if (liquid && background == "diy") "none" else background
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (compact) 18.dp else 22.dp).padding(bottom = 20.dp)) {
-        val width = minOf((maxWidth - gap * 3) / 4, 132.dp)
+        val width = minOf((maxWidth - gap * (options.size - 1)) / options.size, 132.dp)
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-            listOf("none" to "纯色", "diy" to "自定色", "custom" to "图片背景", "video" to "视频背景").forEach { (id, label) ->
-                val selected = id == background
+            options.forEach { (id, label) ->
+                val selected = id == effectiveBackground
                 val shape = if (liquid) GlassSquircleShape(18.dp) else RoundedCornerShape(10.dp)
                 Box(Modifier.width(width).height(if (compact) 79.dp else 88.dp)
                     .then(if (selected) Modifier.drawSelectionOutline(colors.primary) else Modifier)
@@ -166,9 +169,7 @@ private val glassEaseOut = CubicBezierEasing(.42f, 0f, .58f, 1f)
 @Composable
 internal fun LiquidControls(ui: LauncherUi) {
     var open by remember { mutableStateOf(false) }
-    var palette by rememberSaveable { mutableStateOf(false) }
     var retained by remember { mutableStateOf(false) }
-    var pickTintAfterExit by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf(IntRect.Zero) }
     val density = LocalDensity.current
     val windowHeight = LocalView.current.rootView.height
@@ -208,7 +209,6 @@ internal fun LiquidControls(ui: LauncherUi) {
                     else progress.snapTo(if (open) 1f else 0f)
                     if (!open) {
                         retained = false
-                        if (pickTintAfterExit) { pickTintAfterExit = false; palette = true }
                     }
                 }
                 val shape = GlassSquircleShape(24.dp)
@@ -237,17 +237,6 @@ internal fun LiquidControls(ui: LauncherUi) {
                                 }
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(ui.t("光学折射"), Modifier.weight(1f), fontSize = 13.sp)
-                            Box(Modifier.semantics { contentDescription = ui.t("启用光学折射") }) {
-                                LauncherSwitch(ui.preferences.optBoolean("liquidLensing", true), { ui.save("liquidLensing", it) })
-                            }
-                        }
-                        LauncherButton(onClick = { pickTintAfterExit = true; open = false }, modifier = Modifier.align(Alignment.End)) {
-                            Text(ui.t("玻璃色调"))
-                            Spacer(Modifier.size(22.dp).background(Color(0xff000000.toInt() or tintColor(ui.preferences.optString("liquidTint"), 0x0a84ff)), CircleShape))
-                        }
-                        TextButton(onClick = { ui.save("liquidTint", "") }, enabled = ui.preferences.optString("liquidTint").isNotBlank(), modifier = Modifier.align(Alignment.End)) { Text(ui.t("恢复主题配色")) }
                         listOf(Triple("liquidBlur", "背景模糊", 18), Triple("liquidTransparency", "透明度", 48)).forEach { (key, label, fallback) ->
                             val saved = ui.preferences.optInt(key, fallback)
                             var value by remember(saved) { mutableIntStateOf(saved) }
@@ -265,7 +254,6 @@ internal fun LiquidControls(ui: LauncherUi) {
             }
         }
     }
-    if (palette) TintDialog(ui, glass = true) { palette = false }
 }
 
 @Composable

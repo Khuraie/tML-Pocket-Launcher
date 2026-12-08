@@ -9,7 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
-class ModRepository(val userData: File) {
+class ModRepository @JvmOverloads constructor(val userData: File, private val indexFile: File? = null) {
     class MissingDependencies(val versions: Map<String, String>) :
         IllegalStateException("缺少依赖模组：" + versions.keys.joinToString("、"))
 
@@ -22,31 +22,106 @@ class ModRepository(val userData: File) {
     )
     private val cache = mutableMapOf<File, CachedMod>()
 
+    private var restored = false
+    private var indexDirty = false
+    private var byName: Map<String, List<File>> = emptyMap()
+    private var indexedDirectoryTime: FileTime? = null
+    private val icons = object : android.util.LruCache<File, String>(4 * 1024 * 1024) {
+        override fun sizeOf(key: File, value: String) = 64 + value.length * 2
+    }
+
+    private fun restoreIndex(): JSONObject? {
+        if (restored) return null
+        restored = true
+        val file = indexFile ?: return null
+        return runCatching { JSONObject(file.readText()).getJSONObject("mods") }.getOrNull()
+    }
+
+    private fun saveIndex() {
+        val file = indexFile ?: return
+        if (!indexDirty) return
+        runCatching {
+            val rows = JSONObject()
+            for ((source, record) in cache) {
+                rows.put(source.name, record.metadata.json(false)
+                    .put("optionalDeps", JSONArray(record.metadata.optionalDependencies))
+                    .put("mtime", record.modified.toString()).put("fileKey", record.key?.toString().orEmpty()))
+            }
+            write(file, JSONObject().put("mods", rows).toString())
+            indexDirty = false
+        }
+    }
+
+    private fun restoredMetadata(row: JSONObject?, attrs: BasicFileAttributes): TmodMetadata? {
+        if (row == null || row.optLong("size", -1) != attrs.size() ||
+            row.optString("mtime") != attrs.lastModifiedTime().toString() ||
+            row.optString("fileKey") != attrs.fileKey()?.toString().orEmpty()) return null
+        return runCatching {
+            TmodMetadata(row.getString("id"), row.getString("version"), row.getString("loaderVersion"),
+                row.getString("title"), row.getString("author"), row.getString("description"),
+                row.getJSONArray("deps").strings(), row.getInt("side"), attrs.size(), row.getJSONArray("optionalDeps").strings())
+        }.getOrNull()
+    }
+
+    private fun CachedMod.matches(attrs: BasicFileAttributes) =
+        size == attrs.size() && modified == attrs.lastModifiedTime() && key == attrs.fileKey()
+
+    private fun directoryTime() = runCatching { Files.getLastModifiedTime(root.toPath()) }.getOrNull()
+
     @Synchronized private fun scan(): List<Pair<File, Result<TmodMetadata>>> {
+        val directoryTime = directoryTime()
         val files = root.listFiles().orEmpty().filter { it.extension == "tmod" && it.isFile }.sortedBy { it.name }
-        cache.keys.retainAll(files.toSet())
-        return files.map { file ->
+        val saved = restoreIndex()
+        for (removed in cache.keys - files.toSet()) {
+            cache.remove(removed)
+            icons.remove(removed)
+            indexDirty = true
+        }
+        val scanned = files.map { file ->
             file to runCatching {
                 val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
                 val prior = cache[file]
-                if (prior != null && prior.size == attrs.size() && prior.modified == attrs.lastModifiedTime() && prior.key == attrs.fileKey()) {
-                    prior.metadata
-                } else {
-                    cache.remove(file)
-                    TmodReader.read(file).also {
+                if (prior != null && prior.matches(attrs)) prior.metadata else {
+                    if (cache.remove(file) != null) indexDirty = true
+                    icons.remove(file)
+                    val restored = restoredMetadata(saved?.optJSONObject(file.name), attrs)
+                    (restored ?: TmodReader.read(file)).also {
+                        if (restored == null) indexDirty = true
                         cache[file] = CachedMod(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey(), it)
                     }
                 }
             }
         }
+        if (saved != null && saved.length() != cache.size) indexDirty = true
+        byName = scanned.filter { it.second.isSuccess }.groupBy({ it.second.getOrThrow().name }, { it.first })
+        indexedDirectoryTime = directoryTime
+        saveIndex()
+        return scanned
     }
 
-    fun icons(ids: List<String>): JSONObject {
+    @Synchronized fun icons(ids: List<String>): JSONObject {
         require(ids.size in 1..30) { "一次最多读取 30 个模组图标" }
         val result = JSONObject()
         val pending = ids.toMutableSet()
         require(pending.all(modInternalName::matches)) { "无效模组名称" }
-        for (file in root.listFiles().orEmpty().sortedBy { it.name }) {
+        if (indexedDirectoryTime == null || indexedDirectoryTime != directoryTime()) scan()
+        for (id in ids.distinct()) {
+            for (file in byName[id].orEmpty()) {
+                if (Files.isSymbolicLink(file.toPath())) continue
+                val record = cache[file] ?: continue
+                val current = runCatching { Files.readAttributes(file.toPath(), BasicFileAttributes::class.java) }.getOrNull()
+                if (current == null || !record.matches(current)) continue
+                val icon = icons.get(file) ?: runCatching { TmodReader.readIcon(file, setOf(id))?.second.orEmpty() }
+                    .getOrNull()?.also { icons.put(file, it) } ?: continue
+                pending.remove(id)
+                if (icon.isNotEmpty()) {
+                    result.put(id, icon)
+                    break
+                }
+            }
+        }
+        // A file may have been replaced in place or have readable artwork but invalid metadata.
+        if (pending.isNotEmpty()) for (file in root.listFiles().orEmpty().sortedBy { it.name }) {
             if (pending.isEmpty()) break
             if (file.extension != "tmod" || Files.isSymbolicLink(file.toPath()) || !file.isFile) continue
             val (id, icon) = runCatching { TmodReader.readIcon(file, pending) }.getOrNull() ?: continue

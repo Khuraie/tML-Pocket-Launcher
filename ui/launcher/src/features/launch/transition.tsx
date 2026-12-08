@@ -281,6 +281,7 @@ export function LaunchTransitionProvider({ children }: { children: ReactNode }) 
                 else if (launch.phase === 'checking') cancelLaunch();
               }}
             >
+              <LaunchEmblem background custom theme={launcher.state.preferences.themeStyle} animate={launch.phase !== 'failed' && launcher.motionEnabled} />
               <header className="game-launch-top">
                 <span>
                   tModLoader <small>Mobile</small>
@@ -288,7 +289,7 @@ export function LaunchTransitionProvider({ children }: { children: ReactNode }) 
                 <span className="game-launch-version">{launcher.nativeState?.tml}</span>
               </header>
               <div className="game-launch-center">
-                <LaunchEmblem custom animate={launch.phase !== 'failed' && launcher.state.preferences.motion} />
+                <LaunchEmblem custom theme={launcher.state.preferences.themeStyle} animate={launch.phase !== 'failed' && launcher.state.preferences.motion} />
                 <Dialog.Title>
                   {launch.phase === 'failed' ? t('暂时无法启动') : t('准备出发')}
                 </Dialog.Title>

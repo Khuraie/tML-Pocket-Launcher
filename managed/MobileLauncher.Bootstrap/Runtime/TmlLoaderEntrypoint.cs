@@ -49,7 +49,8 @@ public sealed class TmlLoaderEntrypoint
             using var importedCompatibility = IsAndroidRuntime()
                 ? new ImportedGameCompatibility(assembly, androidBridge, platformServices is null)
                 : null;
-            LogPlatformConfiguration(androidBridge, platformServices is not null);
+            if (Environment.GetEnvironmentVariable("TML_LOG_PLATFORM_CONFIG") != "0")
+                LogPlatformConfiguration(androidBridge, platformServices is not null);
             MethodInfo? entryPoint = assembly.EntryPoint;
             if (entryPoint is null)
             {
@@ -69,7 +70,7 @@ public sealed class TmlLoaderEntrypoint
 
     private static IDisposable LoadBundledPatches(Assembly game, IAndroidBridge bridge)
     {
-        // Only this fixed APK-owned path may provide executable patches.
+        AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, "Pocket.Patches.Abstractions.dll"));
         var path = Path.Combine(AppContext.BaseDirectory, "MobileLauncher.Patches.dll");
         var patches = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
         var entry = patches.GetType("MobileLauncher.Patches.PatchSession", true)!

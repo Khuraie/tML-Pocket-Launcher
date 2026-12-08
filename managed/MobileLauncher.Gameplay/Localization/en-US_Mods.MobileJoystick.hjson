@@ -651,6 +651,7 @@ UI: {
 	MouseRightClick: Right click
 	MouseMiddleClick: Middle mouse button
 	MouseLeftAndRightClick: Left + right mouse buttons
+	Dash: Dash
 	MouseAimOnly: Aim only
 	AimDistance: Aim distance
 	AimMode: Aim Mode
@@ -722,8 +723,13 @@ UI: {
 	Crimson: Crimson
 	CrossPlatform: Cross-platform:
 	CrosshairSize: Crosshair size
+	CursorStyle: Cursor style
+	CursorStyleVanilla: Original
+	CursorStyleDottedDiagonalCross: 2 – Diagonal cross with dot
+	CursorStyleBreathingRing: 13 – Breathing ring
 	CursorAndBorderColors: Cursor and border colors
 	CursorColors: Cursor colors
+	CursorPreview: Cursor preview
 	CursorHue: Cursor hue
 	CursorLightness: Cursor lightness
 	CursorOpacity: Cursor opacity
@@ -903,6 +909,7 @@ UI: {
 	Mediumcore: Mediumcore
 	Menu: Menu
 	MinimapScale: Minimap scale
+	MinimapSize: Minimap size
 	MobileCrossPlatformSessionsAreUnavailableInTModLoader: Mobile cross-platform sessions are unavailable in tModLoader.
 	Mod: Mod
 	ModConfiguration: Mod configuration
@@ -915,6 +922,8 @@ UI: {
 	ShowLayoutToolbar: Show toolbar
 	CalamityDifficulty: Calamity · Difficulty
 	CalamityFlightBar: Calamity · Flight Time
+	CalamitySummon: Calamity · Exo Mech Summoning
+	CalamityEnchant: Calamity · Calamitas Enchantments
 	ModdedEquipmentExtensionsAreUnavailable: Modded equipment extensions are unavailable
 	MouseTouchSimulation: Mouse touch simulation
 	SingleTapLeftClick: Single tap as left click
@@ -1041,6 +1050,8 @@ UI: {
 	ModUiNotLoaded: Not loaded
 	ImproveGamePlayerStatsWindow: Player stats panel
 	ImproveGamePlayerStatsToggle: Player stats clover
+	FargoStatSign: Stat sign image
+	FargoStatSignHighlight: Stat sign highlight and tap area
 	NoEditableModUi: No editable mod UI
 	NoCompatibleModUI: No compatible mod UI
 	NoMatchingRecipes: No matching recipes
@@ -1083,6 +1094,7 @@ UI: {
 	ResolutionClickToCycle: Resolution (click to cycle)
 	Restock: Restock
 	Resume: Resume
+	CursorThickness: Cursor thickness
 	ReticleSize: Reticle size
 	ReverseArmorSetKey: Reverse armor set key
 	Ruler: Ruler

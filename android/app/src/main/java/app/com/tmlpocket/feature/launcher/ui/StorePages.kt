@@ -606,7 +606,7 @@ private val workshopImages =
     }
 
 @Composable
-internal fun StoreImage(address: String, description: String?, modifier: Modifier) {
+internal fun StoreImage(address: String, description: String?, modifier: Modifier, placeholder: @Composable () -> Unit = {}) {
     key(address) {
         val bitmap by
             produceState<android.graphics.Bitmap?>(null, address) {
@@ -649,6 +649,7 @@ internal fun StoreImage(address: String, description: String?, modifier: Modifie
                                     .getOrNull()
                         }
             }
+        if (bitmap == null) placeholder()
         bitmap?.let {
             Image(it.asImageBitmap(), description, modifier, contentScale = ContentScale.Crop)
         }

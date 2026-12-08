@@ -173,7 +173,7 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
                 "control-layout" -> setOf("zip", "ralpack", "json")
                 "terraria-gog" -> setOf("sh")
                 "mod" -> setOf("tmod")
-                "patch",
+                "patch" -> setOf("json", "cs", "tmlpatch")
                 "pack",
                 "export" -> setOf("json")
                 "image" -> setOf("png", "jpg", "jpeg", "webp")

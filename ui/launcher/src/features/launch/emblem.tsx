@@ -1,8 +1,29 @@
 import { useEffect, useState } from 'react';
+import dance from '../../../../../android/app/src/main/res/raw/loading_anime_dance.webp?url';
+import stillDance from './loading-dance-still.webp';
+import tmlDance from '../../../../../android/app/src/main/res/raw/loading_dance_tml.webp?url';
+import glassDance from '../../../../../android/app/src/main/res/raw/loading_dance_glass.webp?url';
+import tmlStill from './loading-dance-tml-still.webp';
+import glassStill from './loading-dance-glass-still.webp';
+import type { Preferences } from '../../domain/types';
 import { readAnimation } from './animation-store';
 
-export function LaunchEmblem({ animate = false, custom = false }: { animate?: boolean; custom?: boolean }) {
-  const [src, setSrc] = useState('');
+import glassScene from '../../../../../android/app/src/main/res/drawable-nodpi/loading_scene_glass.webp';
+import liquidScene from '../../../../../android/app/src/main/res/drawable-nodpi/loading_scene_liquid.webp';
+import tmlScene from '../../../../../android/app/src/main/res/drawable-nodpi/loading_scene_tml.webp';
+
+const scenes = { liquid: liquidScene, tml: tmlScene, default: glassScene };
+const dances = {
+  liquid: { animation: dance, still: stillDance },
+  tml: { animation: tmlDance, still: tmlStill },
+  default: { animation: glassDance, still: glassStill },
+};
+
+export function LaunchEmblem({ animate = false, custom = false, theme, background = false }: {
+  animate?: boolean; custom?: boolean; background?: boolean; theme: Preferences['themeStyle'];
+}) {
+  const builtin = dances[theme];
+  const [art, setArt] = useState({ src: '', video: false });
   const [reduced, setReduced] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
     const query = matchMedia('(prefers-reduced-motion: reduce)');
@@ -17,21 +38,23 @@ export function LaunchEmblem({ animate = false, custom = false }: { animate?: bo
     let url = '';
     const refresh = async () => {
       const current = ++revision;
-      const data = await readAnimation().catch(() => undefined);
+      const data = await readAnimation(background ? 'background' : 'selected').catch(() => undefined);
       if (current !== revision) return;
       URL.revokeObjectURL(url);
       url = data ? URL.createObjectURL(playing ? data.image : data.still) : '';
-      setSrc(url);
+      setArt({ src: url, video: playing && data?.image.type === 'video/mp4' });
     };
     void refresh();
-    window.addEventListener('launcher:loading-animation', refresh);
+    const event = background ? 'launcher:loading-background' : 'launcher:loading-animation';
+    window.addEventListener(event, refresh);
     return () => {
       ++revision;
       URL.revokeObjectURL(url);
-      window.removeEventListener('launcher:loading-animation', refresh);
+      window.removeEventListener(event, refresh);
     };
-  }, [custom, playing]);
-  return <div className="game-launch-emblem" aria-hidden="true">
-    {custom && src ? <img src={src} alt="" /> : <i className="launch-campfire" data-playing={playing} />}
+  }, [custom, playing, background]);
+  return <div className={background ? 'game-launch-backdrop' : 'game-launch-emblem'} aria-hidden="true">
+    {custom && art.src ? (art.video ? <video src={art.src} autoPlay muted loop playsInline /> : <img src={art.src} alt="" />)
+      : <img src={background ? scenes[theme] : playing ? builtin.animation : builtin.still} alt="" />}
   </div>;
 }

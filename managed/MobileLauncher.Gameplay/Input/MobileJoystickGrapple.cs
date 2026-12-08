@@ -9,12 +9,21 @@ internal static partial class MobileJoystickInput
 	private static readonly MobileGrappleControl Grapple = new();
 	private static int grappleContactThisFrame = int.MinValue;
 	private static Vector2? pendingGrappleDirection;
-	private static Vector2? lastStickGrappleDirection;
 	private static bool pendingTapAim;
-	private static Vector2 TapGrappleAim => lastStickGrappleDirection ??
-		(Main.LocalPlayer.direction < 0 ? -Vector2.UnitX : Vector2.UnitX);
-	internal static bool GrappleHeld => Grapple.Active;
+	private static Vector2 TapGrappleAim(Player player)
+	{
+		if (AimStickHeld) {
+			Vector2 aim = StickAimPosition - MobileWorldInteraction.ToScreen(player.Center);
+			if (aim.LengthSquared() >= 1f) return Vector2.Normalize(aim);
+		}
+		if (JoystickVector != Vector2.Zero) return Vector2.Normalize(JoystickVector);
+		Vector2 velocity = new(player.velocity.X, player.velocity.Y * player.gravDir);
+		if (velocity.LengthSquared() > .01f) return Vector2.Normalize(velocity);
+		return player.direction < 0 ? -Vector2.UnitX : Vector2.UnitX;
+	}
 	internal static MobileGrappleControl ActiveGrapple => Grapple;
+	internal static Vector2 GrappleCursor(Player player, Vector2 direction) =>
+		ClampCursor(MobileWorldInteraction.ToScreen(player.Center) + direction * CharacterAimRadius);
 	private static bool IsGrappleContact(int id) => (Grapple.Active && Grapple.ContactId == id) || grappleContactThisFrame == id;
 
 	private static void UpdateGrappleControl()
@@ -52,8 +61,8 @@ internal static partial class MobileJoystickInput
 					|| PanelBlocksHudContact(contact)) continue;
 				foreach (MobileControlButton button in Layout.Buttons) {
 					if (button.Action != MobileControlAction.Grapple || !IsButtonAvailable(button)
-						|| !button.Contains(contact.Position)) continue;
-					Grapple.Begin(button, contact, TapGrappleAim);
+						|| !IsCapturedButton(contact.Id, button) || !button.Contains(contact.Position)) continue;
+					Grapple.Begin(button, contact);
 					grappleContactThisFrame = contact.Id;
 					break;
 				}
@@ -70,7 +79,12 @@ internal static partial class MobileJoystickInput
 			return;
 		}
 		// The aim stick has now processed the release frame's input as well.
-		Vector2 direction = pendingTapAim ? TapGrappleAim : pendingGrappleDirection.Value;
+		Vector2 direction = pendingGrappleDirection.Value;
+		if (pendingTapAim) direction = TapGrappleAim(player);
+		else {
+			Vector2 delta = GrappleCursor(player, direction) - MobileWorldInteraction.ToScreen(player.Center);
+			if (delta.LengthSquared() >= 1f) direction = Vector2.Normalize(delta);
+		}
 		pendingGrappleDirection = null;
 		int oldX = Main.mouseX, oldY = Main.mouseY;
 		try {

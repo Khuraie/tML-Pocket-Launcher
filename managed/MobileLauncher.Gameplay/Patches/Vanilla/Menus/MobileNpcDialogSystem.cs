@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Content;
@@ -22,6 +24,14 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 	private Vector2 pointer, pressPosition;
 	private Rectangle panel, primary, secondary, close, happiness;
 	private float scale;
+	private Rectangle body, textBounds;
+	private readonly List<string> bodyLines = new();
+	private string wrappedText;
+	private DynamicSpriteFont wrappedFont;
+	private float bodyTextScale;
+	private int wrappedWidth, lineHeight, visibleLines, firstLine, pressLine, dialogNpc = -1;
+	private bool draggingBody;
+	private int LastFirstLine => Math.Max(0, bodyLines.Count - visibleLines);
 
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
 	internal static bool IsTalking => UiTextureAssets.Available && MobileJoystickConfig.Instance?.EnableMobileControls == true
@@ -46,7 +56,11 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 
 	public override void PostUpdateInput()
 	{
-		if (!IsTalking || Main.ingameOptionsWindow) { down = previousDown = released = false; touchId = -1; pendingAction = -1; return; }
+		if (!IsTalking || Main.ingameOptionsWindow) {
+			down = previousDown = released = draggingBody = false;
+			touchId = pendingAction = dialogNpc = -1;
+			return;
+		}
 		ReadPointer();
 	}
 
@@ -61,7 +75,20 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 		down = MobileTouchInput.ReadUiPointer(ref touchId, ref pointer, out bool cancelled, AcceptsPress);
 		if (cancelled) { down = previousDown = released = false; pendingAction = -1; return; }
 		released |= !down && previousDown;
-		if (down && !previousDown) pressPosition = pointer;
+		if (down && !previousDown) {
+			pressPosition = pointer;
+			pressLine = firstLine;
+			draggingBody = body.Contains(pointer.ToPoint()) && AcceptsPress(pointer);
+		}
+		if (draggingBody && (down || previousDown)) {
+			int moved = (int)MathF.Round((pressPosition.Y - pointer.Y) / Math.Max(1, lineHeight));
+			firstLine = Math.Clamp(pressLine + moved, 0, LastFirstLine);
+		}
+		if (!down) {
+			draggingBody = false;
+			if (PlayerInput.ScrollWheelDelta != 0 && body.Contains(pointer.ToPoint()) && AcceptsPress(pointer))
+				firstLine = Math.Clamp(firstLine - Math.Sign(PlayerInput.ScrollWheelDelta) * 3, 0, LastFirstLine);
+		}
 		previousDown = down;
 	}
 
@@ -70,8 +97,8 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 	private void DrawDialog(On_Main.orig_GUIChatDrawInner orig, Main self)
 	{
 		if (!IsTalking) { orig(self); return; }
-		BuildLayout();
 		if (released) {
+			BuildLayout();
 			if (Hit(close)) pendingAction = 0;
 			else if (!string.IsNullOrEmpty(primaryText) && Hit(primary)) pendingAction = 1;
 			else if (!string.IsNullOrEmpty(secondaryText) && Hit(secondary)) pendingAction = 2;
@@ -137,9 +164,8 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 			NPC npc = Main.npc[Main.LocalPlayer.talkNPC];
 			DrawNpcHead(npc);
 			Label(npc.GivenOrTypeName, new Rectangle(panel.X + (int)(120 * scale), panel.Y + (int)(8 * scale), panel.Width - (int)(132 * scale), (int)(30 * scale)), 1.05f, false);
-			var body = new Rectangle(panel.X + (int)(120 * scale), panel.Y + (int)(42 * scale), panel.Width - (int)(132 * scale), panel.Height - (int)(118 * scale));
 			Nine("PauseButton", body, new Color(150, 160, 200, 190));
-			DrawText(Main.npcChatText, new Rectangle(body.X + (int)(8 * scale), body.Y + (int)(5 * scale), body.Width - (int)(16 * scale), body.Height - (int)(10 * scale)));
+			DrawBodyText();
 			if (!string.IsNullOrEmpty(primaryText)) ActionButton(primaryText, primary, npc, false);
 			if (!string.IsNullOrEmpty(secondaryText)) ActionButton(secondaryText, secondary, npc, true);
 			Button("", close);
@@ -157,15 +183,30 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 	{
 		scale = Math.Min(PlayerInput.RealScreenWidth / 1280f, PlayerInput.RealScreenHeight / 576f);
 		int width = Math.Min((int)(550 * scale), (int)(PlayerInput.RealScreenWidth * .72f));
-		int textLines = Math.Max(1, (int)Math.Ceiling(FontAssets.MouseText.Value.MeasureString(Main.npcChatText).X * .85f * scale / Math.Max(1, width - 148 * scale)));
-		int height = (int)((184 + Math.Min(4, Math.Max(0, textLines - 2)) * 23) * scale);
-		panel = new((PlayerInput.RealScreenWidth - width) / 2, Math.Max((int)(8 * scale), (PlayerInput.RealScreenHeight - height) / 2 - (int)(60 * scale)), width, height);
+		var viewport = new Rectangle(0, 0, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+		panel = new((viewport.Width - width) / 2, 0, width, (int)(276 * scale));
 		var profile = MobileMenuSystem.InterfaceLayoutDraft ?? MobileJoystickConfig.Instance?.InterfaceLayout;
-		if (profile?.Has(MobileInterfaceRegion.NpcDialog) == true) {
-			panel = MobileInterfaceLayoutProfile.Transform(profile.Get(MobileInterfaceRegion.NpcDialog), panel, panel,
-				new Rectangle(0, 0, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight));
+		var placement = profile?.Has(MobileInterfaceRegion.NpcDialog) == true ? profile.Get(MobileInterfaceRegion.NpcDialog) : null;
+		if (placement != null) {
+			panel = MobileInterfaceLayoutProfile.Transform(placement, panel, panel, viewport);
 			scale *= panel.Width / (float)Math.Max(1, width);
 		}
+		int bodyWidth = panel.Width - (int)(132 * scale);
+		int textWidth = Math.Max(1, bodyWidth - (int)(16 * scale));
+		var font = FontAssets.MouseText.Value;
+		UpdateBodyLines(Main.npcChatText, font, textWidth, .85f * scale);
+		lineHeight = Math.Max(1, (int)MathF.Ceiling(font.LineSpacing * bodyTextScale));
+		int verticalPadding = (int)(118 * scale) + (int)(10 * scale);
+		int capacity = Math.Max(1, (panel.Height - verticalPadding) / lineHeight);
+		int neededHeight = verticalPadding + Math.Min(bodyLines.Count, capacity) * lineHeight;
+		panel.Height = Math.Min(panel.Height, Math.Max((int)(184 * scale), neededHeight));
+		panel.Y = placement == null
+			? Math.Max((int)(8 * scale), (viewport.Height - panel.Height) / 2 - (int)(60 * scale))
+			: Math.Clamp((int)MathF.Round(placement.CenterY * viewport.Height - panel.Height * .5f), 0, Math.Max(0, viewport.Height - panel.Height));
+		body = new(panel.X + (int)(120 * scale), panel.Y + (int)(42 * scale), bodyWidth, panel.Height - (int)(118 * scale));
+		textBounds = new(body.X + (int)(8 * scale), body.Y + (int)(5 * scale), textWidth, body.Height - (int)(10 * scale));
+		visibleLines = Math.Max(1, textBounds.Height / lineHeight);
+		firstLine = Math.Clamp(firstLine, 0, LastFirstLine);
 		int buttonHeight = (int)(44 * scale);
 		int gap = (int)(8 * scale), y = panel.Bottom - buttonHeight - (int)(12 * scale);
 		close = new(panel.X + (int)(12 * scale), y, buttonHeight, buttonHeight);
@@ -198,23 +239,50 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 			size / Math.Max(frame.Width, frame.Height), flip, 0f);
 	}
 
-	private void DrawText(string text, Rectangle bounds)
+	private void UpdateBodyLines(string text, DynamicSpriteFont font, int width, float textScale)
 	{
-		string[] words = text.Replace("\r", "").Split('\n');
-		int line = 0; string current = "";
-		foreach (string word in words) {
-			foreach (char c in word) {
-				string candidate = current + c;
-				if (FontAssets.MouseText.Value.MeasureString(candidate).X * .85f * scale > bounds.Width && current.Length > 0) {
-					if (bounds.Y + (line + 1) * (int)(23 * scale) > bounds.Bottom) return;
-					Label(current, new Rectangle(bounds.X, bounds.Y + line * (int)(23 * scale), bounds.Width, (int)(24 * scale)), .85f, false, new Color(235, 240, 255));
-					line++; current = c.ToString();
+		int npc = Main.LocalPlayer.talkNPC;
+		if (dialogNpc != npc || wrappedText != text) {
+			dialogNpc = npc;
+			firstLine = 0;
+			draggingBody = false;
+		}
+		if (wrappedText == text && wrappedFont == font && wrappedWidth == width && bodyTextScale == textScale) return;
+		wrappedText = text;
+		wrappedFont = font;
+		wrappedWidth = width;
+		bodyTextScale = textScale;
+		bodyLines.Clear();
+		foreach (string paragraph in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')) {
+			var elements = StringInfo.GetTextElementEnumerator(paragraph);
+			string line = "";
+			while (elements.MoveNext()) {
+				string element = elements.GetTextElement();
+				string next = line + element;
+				if (line.Length > 0 && font.MeasureString(next).X * textScale > width) {
+					bodyLines.Add(line);
+					line = element;
 				}
-				else current = candidate;
+				else line = next;
 			}
-			Label(current, new Rectangle(bounds.X, bounds.Y + line * (int)(23 * scale), bounds.Width, (int)(24 * scale)), .85f, false, new Color(235, 240, 255));
-			line++; current = "";
-			if (bounds.Y + line * (int)(23 * scale) > bounds.Bottom - (int)(24 * scale)) break;
+			bodyLines.Add(line);
+		}
+	}
+
+	private void DrawBodyText()
+	{
+		int count = Math.Min(visibleLines, bodyLines.Count - firstLine);
+		for (int i = 0; i < count; i++) {
+			string line = bodyLines[firstLine + i];
+			if (line.Length > 0)
+				Utils.DrawBorderStringFourWay(Main.spriteBatch, wrappedFont, line, textBounds.X, textBounds.Y + i * lineHeight,
+					new Color(235, 240, 255), Color.Black, Vector2.Zero, bodyTextScale);
+		}
+		if (LastFirstLine > 0) {
+			int thumbHeight = Math.Max((int)(6 * scale), (int)(textBounds.Height * (visibleLines / (float)bodyLines.Count)));
+			int top = textBounds.Y + (int)((textBounds.Height - thumbHeight) * (firstLine / (float)LastFirstLine));
+			Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(textBounds.Right + (int)(2 * scale), top,
+				Math.Max(1, (int)(2 * scale)), Math.Max(1, thumbHeight)), Color.White * .7f);
 		}
 	}
 

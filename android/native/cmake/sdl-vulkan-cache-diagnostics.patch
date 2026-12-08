@@ -1,0 +1,21 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -5500,6 +5500,10 @@
+         cacheCreateInfo.initialDataSize = 0;
+         cacheCreateInfo.pInitialData = NULL;
++        if (SDL_GetHintBoolean("TML_RENDER_DIAGNOSTICS", false)) {
++            SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "Vulkan pipeline cache miss: creating empty cache");
++        }
++
+         result = renderer->vkCreatePipelineCache(
+             renderer->logicalDevice,
+             &cacheCreateInfo,
+             NULL,
+@@ -11785,3 +11789,7 @@
+     SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "SDL_GPU Driver: Vulkan");
++    if (SDL_GetHintBoolean("TML_RENDER_DIAGNOSTICS", false)) {
++        SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "Vulkan driverVersion: 0x%08x",
++                    renderer->physicalDeviceProperties.properties.driverVersion);
++    }
+     SDL_LogInfo(
+         SDL_LOG_CATEGORY_GPU,

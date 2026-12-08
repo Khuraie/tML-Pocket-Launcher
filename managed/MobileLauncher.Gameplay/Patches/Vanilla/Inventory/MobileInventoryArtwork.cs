@@ -108,8 +108,7 @@ public partial class MobileInventorySystem
 		bool selected = dragHighlight || context == ItemSlot.Context.InventoryItem && index == selectedSlot && !dragging && !magicDragging && !ContainerSelectionValid && !HasSelectedMagicSlot
 			|| context == ItemSlot.Context.ShopItem && index == selectedShopSlot;
 		string material = SlotMaterial(item, context, selected);
-		bool equipment = context is 8 or 9 or 10 or 11 or 12 or 16 or 17 or 18 or 19 or 20 or 33;
-		Color tint = locked ? Color.White * .22f : selected ? Color.White : Color.White * (equipment && item.IsAir ? .4f : .86f);
+		Color tint = locked ? Color.White * .22f : selected ? Color.White : Color.White * .86f;
 		if (!DrawElement(element, tint, material)) InventorySurface(bounds, material, tint);
 		if (!item.IsAir) {
 			SetSlotScale(bounds);

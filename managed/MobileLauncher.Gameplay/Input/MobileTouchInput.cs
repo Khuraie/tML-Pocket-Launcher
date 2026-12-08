@@ -24,6 +24,24 @@ internal static class MobileTouchInput
     private static bool tapMouseEnabled, captureMirroredControls;
     private static readonly Dictionary<int, Vector2> presses = new(), releases = new(), deferredReleases = new();
     private static readonly HashSet<int> invalidEdges = new(), deferredInvalidEdges = new();
+    private static readonly Dictionary<int, Vector2> latestMotion = new();
+
+    // The update thread assigns logical IDs. Read movement for an existing owner
+    // without consuming the next input edge or assigning a reused SDL finger to it.
+    internal static bool TryGetAimMotion(int logicalId, out Vector2 position)
+    {
+        lock (Sync) {
+            foreach (var contact in contactIds) {
+                if (contact.Value == logicalId && !presses.ContainsKey(contact.Key)
+                    && latestMotion.TryGetValue(contact.Key, out var raw)) {
+                    position = MobileJoystickInput.ScaleTouchPosition(raw);
+                    return true;
+                }
+            }
+        }
+        position = default;
+        return false;
+    }
     private static readonly Dictionary<int, Vector2> scratchPresses = new(), scratchReleases = new();
     private static readonly HashSet<int> scratchInvalidEdges = new();
     private static readonly Dictionary<int, TouchLocation> scratchContacts = new();
@@ -84,7 +102,7 @@ internal static class MobileTouchInput
         lock (Sync) {
             tapMouseEnabled = captureMirroredControls = false;
             tapMouse.Reset();
-            presses.Clear(); releases.Clear(); invalidEdges.Clear();
+            presses.Clear(); releases.Clear(); invalidEdges.Clear(); latestMotion.Clear();
             Volatile.Write(ref pendingEdges, 0);
         }
         deferredReleases.Clear();
@@ -114,6 +132,14 @@ internal static class MobileTouchInput
         orig(id, state, x, y, dx, dy);
         lock (Sync) {
             var position = new Vector2(MathF.Round(x * TouchPanel.DisplayWidth), MathF.Round(y * TouchPanel.DisplayHeight));
+            if (state == TouchLocationState.Moved) latestMotion[id] = position;
+            else latestMotion.Remove(id);
+            // The first DOWN after closing an Android dialog can precede the
+            // next PlayerInput poll. Arm the same menu route before recording it.
+            if (Main.gameMenu && Main.hasFocus && state == TouchLocationState.Pressed) {
+                bool mirrored = MobileTrackpad.RefreshTouchMouseMode();
+                ConfigureTapMouse(MobileTrackpad.WantsTapMouse, mirrored);
+            }
             if (tapMouseEnabled && Main.hasFocus) {
                 SyncTapMousePage();
                 bool reserved = state == TouchLocationState.Pressed &&
@@ -140,17 +166,21 @@ internal static class MobileTouchInput
     private static void SyncTapMousePage() => tapMouse.SetMenuPage(Main.gameMenu ? Main.menuMode : null,
         Main.gameMenu && Main.menuMode == 888 ? Main.MenuUI?.CurrentState : null);
 
+    private static void ConfigureTapMouse(bool enabled, bool mirrored)
+    {
+        enabled &= eventHook != null;
+        if (enabled == tapMouseEnabled && captureMirroredControls == mirrored) return;
+        var mouse = Mouse.GetState();
+        tapMouse.Reset(new Vector2(mouse.X, mouse.Y));
+        tapMouseEnabled = enabled;
+        captureMirroredControls = mirrored;
+    }
+
     internal static (Vector2 Position, bool Pressed)? SampleTapMouse(bool enabled, bool mirrored = false)
     {
         if (!enabled && !tapMouseEnabled) return null;
         lock (Sync) {
-            enabled &= eventHook != null;
-            if (enabled != tapMouseEnabled || captureMirroredControls != mirrored) {
-                var mouse = Mouse.GetState();
-                tapMouse.Reset(new Vector2(mouse.X, mouse.Y));
-                tapMouseEnabled = enabled;
-                captureMirroredControls = mirrored;
-            }
+            ConfigureTapMouse(enabled, mirrored);
             if (!tapMouseEnabled) return null;
             SyncTapMousePage();
             // Keep the event stream authoritative while a finger owns the menu.
@@ -205,7 +235,7 @@ internal static class MobileTouchInput
                 // gestures measure drag slop from that same down edge.
                 bool startsOnHud = MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(Normalized(press.Value));
                 var position = press.Value;
-                if (!startsOnHud && !MobileTrackpad.Enabled && !StargazingTouch.Active
+                if (!startsOnHud && !MobileTrackpad.Enabled && !StargazingTouch.Active && !MobileJoystickInput.AimRightClickMode
                     && scratchContacts.TryGetValue(press.Key, out var touch)
                     && touch.State is TouchLocationState.Pressed or TouchLocationState.Moved
                     && touch.Position != press.Value

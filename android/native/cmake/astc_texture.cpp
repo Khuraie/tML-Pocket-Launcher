@@ -3,7 +3,9 @@
 #include <astcenc.h>
 #include <zlib.h>
 
+#include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,7 +14,9 @@
 #include <mutex>
 #include <new>
 #include <string>
+#include <thread>
 #include <unistd.h>
+#include <vector>
 
 struct TmlAstcSpool
 {
@@ -24,10 +28,30 @@ struct TmlAstcSpool
     ~TmlAstcSpool() { std::fclose(file); }
 };
 
+struct TmlAstcJob
+{
+    astcenc_context *context = nullptr;
+    astcenc_image *image = nullptr;
+    const astcenc_swizzle *swizzle = nullptr;
+    uint8_t *blocks = nullptr;
+    size_t blockSize = 0;
+    astcenc_error result = ASTCENC_SUCCESS;
+};
+
 struct TmlAstcEncoder
 {
     std::mutex mutex;
-    astcenc_context *context;
+    astcenc_context *context = nullptr;
+    astcenc_context *multiContext = nullptr;
+    unsigned int multiThreads = 1;
+    std::mutex poolMutex;
+    std::condition_variable poolCv;
+    std::condition_variable doneCv;
+    std::vector<std::thread> workers;
+    TmlAstcJob activeJob;
+    uint64_t jobGeneration = 0;
+    unsigned int remainingWorkers = 0;
+    bool shutdownPool = false;
     char directory[1024];
     size_t cacheBytes = 0;
     std::shared_ptr<TmlAstcSpool> spool;
@@ -47,6 +71,7 @@ struct TmlAstcOriginal
 namespace
 {
 constexpr int kBlock = 6;
+constexpr size_t kMultiThreadPixelThreshold = 65536; // >= 256x256 benefits from parallel ASTC encoding
 constexpr size_t kCacheBudget = 384 * 1024 * 1024;
 constexpr long kSpoolBudget = 384 * 1024 * 1024;
 constexpr std::array<char, 4> kMagic = { 'T', 'A', '6', '2' };
@@ -174,6 +199,46 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
         delete encoder;
         return nullptr;
     }
+    const unsigned int hwThreads = std::thread::hardware_concurrency();
+    const unsigned int multiThreads = std::clamp(hwThreads / 2u, 1u, 4u);
+    if (multiThreads >= 2u &&
+        astcenc_context_alloc(&config, multiThreads, &encoder->multiContext, nullptr) == ASTCENC_SUCCESS)
+    {
+        encoder->multiThreads = multiThreads;
+        encoder->workers.reserve(multiThreads - 1u);
+        for (unsigned int tid = 1u; tid < multiThreads; ++tid)
+        {
+            encoder->workers.emplace_back([encoder, tid]() {
+                uint64_t seenGen = 0;
+                while (true)
+                {
+                    TmlAstcJob job;
+                    {
+                        std::unique_lock<std::mutex> lk(encoder->poolMutex);
+                        encoder->poolCv.wait(lk, [&]() {
+                            return encoder->shutdownPool || encoder->jobGeneration != seenGen;
+                        });
+                        if (encoder->shutdownPool) return;
+                        seenGen = encoder->jobGeneration;
+                        job = encoder->activeJob;
+                    }
+                    astcenc_error err = astcenc_compress_image(
+                        job.context, job.image, job.swizzle, job.blocks, job.blockSize, tid);
+                    {
+                        std::lock_guard<std::mutex> lk(encoder->poolMutex);
+                        if (err != ASTCENC_SUCCESS && encoder->activeJob.result == ASTCENC_SUCCESS)
+                        {
+                            encoder->activeJob.result = err;
+                        }
+                        if (--encoder->remainingWorkers == 0)
+                        {
+                            encoder->doneCv.notify_one();
+                        }
+                    }
+                }
+            });
+        }
+    }
     if (cacheDirectory && *cacheDirectory && std::strlen(cacheDirectory) < sizeof(encoder->directory))
     {
         std::error_code error;
@@ -213,6 +278,20 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
 void TmlAstc_DestroyEncoder(TmlAstcEncoder *encoder)
 {
     if (!encoder) return;
+    if (!encoder->workers.empty())
+    {
+        {
+            std::lock_guard<std::mutex> lk(encoder->poolMutex);
+            encoder->shutdownPool = true;
+        }
+        encoder->poolCv.notify_all();
+        for (auto &worker : encoder->workers)
+        {
+            if (worker.joinable()) worker.join();
+        }
+        encoder->workers.clear();
+    }
+    if (encoder->multiContext) astcenc_context_free(encoder->multiContext);
     astcenc_context_free(encoder->context);
     delete encoder;
 }
@@ -293,8 +372,33 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
         void *planes[] = { const_cast<void *>(rgba) };
         astcenc_image image = { static_cast<unsigned>(width), static_cast<unsigned>(height), 1, ASTCENC_TYPE_U8, planes };
         const astcenc_swizzle swizzle = { ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A };
-        astcenc_error result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
-        astcenc_compress_reset(encoder->context);
+        astcenc_error result = ASTCENC_SUCCESS;
+        const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+        if (encoder->multiContext && !encoder->workers.empty() && pixelCount >= kMultiThreadPixelThreshold)
+        {
+            {
+                std::lock_guard<std::mutex> lk(encoder->poolMutex);
+                encoder->activeJob = { encoder->multiContext, &image, &swizzle, *blocks, *blockSize, ASTCENC_SUCCESS };
+                encoder->remainingWorkers = static_cast<unsigned int>(encoder->workers.size());
+                ++encoder->jobGeneration;
+            }
+            encoder->poolCv.notify_all();
+            result = astcenc_compress_image(encoder->multiContext, &image, &swizzle, *blocks, *blockSize, 0);
+            {
+                std::unique_lock<std::mutex> lk(encoder->poolMutex);
+                encoder->doneCv.wait(lk, [&]() { return encoder->remainingWorkers == 0; });
+                if (result == ASTCENC_SUCCESS)
+                {
+                    result = encoder->activeJob.result;
+                }
+            }
+            astcenc_compress_reset(encoder->multiContext);
+        }
+        else
+        {
+            result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
+            astcenc_compress_reset(encoder->context);
+        }
         if (result != ASTCENC_SUCCESS)
         {
             TmlAstc_FreeBlocks(*blocks);

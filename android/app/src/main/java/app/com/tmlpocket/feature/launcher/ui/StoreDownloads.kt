@@ -302,6 +302,10 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
                 )
                 if (modId.isNotBlank()) installed.add(task.instance to modId)
                 ui.notify(ui.t("{name} 已下载、校验并安装。").replace("{name}", task.name), "任务")
+                if (task.method == "download" && ui.guidedSetupStage == GuidedSetupStage.DownloadingTml) {
+                    if (focused == task.id) focused = null
+                    ui.onGuidedTmlReady()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -313,6 +317,9 @@ internal class StoreDownloads(private val prefs: SharedPreferences, private val 
                         if (task.resumable) "paused" else "cancelled"
                     } else "failed"
                 replace(task.copy(status = status, message = error))
+                if (task.method == "download" && ui.guidedSetupStage == GuidedSetupStage.DownloadingTml) {
+                    ui.guidedSetupStage = GuidedSetupStage.ChooseTml
+                }
                 if (!cancelled) ui.notify(ui.t(error))
             } finally {
                 cancelling = null
@@ -453,18 +460,6 @@ internal fun StoreDownloadsPage(ui: LauncherUi) {
                     )
                     if (tasks.any { !it.active })
                         StoreAction(onClick = { confirmClear = true }) { Text(ui.t("删除所有记录")) }
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    Text(ui.t("渲染器插件（ARM64）"), style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (name in listOf("GL4ES", "DXVK", "ANGLE", "MobileGL", "MobileGlues")) {
-                            TextButton(onClick = {
-                                ui.open("https://github.com/FireworkSky/tML-Pocket-Renderers/releases/latest/download/tml-${name.lowercase()}-arm64.apk")
-                            }) { Text(name) }
-                        }
-                    }
                 }
             }
             if (tasks.isEmpty())

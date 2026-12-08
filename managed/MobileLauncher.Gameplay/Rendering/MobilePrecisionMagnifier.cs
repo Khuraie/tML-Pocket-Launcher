@@ -21,6 +21,8 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	private Color[] pixels;
 	private Rectangle fallbackScreenSample;
 	private bool fallbackReady;
+	private Vector2 capturedCamera, capturedZoom;
+	private RasterizerState lensClip;
 	private double nextReadback;
 	private const float FrameFractionOfShortEdge = 225f / 1080f;
 	private const float VisiblePlayerHeights = 3.6f;
@@ -37,6 +39,8 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	{
 		if (!Main.dedServ) On_Main.DrawInterface -= CaptureBeforeInterface;
 		SetCapture(false);
+		lensClip?.Dispose();
+		lensClip = null;
 		fallback?.Dispose();
 		fallback = null;
 		pixels = null;
@@ -107,8 +111,11 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 			var source = ToTexture(screenSample, width, height, device.PresentationParameters.BackBufferWidth,
 				device.PresentationParameters.BackBufferHeight);
 			// Limit stationary readbacks only. New presses and changed samples need the current frame.
-			if (screenSample != fallbackScreenSample || Now >= nextReadback) {
+			if (!fallbackReady || screenSample != fallbackScreenSample || Main.screenPosition != capturedCamera
+				|| Main.GameViewMatrix.Zoom != capturedZoom || Now >= nextReadback) {
 				fallbackScreenSample = screenSample;
+				capturedCamera = Main.screenPosition;
+				capturedZoom = Main.GameViewMatrix.Zoom;
 				try {
 					if (fallback == null || fallback.IsDisposed || fallback.Width != source.Width || fallback.Height != source.Height) {
 						fallback?.Dispose();
@@ -134,6 +141,12 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
+		// The native mouse layer can otherwise leave a second grid at its cached mouse position.
+		if (MobileJoystickInput.EnabledThisFrame && MobileTouchInput.UsingTouch && !PlayerInput.UsingGamepad
+			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact)) {
+			var nativeGrid = layers.Find(layer => layer.Name == "Vanilla: Tile Grid Option");
+			if (nativeGrid != null) nativeGrid.Active = false;
+		}
 		if (!MobileWorldInteraction.ShowMagnifier) return;
 		int index = layers.FindIndex(layer => layer.Name == "Vanilla: Cursor");
 		precisionLensLayer ??= new LegacyGameInterfaceLayer("MobileJoystick: Precision Lens", DrawLens, InterfaceScaleType.None);
@@ -142,7 +155,64 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	}
 
 	internal static bool UsesPrecisionGrid(Item item, bool smart) => MobileWorldInteraction.IsPrecisionItem(item) && !smart;
-	internal static Color AimColor => Color.White * (MobileJoystickConfig.Instance?.CursorOpacity ?? 1f);
+	internal static float MarkerScale => Math.Min(PlayerInput.RealScreenWidth / 1920f, PlayerInput.RealScreenHeight / 1080f);
+
+	private static void DrawCursorShape(SpriteBatch batch, Vector2 center, float diameter, bool ring)
+	{
+		var config = MobileJoystickConfig.Instance;
+		Color fill = Main.mouseColor;
+		Color border = Main.MouseBorderColor;
+		if (!Main.gameMenu && Main.LocalPlayer.hasRainbowCursor) {
+			// Match the four-second Empress hue cycle on every visible part of the cursor.
+			fill = Main.hslToRgb(Main.GlobalTimeWrappedHourly * .25f % 1f, 1f, .5f);
+			border = Color.FromNonPremultiplied(fill.R, fill.G, fill.B, border.A);
+		} else {
+			border = Color.FromNonPremultiplied(border.R, border.G, border.B, border.A);
+		}
+		float opacity = config?.CursorOpacity ?? 1f;
+		var style = config?.CursorStyle ?? MobileCursorStyle.Vanilla;
+		// Keep subpixel strokes on a sample in the magnifier's point-filtered pass.
+		if (diameter < 8f && (!ring || style != MobileCursorStyle.Vanilla))
+			center = new Vector2(MathF.Floor(center.X) + .5f, MathF.Floor(center.Y) + .5f);
+		NativeControlTheme.DrawCursorShape(batch, center, diameter, ring, style,
+			fill * opacity, border * opacity);
+	}
+
+	internal static void DrawCursorStylePreview(SpriteBatch batch, Rectangle bounds, MobileCursorStyle style)
+	{
+		if (bounds.Width <= 0 || bounds.Height <= 0) return;
+		Vector2 center = bounds.Location.ToVector2() + bounds.Size() * .5f;
+		Color border = new(27, 30, 38);
+		// Reserve room for the paired vanilla preview so each style has the same outer diameter.
+		float diameter = Math.Min(bounds.Height * .84f, bounds.Width * .4f);
+		if (style == MobileCursorStyle.Vanilla) {
+			Vector2 offset = new(diameter * .64f, 0f);
+			NativeControlTheme.DrawCursorShape(batch, center - offset, diameter, true, style, Color.White, border);
+			NativeControlTheme.DrawCursorShape(batch, center + offset, diameter, false, style, Color.White, border);
+		} else {
+			NativeControlTheme.DrawCursorShape(batch, center, diameter, false, style, Color.White, border);
+		}
+	}
+
+	internal static void DrawCursorPreview(SpriteBatch batch, Vector2 ringCenter, Vector2 crossCenter, float diameter)
+	{
+		if (MobileJoystickConfig.Instance?.CursorStyle is MobileCursorStyle.DottedDiagonalCross or MobileCursorStyle.TickedRing) {
+			DrawCursorShape(batch, (ringCenter + crossCenter) * .5f, diameter, ring: false);
+			return;
+		}
+		DrawCursorShape(batch, ringCenter, diameter, ring: true);
+		DrawCursorShape(batch, crossCenter, diameter, ring: false);
+	}
+
+	// Both marker modes use the same size units (44 = 56 pixels at 1080p).
+	private static float CursorDiameter(float? size, float scale) =>
+		(size ?? MobileJoystickConfig.DefaultCursorSize) * (56f / 44f) * scale;
+
+	internal static void DrawRing(SpriteBatch batch, Vector2 marker, float scale)
+	{
+		float diameter = CursorDiameter(MobileJoystickConfig.Instance?.AimReticleSize, scale);
+		DrawCursorShape(batch, marker, diameter, ring: true);
+	}
 
 	// Scene touches and the aim stick share one marker policy. Only the image is
 	// magnified; the marker retains a readable size inside the lens.
@@ -152,41 +222,37 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		Vector2 ratio = lens.HasValue ? lens.Value.Size() / sampled.Value.Size() : Vector2.One;
 		Vector2 offset = lens.HasValue ? lens.Value.Location.ToVector2() - sampled.Value.Location.ToVector2() * ratio : Vector2.Zero;
 		Vector2 marker = point * ratio + offset;
-		bool gridVisible = UsesPrecisionGrid(Main.LocalPlayer.HeldItem, MobileJoystickInput.SmartCursorEnabled);
 		if (MobileJoystickInput.SmartCursorEnabled) {
-			float diameter = (MobileJoystickConfig.Instance?.AimReticleSize ?? 28f) * scale;
-			if (!DefaultControlTextures.TryDraw(batch, "AimReticle", marker, diameter, AimColor))
-				NativeControlTheme.Reticle(batch, marker, diameter, AimColor);
+			DrawRing(batch, marker, scale);
 			return;
 		}
-		Vector2 world = MobileWorldInteraction.ToWorld(point);
-		Point tile = world.ToTileCoordinates();
-		Vector2 first = MobileWorldInteraction.ToScreen(new Vector2((tile.X - 2) * 16, (tile.Y - 2) * 16)) * ratio + offset;
-		Vector2 last = MobileWorldInteraction.ToScreen(new Vector2((tile.X + 3) * 16, (tile.Y + 3) * 16)) * ratio + offset;
-		var grid = new Rectangle((int)Math.Min(first.X, last.X), (int)Math.Min(first.Y, last.Y),
-			(int)Math.Abs(last.X - first.X), (int)Math.Abs(last.Y - first.Y));
-		for (int i = 0; gridVisible && i <= 5; i++) {
-			Stroke(new Rectangle(grid.X + grid.Width * i / 5, grid.Y, 1, grid.Height), AimColor * .55f);
-			Stroke(new Rectangle(grid.X, grid.Y + grid.Height * i / 5, grid.Width, 1), AimColor * .55f);
-		}
-		// The precision grid is geometry; its center uses the same world cross artwork.
-		DrawWorldCross(batch, marker, scale);
+		DrawPrecisionCross(batch, point, marker, scale, ratio);
+	}
 
-		void Stroke(Rectangle bounds, Color color)
-		{
-			if (lens.HasValue) bounds = Rectangle.Intersect(bounds, lens.Value);
-			if (bounds.Width > 0 && bounds.Height > 0) batch.Draw(TextureAssets.MagicPixel.Value, bounds, color);
+	internal static void DrawPrecisionCross(SpriteBatch batch, Vector2 point, Vector2 marker, float scale, Vector2 ratio)
+	{
+		if (Main.MouseShowBuildingGrid && UsesPrecisionGrid(Main.LocalPlayer.HeldItem, MobileJoystickInput.SmartCursorEnabled)) {
+			// DrawTileGridOption snaps the grid to tile * 16 + 8. Keep the cross at the unsnapped pointer.
+			// SetPointer and PlayerInput.SetZoom_MouseInWorld each truncate to integer mouse coordinates.
+			// Match both steps at tile boundaries, including Terraria's inverted-gravity mouse Y.
+			Vector2 viewport = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+			Vector2 middle = viewport * .5f;
+			Vector2 local = (middle + (point.ToPoint().ToVector2() - middle) / Main.GameViewMatrix.Zoom.X).ToPoint().ToVector2();
+			if (Main.LocalPlayer.gravDir == -1f) local.Y = viewport.Y - local.Y;
+			Point tile = (Main.screenPosition + local).ToTileCoordinates();
+			Vector2 tileCenter = MobileWorldInteraction.ToScreen(tile.ToWorldCoordinates());
+			Texture2D grid = TextureAssets.CursorRadial.Value;
+			float opacity = .35f * MathHelper.Clamp(1f - Main.LocalPlayer.velocity.Length() / 6f, 0f, 1f);
+			batch.Draw(grid, marker + (tileCenter - point) * ratio, null, Color.White * opacity,
+				0f, grid.Size() * .5f, Main.GameViewMatrix.Zoom * ratio, SpriteEffects.None, 0f);
 		}
+		DrawWorldCross(batch, marker, scale);
 	}
 
 	internal static void DrawWorldCross(SpriteBatch batch, Vector2 marker, float scale)
 	{
-		float crosshairSize = (MobileJoystickConfig.Instance?.AimCrosshairSize ?? 36f) * scale;
-		if (!DefaultControlTextures.TryDraw(batch, "WorldAimCross", marker, crosshairSize, AimColor)) {
-			Texture2D cross = TextureAssets.Cursors[16].Value;
-			batch.Draw(cross, marker, null, AimColor, 0, cross.Size() * .5f,
-				crosshairSize / Math.Max(cross.Width, cross.Height), SpriteEffects.None, 0);
-		}
+		float diameter = CursorDiameter(MobileJoystickConfig.Instance?.AimCrosshairSize, scale);
+		DrawCursorShape(batch, marker, diameter, ring: false);
 	}
 
 	private bool DrawLens()
@@ -202,15 +268,20 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		Rectangle sample = capturedScene ? ToTexture(screenSample, width, height, texture.Width, texture.Height)
 			: new Rectangle(0, 0, texture.Width, texture.Height);
 		var batch = Main.spriteBatch;
+		var device = batch.GraphicsDevice;
+		batch.Draw(TextureAssets.MagicPixel.Value, frame, Color.Black);
 		batch.End();
-		batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
+		var previousClip = device.ScissorRectangle;
+		lensClip ??= new RasterizerState { ScissorTestEnable = true, CullMode = CullMode.None };
+		device.ScissorRectangle = lens;
+		batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, lensClip);
 		try {
-			batch.Draw(TextureAssets.MagicPixel.Value, frame, Color.Black);
 			batch.Draw(texture, lens, sample, Color.White);
-			DrawAimMarker(batch, point, Math.Min(width / 1280f, height / 720f) * .5f, lens, screenSample);
+			DrawAimMarker(batch, point, MarkerScale * .5f, lens, screenSample);
 		}
 		finally {
 			batch.End();
+			device.ScissorRectangle = previousClip;
 			// GameInterfaceLayer owns the surrounding batch lifetime.
 			batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
 				DepthStencilState.None, RasterizerState.CullCounterClockwise);

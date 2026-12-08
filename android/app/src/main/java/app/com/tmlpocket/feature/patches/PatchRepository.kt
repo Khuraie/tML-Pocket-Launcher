@@ -5,96 +5,133 @@ import app.com.tmlpocket.feature.mods.ModRepository.Companion.strings
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+import app.com.tmlpocket.feature.installation.GameStorage
 
-/** Declarative launch patches. Packages cannot overwrite the game or load DLLs. */
-class PatchRepository(private val directory: File) {
-    private val builtinSettings = File(directory, ".builtin-settings")
+class PatchRepository(private val context: android.content.Context) {
+    private val directory = File(context.filesDir, "patches")
+    private val instanceDirectory get() = File(directory, "instances/" + GameStorage(context).instances().activeId())
+    internal val code get() = CodePatchStore(instanceDirectory)
+    private val builtinSettings get() = File(instanceDirectory, ".builtin-settings")
 
-    private data class Builtin(
-        val id: String,
-        val name: String,
-        val description: String,
-        val version: String,
-        val required: Boolean = true,
-        val target: String = "",
-        val defaultEnabled: Boolean = false,
-    )
+    private val builtins by lazy {
+        val files = listOf("patches/Game/manifest.json") + context.assets.list("patches/Mods").orEmpty().sorted().map { "patches/Mods/$it/manifest.json" }
+        files.flatMap { file ->
+            val entries = context.assets.open(file).bufferedReader().use { JSONArray(it.readText()) }
+            List(entries.length()) { entries.getJSONObject(it) }
+        }
+    }
 
-    private val builtins =
-        listOf(
-            Builtin("mobile-base", "资源与平台兼容", "资源校验、离线创意工坊、日志与 Android 系统服务。复用启动器兼容层。", "1.2.0"),
-            Builtin(
-                "mobile-touch",
-                "MobileJoystick 触摸适配",
-                "连接 FNA 原生多点触摸，并加载双摇杆、触屏背包、菜单和自定义界面布局。",
-                "1.0.14",
-            ),
-            Builtin("mobile-fullscreen", "全屏显示", "按实际 Surface 同步显示与全屏呈现，适配系统栏和窗口重建。", "1.1.2"),
-            Builtin("mobile-console", "控制台兼容", "适配 Android 不支持的桌面控制台操作；日志由启动器管理。", "1.0.3"),
-            Builtin(
-                "mobile-framerate",
-                "游戏帧率上限",
-                "保持 60 Hz 游戏逻辑，提高前台绘制上限；不支持的时序会自动回退。",
-                "0.2.0",
-            ),
-            Builtin(
-                "mobile-perf",
-                "性能优化套件",
-                "启用后自动应用已验证的移动端优化预设（低延迟 GC、合批与绘制快路径、大小核并行、资源缓存、屏外粒子剔除与温控预算），可在 userdata/PerfConfig.json 中按项微调。",
-                "0.2.0",
-                required = false,
-                defaultEnabled = false,
-            ),
-            Builtin(
-                "mobile-hosting",
-                "轻量联机（实验性）",
-                "在游戏进程内开服，可大幅降低内存（RAM）占用，但可能导致房主游戏卡死等问题。关闭时使用原版独立服务器。",
-                "0.1.0",
-                required = false,
-                target = "2026.09.3.1 / 2026.10.3.1",
-            ),
-        )
-
-    private fun builtinState(): JSONObject =
-        if (builtinSettings.isFile) JSONObject(builtinSettings.readText()) else JSONObject()
+    private fun builtinState(): JSONObject {
+        val settings = builtinSettings
+        val saved = if (settings.isFile) settings else File(directory, ".builtin-settings")
+        return if (saved.isFile) JSONObject(saved.readText()) else JSONObject()
+    }
 
     fun legacyFrameRateCap(): Int =
         if (runCatching { builtinState().optBoolean("mobile-framerate") }.getOrDefault(false)) 120 else 60
 
+    fun disabledGameplaySystems(): List<String> {
+        val state = builtinState()
+        return builtins.filter { it.has("gameplaySystem") && !enabled(it, state) }.map { it.getString("gameplaySystem") }
+    }
+
+    private fun enabled(patch: JSONObject, state: JSONObject): Boolean =
+        patch.getBoolean("required") || state.optBoolean(patch.getString("id"), patch.optBoolean("defaultEnabled"))
+
     fun enabledBuiltinIds(): List<String> {
         val state = builtinState()
-        return builtins.filter { !it.required && state.optBoolean(it.id, it.defaultEnabled) }.map { it.id }
+        return builtins.filter { !it.getBoolean("required") && !it.has("gameplaySystem") && enabled(it, state) }.map { it.getString("id") }
+    }
+
+    private val optionFile get() = File(instanceDirectory, ".patch-options")
+
+    private fun savedOptions(): JSONObject = optionFile.let { if (it.isFile) JSONObject(it.readText()) else JSONObject() }
+
+    fun builtinOptions(): JSONObject {
+        val saved = savedOptions()
+        return JSONObject().also { result ->
+            for (patch in builtins) {
+                val schema = patch.optJSONArray("settings") ?: continue
+                val id = patch.getString("id")
+                val old = saved.optJSONObject(id)
+                // Keep compatible overrides when a built-in schema changes in an app update.
+                val values = JSONObject()
+                for (i in 0 until schema.length()) {
+                    val field = schema.getJSONObject(i)
+                    val key = field.getString("key")
+                    if (old?.has(key) == true) {
+                        val override = JSONObject().put(key, old.get(key))
+                        if (runCatching { PatchOptions.validate(JSONArray().put(field), override) }.isSuccess) values.put(key, old.get(key))
+                    }
+                }
+                result.put(id, PatchOptions.validate(schema, values))
+            }
+        }
+    }
+
+    fun configure(id: String, revision: String, values: JSONObject) {
+        if (id.startsWith("code:")) return code.configure(id, revision, values)
+        val patch = builtins.single { it.getString("id") == id }
+        val options = PatchOptions.validate(patch.getJSONArray("settings"), values)
+        ModRepository.write(optionFile, savedOptions().put(id, options).toString())
+    }
+
+    private val argumentFile get() = File(instanceDirectory, ".argument-overrides")
+    private fun argumentOverrides() = argumentFile.let { if (it.isFile) JSONObject(it.readText()) else JSONObject() }
+
+    private fun argumentRevision(patch: JSONObject): String {
+        val content = JSONObject(patch.toString()).apply { remove("enabled") }.toString()
+        return java.security.MessageDigest.getInstance("SHA-256").digest(content.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    fun configureArguments(id: String, revision: String, args: JSONArray) {
+        val patch = JSONObject(path(id).readText())
+        require(revision == argumentRevision(patch)) { "Patch has changed" }
+        validateArguments(args.strings())
+        ModRepository.write(argumentFile, argumentOverrides().put(id, JSONObject()
+            .put("revision", revision).put("args", args)).toString())
     }
 
     fun list(): JSONArray =
         JSONArray().also { result ->
             val state = builtinState()
+            val options = builtinOptions()
             builtins.forEach { patch ->
                 result.put(
-                    JSONObject()
-                        .put("id", patch.id)
-                        .put("name", patch.name)
-                        .put("description", patch.description)
-                        .put("version", patch.version)
+                    JSONObject(patch.toString())
                         .put("builtin", true)
-                        .put("required", patch.required)
-                        .put("targetVersion", patch.target)
                         .put("launchArguments", JSONArray())
-                        .put("enabled", patch.required || state.optBoolean(patch.id, patch.defaultEnabled))
+                        .put("values", options.optJSONObject(patch.getString("id")))
+                        .put("enabled", enabled(patch, state))
                 )
             }
+            val overrides = argumentOverrides()
             directory
                 .listFiles()
                 ?.filter { it.extension == "json" }
                 ?.sortedBy { it.name }
-                ?.forEach { result.put(JSONObject(it.readText())) }
+                ?.forEach { file ->
+                    val patch = JSONObject(file.readText())
+                    val revision = argumentRevision(patch)
+                    val args = patch.getJSONArray("launchArguments")
+                    patch.put("revision", revision).put("defaultArguments", args)
+                    overrides.optJSONObject(patch.getString("id"))?.takeIf { it.optString("revision") == revision }
+                        ?.let { patch.put("launchArguments", it.getJSONArray("args")) }
+                    result.put(patch)
+                }
+            code.list().forEach { result.put(it) }
         }
 
-    fun importFile(file: File) {
+    fun importFile(file: File, filename: String = file.name) {
+        if (filename.endsWith(".cs", true) || filename.endsWith(".tmlpatch", true)) {
+            code.import(file, filename)
+            return
+        }
         require(file.length() <= 64 * 1024) { "补丁清单过大" }
         val patch = JSONObject(file.readText())
         val id = patch.getString("id")
-        require(builtins.none { it.id == id }) { "内置补丁由启动器维护，不能覆盖" }
+        require(builtins.none { it.getString("id") == id }) { "内置补丁由启动器维护，不能覆盖" }
         require(patch.getInt("format") == 1 && id.matches(Regex("[a-zA-Z0-9_-]{1,80}"))) {
             "不支持的补丁清单"
         }
@@ -103,9 +140,19 @@ class PatchRepository(private val directory: File) {
         validateArguments(args)
         val target = patch.optString("targetVersion")
         require(target.matches(Regex("[0-9.a-zA-Z_-]{0,80}"))) { "目标版本无效" }
+        val scope = patch.optString("scope", "game")
+        require(scope == "game" || scope == "mod") { "不支持的补丁清单" }
+        val mod = patch.optString("targetMod")
+        val modVersion = patch.optString("targetModVersion")
+        require(if (scope == "mod") mod.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,99}")) &&
+            modVersion.matches(Regex("([0-9]+(\\.[0-9]+){1,3})?")) else mod.isEmpty() && modVersion.isEmpty()) { "补丁目标模组无效" }
         val clean =
             JSONObject()
                 .put("format", 1)
+                .put("scope", scope)
+                .put("targetMod", mod)
+                .put("targetModVersion", modVersion)
+                .put("version", patch.optString("version").take(80))
                 .put("id", id)
                 .put("name", patch.getString("name"))
                 .put("description", patch.optString("description").take(2000))
@@ -115,13 +162,14 @@ class PatchRepository(private val directory: File) {
         ModRepository.write(File(directory, "$id.json"), clean.toString(2))
     }
 
-    fun toggle(id: String, enabled: Boolean, version: String?) {
-        val builtin = builtins.firstOrNull { it.id == id }
+    fun toggle(id: String, enabled: Boolean, version: String?, revision: String = "") {
+        if (id.startsWith("code:")) return code.toggle(id, enabled, revision)
+        val builtin = builtins.firstOrNull { it.getString("id") == id }
         if (builtin != null) {
-            require(!builtin.required || enabled) { "必要适配不能停用" }
-            if (builtin.required) return
-            require(!enabled || matchesVersion(version, builtin.target)) {
-                "此补丁需要 tModLoader ${builtin.target}"
+            require(!builtin.getBoolean("required") || enabled) { "必要适配不能停用" }
+            if (builtin.getBoolean("required")) return
+            require(!enabled || matchesVersion(version, builtin.optString("targetVersion"))) {
+                "此补丁需要 tModLoader ${builtin.optString("targetVersion")}"
             }
             ModRepository.write(builtinSettings, builtinState().put(id, enabled).toString(2))
             return
@@ -140,21 +188,24 @@ class PatchRepository(private val directory: File) {
     }
 
     fun delete(id: String) {
-        require(builtins.none { it.id == id }) { "内置补丁不能删除，可选功能可以关闭" }
+        if (id.startsWith("code:")) return code.delete(id)
+        require(builtins.none { it.getString("id") == id }) { "内置补丁不能删除，可选功能可以关闭" }
         check(path(id).delete()) { "无法删除补丁" }
     }
 
-    fun arguments(version: String): List<String> = buildList {
+    fun arguments(version: String, installedMods: () -> JSONArray): List<String> = buildList {
+        val mods by lazy { installedMods() }
         val patches = list()
         for (i in 0 until patches.length()) {
             val patch = patches.getJSONObject(i)
-            if (!patch.optBoolean("enabled")) continue
+            if (patch.optBoolean("codePatch") || !patch.optBoolean("enabled")) continue
             if (patch.optBoolean("builtin")) {
                 require(patch.optBoolean("required") || matchesVersion(version, patch.optString("targetVersion"))) {
                     "已启用补丁 ${patch.getString("name")} 与当前版本不兼容"
                 }
                 continue
             }
+            if (patch.optString("scope") == "mod" && !matchesMod(patch, mods)) continue
             require(
                 patch.optString("targetVersion").isBlank() ||
                     version.startsWith(patch.getString("targetVersion"))
@@ -171,6 +222,13 @@ class PatchRepository(private val directory: File) {
     }
 
     companion object {
+        fun matchesMod(patch: JSONObject, mods: JSONArray): Boolean = (0 until mods.length()).any { index ->
+            val mod = mods.getJSONObject(index)
+            val version = patch.optString("targetModVersion")
+            mod.optString("id") == patch.optString("targetMod") && mod.optBoolean("enabled") &&
+                (version.isEmpty() || mod.optString("version") in version.split(" / "))
+        }
+
         private fun matchesVersion(actual: String?, target: String): Boolean {
             if (target.isBlank()) return true
             val version = actual?.removePrefix("v")?.split('.')?.map { it.toIntOrNull() } ?: return false

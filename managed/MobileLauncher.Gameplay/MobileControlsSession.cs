@@ -105,7 +105,9 @@ public sealed class MobileControlsSession : IDisposable
         {
             try
             {
-                var types = typeof(MobileSystem).Assembly.GetTypes().Where(type => !type.IsAbstract && type.IsSubclassOf(typeof(MobileSystem)))
+                var disabled = (Environment.GetEnvironmentVariable("TML_DISABLED_GAMEPLAY_SYSTEMS") ?? "")
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+                var types = typeof(MobileSystem).Assembly.GetTypes().Where(type => !type.IsAbstract && type.IsSubclassOf(typeof(MobileSystem)) && !disabled.Contains(type.FullName))
                     .OrderBy(type => type == typeof(MobileJoystickSystem) ? 0 : type == typeof(MobileMenuSystem) ? 2 : 1)
                     .ThenBy(type => type.Name, StringComparer.Ordinal);
                 foreach (var type in types)

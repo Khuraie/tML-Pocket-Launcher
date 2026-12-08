@@ -160,7 +160,7 @@ int extractControlArt(const UnityResources &unity, const Regions &regions, const
         if (!chosen) return nullptr;
         auto atlas = std::ranges::find_if(atlases, [&](const auto &item) { return item.first == chosen->sheet; });
         if (atlas == atlases.end()) {
-            if (atlases.size() == 3) atlases.pop_back();
+            atlases.clear();
             atlases.emplace_front(chosen->sheet, loadAtlas(unity, chosen->sheet));
         } else atlases.splice(atlases.begin(), atlases, atlas);
         return &sprites.emplace(hash, unpackSprite(atlases.front().second, *chosen)).first->second;
@@ -215,6 +215,8 @@ int extractControlArt(const UnityResources &unity, const Regions &regions, const
             if (flags & 8) iris(*image);
             writeRawImage(output / (name + ".rawimg"), std::move(*image));
             ++extracted;
+        } catch (const std::bad_alloc &) {
+            throw;
         } catch (const std::exception &failure) {
             throw std::runtime_error(name + ": " + failure.what());
         }

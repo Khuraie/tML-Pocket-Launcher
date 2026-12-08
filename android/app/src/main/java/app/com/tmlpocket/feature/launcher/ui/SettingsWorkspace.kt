@@ -32,23 +32,26 @@ private val hits = listOf(
     SettingHit("性能与运行",".NET 堆内存上限","自定义 CoreCLR 托管堆内存上限（仅 64 位）","heap limit ram allocator memory xmx dotnet coreclr"),
     SettingHit("性能与运行","ADPF 性能提示","向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度","adpf performance hint game state clock cpu throttle"),
     SettingHit("性能与运行","Swappy 帧步调控制","控制垂直同步与呈现节奏，关闭可直出渲染","swappy frame pacing vsync fps stutter"),
+    SettingHit("性能与运行","模组加速加载","并行预编译与资源传输加速（默认开启；如模组加载阶段闪退可关闭）","faster mod loading parallel jit preload startup boot"),
     SettingHit("性能与运行","快速加载模组（实验）","跳过启动时全量模组预编译，大幅缩短大型模组加载时间","fast mod load lazy jit startup boot speed"),
     SettingHit("性能与运行",".NET 运行时","按实例选择 .NET 10 / .NET 11 运行时","dotnet runtime 10 11"),
     SettingHit("性能与运行","停止限制子进程","Android 开发者选项子进程限制检查","child process phantom developer options"),
     SettingHit("性能与运行","Discord 游戏状态","游玩时在 Discord 显示当前生态、Boss 与联机状态","discord rpc rich presence"),
     SettingHit("性能与运行","启动参数","高级命令行启动参数","launch args arguments"),
-    SettingHit("游戏渲染","渲染模式","OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件","renderer fna3d sdl2 sdl3 vulkan opengl gles mobileglues plugin"),
+    SettingHit("游戏渲染","渲染模式","OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件","renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
     SettingHit("游戏渲染","节省纹理内存（实验）","ASTC 纹理压缩以减少显存和内存占用","astc texture compression memory"),
     SettingHit("游戏渲染","内部渲染分辨率","独立调节渲染分辨率（原始、2400×1080、75%、60%、自定义）","resolution 1080p scale custom"),
     SettingHit("游戏渲染","解锁高刷新率","请求屏幕支持的最高刷新率","refresh rate 90hz 120hz 120fps"),
     SettingHit("游戏渲染","游戏帧率上限","按实例保存，重启游戏后生效。","fps cap frame rate 60 120 unlimited"),
     SettingHit("游戏渲染","纹理备份存到磁盘（实验）","将纹理备份写入磁盘缓存以节省常驻内存","texture originals disk cache"),
-    SettingHit("补丁","补丁管理","内置适配随启动器更新。","patch perfconfig optimization suite"),
+    SettingHit("游戏补丁","游戏本体 · 模组适配","内置适配随启动器更新。","patch perfconfig optimization suite"),
     SettingHit("触控与输入","单指点按映射为鼠标左键","直接触控单指轻点映射为左键点击","tap click touch mouse"),
     SettingHit("触控与输入","键鼠自动隐藏触控","使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏","kbm keyboard mouse auto hide hotbar"),
     SettingHit("触控与输入","模组快捷键轮盘","4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）","hotkey wheel calamity rage adrenaline dash"),
     SettingHit("外观","界面语言","切换启动器显示语言","language locale i18n"),
     SettingHit("外观","主题模式与样式","浅色/深色、泰拉风、玻璃风与液态玻璃效果","theme dark light tml liquid glass skin"),
+    SettingHit("外观","游戏加载背景","PNG / JPEG / GIF / WebP / MP4","loading background wallpaper"),
+    SettingHit("外观","游戏加载动画","自定义启动动画（GIF / WebP / MP4）","loading animation gif webp mp4"),
     SettingHit("外观","启动器方向","横屏或竖屏显示启动器","orientation landscape portrait"),
     SettingHit("外观","自定义背景","纯色、自定义色调、图片或本地视频背景","wallpaper background tint video image"),
     SettingHit("存储","游戏与用户数据","查看目录、存档备份、仅 Wi-Fi 下载与缓存清理","storage folder backup wifi cache downloads"),
@@ -56,7 +59,7 @@ private val hits = listOf(
 )
 
 private val categories = linkedMapOf("性能与运行" to R.drawable.launcher_chart,"游戏渲染" to R.drawable.launcher_wallpaper,
-    "补丁" to R.drawable.launcher_patch,"触控与输入" to R.drawable.launcher_joystick,"外观" to R.drawable.launcher_sliders,
+    "游戏补丁" to R.drawable.launcher_patch,"触控与输入" to R.drawable.launcher_joystick,"外观" to R.drawable.launcher_sliders,
     "存储" to R.drawable.launcher_folder,"关于" to R.drawable.launcher_info)
 
 @Composable
@@ -95,7 +98,7 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
                         Icon(painterResource(icon),null,Modifier.size(16.dp),tint=colors.onSurfaceVariant)
                         Text(ui.t(name),fontSize=12.sp,fontWeight=if(active) FontWeight.SemiBold else FontWeight.Medium,color=colors.onSurfaceVariant)
                         val count=ui.state.optJSONArray("patches")?.length() ?: 0
-                        if(name=="补丁" && count>0) Text(count.toString(),fontSize=10.sp)
+                        if(name=="游戏补丁" && count>0) Text(count.toString(),fontSize=10.sp)
                     }
                 }
             }
@@ -123,7 +126,7 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
     }
     if(compact) {
         val scroll = rememberScrollState()
-        val sharedScroll = keyword.isNotEmpty() || ui.settingSection != "补丁"
+        val sharedScroll = keyword.isNotEmpty() || ui.settingSection != "游戏补丁"
         LaunchedEffect(ui.settingSection, keyword.isEmpty()) { scroll.scrollTo(0) }
         Column(if (sharedScroll) Modifier.fillMaxSize().verticalScroll(scroll) else Modifier.fillMaxSize(),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {

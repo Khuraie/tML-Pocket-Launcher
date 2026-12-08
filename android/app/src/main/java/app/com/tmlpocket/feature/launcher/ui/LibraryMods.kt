@@ -31,7 +31,7 @@ private fun JSONObject.updateTarget(modId: String, title: String) = params(
 )
 
 @Composable
-internal fun LibraryThumbnail(data: String) {
+internal fun LibraryThumbnail(data: String, placeholder: @Composable () -> Unit = {}) {
     if (!data.startsWith("data:image/")) return
     val image by produceState<ImageBitmap?>(null, data) {
         value = withContext(Dispatchers.Default) {
@@ -48,6 +48,7 @@ internal fun LibraryThumbnail(data: String) {
         }
     }
     val liquid = LocalLauncherSkin.current == "liquid"
+    if (image == null) placeholder()
     image?.let {
         Image(
             it,

@@ -92,7 +92,7 @@ export const pageNames: Record<Page, string> = {
   home: '首页',
   games: '游戏',
   mods: '模组',
-  patches: '补丁',
+  patches: '游戏补丁',
   settings: '设置',
 };
 export const profileTitle = (profile: LauncherState['profile']) =>

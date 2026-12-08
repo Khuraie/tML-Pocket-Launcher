@@ -86,7 +86,7 @@ internal static class MobileCustomControls
 
 	public static List<MobileCustomPreset> CreateDefaults(MobileJoystickConfig config)
 	{
-		var layout = MobileJoystickLayout.CreateControlsLayout(config.ForDefaultLayout(), 1920, 1080);
+		var layout = MobileJoystickLayout.CreateControlsLayout(config.ForDefaultLayout(), 1920, 1080, includeOverlayControls: false);
 
 		List<MobileCustomControl> controls = new() {
 			CreateJoystick("move", MobileJoystickRole.Move, layout.JoystickCenter, layout.JoystickRadius, layout.Scale, 1920, 1080),

@@ -119,6 +119,10 @@ export function NativeRuntimeSettings() {
   const recDetail = t('建议：回收={gc} · 堆上限={heap}')
     .replace('{gc}', memoryModeLabels[ramRec.memoryMode])
     .replace('{heap}', ramRec.heapLimitMiB > 0 ? formatMiB(ramRec.heapLimitMiB) : t('自动（推荐）'));
+  const cpuIds = deviceInfo?.cpuIds ?? [];
+  const gameCores = preferences?.gameCores ?? 'profile';
+  const custom = gameCores !== 'profile' && gameCores !== 'system';
+  const selected = custom ? gameCores.split(',').map(Number) : [];
   const profile = resolvePerformanceProfile(
     preferences?.performanceProfile,
     preferences?.cpuScheduling,
@@ -134,6 +138,24 @@ export function NativeRuntimeSettings() {
             value={profile}
             onChange={(performanceProfile) => save({ performanceProfile })}
           />
+          <SettingRow title={t('游戏主线程核心')}>
+            <Select label={t('游戏主线程核心')} value={custom ? 'custom' : gameCores}
+              options={cpuIds.length ? [['profile', t('跟随性能模式')], ['system', t('系统调度')], ['custom', t('自定义核心')]]
+                : [['profile', t('跟随性能模式')], ['system', t('系统调度')]]}
+              onChange={(mode) => save({ gameCores: mode === 'custom' ? cpuIds.join(',') : mode })} />
+          </SettingRow>
+          {custom && cpuIds.map(id => (
+            <label key={id}><input type="checkbox" checked={selected.includes(id)}
+              disabled={selected.length === 1 && selected[0] === id}
+              onChange={({ target }) => save({ gameCores: (target.checked ? [...selected, id] :
+                selected.filter(cpu => cpu !== id)).sort((a, b) => a - b).join(',') })} /> CPU {id} </label>
+          ))}
+          {(preferences?.gameFrameRateCap ?? 60) > 0 && <SettingRow title={t('限帧稳定时节省 CPU 功耗')}>
+            <Switch label={t('限帧稳定时节省 CPU 功耗')} checked={!!preferences?.steadyCores} onChange={(steadyCores) => save({ steadyCores })} />
+          </SettingRow>}
+          {deviceInfo?.kgslAvailable && <SettingRow title={t('Adreno GPU 高频（实验）')}>
+            <Switch label={t('Adreno GPU 高频（实验）')} checked={!!preferences?.gpuHighClock} onChange={(gpuHighClock) => save({ gpuHighClock })} />
+          </SettingRow>}
         </div>
       </section>
       <section className="settings-section">
@@ -320,7 +342,6 @@ export function NativeRenderingSettings() {
     ? selectedRenderer
     : 'native';
   const preferences = nativeState?.preferences;
-  const usesSdl2 = preferences?.supportsSdl2 && preferences.fna3dSdl === 'sdl2';
   const savedCustomWidth =
     preferences?.customResolutionWidth &&
     preferences.customResolutionWidth >= 640 &&
@@ -370,14 +391,7 @@ export function NativeRenderingSettings() {
     <section className="settings-section">
       <div className="panel settings-glass-group">
         <h2>{t('游戏渲染')}</h2>
-        {preferences?.supportsSdl2 && (
-          <SettingRow title="FNA3D" description={t('按实例保存，重启游戏后生效。')}>
-            <Select label="FNA3D" value={preferences.fna3dSdl ?? 'sdl3'}
-              options={[['sdl3', 'SDL3'], ['sdl2', 'SDL2 · OpenGL ES 3']]}
-              onChange={(value) => save({ fna3dSdl: value === 'sdl2' ? 'sdl2' : 'sdl3' })} />
-          </SettingRow>
-        )}
-        {!usesSdl2 && <SettingRow title={t('渲染模式')}>
+        <SettingRow title={t('渲染模式')}>
           <Select
             label={t('渲染器')}
             value={rendererSelection}
@@ -393,22 +407,39 @@ export function NativeRenderingSettings() {
               )
             }
           />
-        </SettingRow>}
-        {!usesSdl2 && rendererSelection === 'native' && (
+        </SettingRow>
+        {rendererSelection === 'native' && (
           <SettingRow title={t('GLES 离屏渲染优化（实验）')} description={t('允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。')}>
             <Switch label={t('GLES 离屏渲染优化（实验）')} checked={nativeState?.preferences.glesDiscardTargets === true}
               onChange={(glesDiscardTargets) => void nativeRequest('settings.save', { preferences: { glesDiscardTargets } })
                 .catch((error: Error) => notify(t(error.message)))} />
           </SettingRow>
         )}
-        {!usesSdl2 && (rendererSelection === 'native' || rendererSelection === 'vulkan') && (
+        {(rendererSelection === 'native' || rendererSelection === 'vulkan') && (
           <SettingRow title={t('节省纹理内存（实验）')} description={t('支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。')}>
             <Switch label={t('节省纹理内存（实验）')} checked={nativeState?.preferences.textureMemorySaving === true}
               onChange={(textureMemorySaving) => void nativeRequest('settings.save', { preferences: { textureMemorySaving } })
                 .catch((error: Error) => notify(t(error.message)))} />
           </SettingRow>
         )}
-        {!usesSdl2 && rendererSelection === 'vulkan' && (
+        {preferences?.vulkanDriver === 'turnip' && (rendererSelection === 'vulkan' ||
+          rendererOptions.some(r => r.identity === rendererSelection && r.backend === 'dxvk')) && (
+          <SettingRow title={t('Turnip 系统内存渲染（实验）')}>
+            <Switch label={t('Turnip 系统内存渲染（实验）')} checked={!!preferences.turnipSysmem}
+              onChange={(turnipSysmem) => void nativeRequest('settings.save', { preferences: { turnipSysmem } })
+                .catch((error: Error) => notify(t(error.message)))} />
+          </SettingRow>
+        )}
+        <SettingRow title={t('仅诊断下次游戏启动')}>
+          <Switch label={t('仅诊断下次游戏启动')} checked={nativeState?.renderDiagnosticsArmed === true}
+            onChange={(enabled) => void nativeRequest('renderDiagnostics.arm', { enabled }).catch((error: Error) => notify(t(error.message)))} />
+        </SettingRow>
+        {nativeState?.hasRenderReport && (
+          <SettingRow title={t('最近一次渲染诊断')}>
+            <Button onClick={() => void nativeRequest('renderDiagnostics.share').catch((error: Error) => notify(t(error.message)))}>{t('导出报告')}</Button>
+          </SettingRow>
+        )}
+        {rendererSelection === 'vulkan' && (
           <SettingRow title={t('Vulkan 性能日志')} description={t('每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。')}>
             <Switch label={t('Vulkan 性能日志')} checked={nativeState?.preferences.vulkanDiagnostics === true}
               onChange={(vulkanDiagnostics) => void nativeRequest('settings.save', { preferences: { vulkanDiagnostics } })
@@ -521,7 +552,7 @@ export function NativeRenderingSettings() {
           />
         </SettingRow>
       </div>
-      {!usesSdl2 && (rendererSelection === 'native' || rendererSelection === 'vulkan') && (
+      {(rendererSelection === 'native' || rendererSelection === 'vulkan') && (
         <div className="panel settings-glass-group">
           <h2>{t('纹理缓存')}</h2>
           <SettingRow title={t('纹理备份存到磁盘（实验）')} description={t('将原版及模组纹理的无损备份写入临时缓存，减少常驻内存。读取原像素时会产生额外磁盘访问。')}>
@@ -541,7 +572,7 @@ type ControlsConfig = {
   ShowModHotkeyWheel?: boolean;
 };
 
-function NativeControlToggles() {
+export function NativeControlToggles() {
   const { t } = useTranslation();
   const [config, setConfig] = useState<ControlsConfig>();
   const [savingKey, setSavingKey] = useState<string | null>(null);

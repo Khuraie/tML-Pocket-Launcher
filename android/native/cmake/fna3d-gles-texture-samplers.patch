@@ -1,0 +1,355 @@
+--- a/src/FNA3D_Driver_OpenGL_glfuncs.h
++++ b/src/FNA3D_Driver_OpenGL_glfuncs.h
+@@ -27,6 +27,8 @@
+ /* Extensions used by FNA3D */
+ GL_EXT(BaseGL)
+ GL_EXT(CoreGL)
++GL_EXT(TextureStorage2D)
++GL_EXT(SamplerObjects)
+ GL_EXT(3DTexture)
+ GL_EXT(DoublePrecisionDepth)
+ GL_EXT(OES_single_precision)
+@@ -100,6 +102,13 @@
+ GL_PROC(CoreGL, void, glGenVertexArrays, (GLsizei a, GLuint *b))
+ GL_PROC(CoreGL, const GLubyte*, glGetStringi, (GLenum a, GLuint b))
+ 
++/* Optional ES3 paths; drivers using compatibility contexts keep the legacy state. */
++GL_PROC(TextureStorage2D, void, glTexStorage2D, (GLenum target, GLsizei levels, GLenum format, GLsizei width, GLsizei height))
++GL_PROC(SamplerObjects, void, glGenSamplers, (GLsizei count, GLuint *samplers))
++GL_PROC(SamplerObjects, void, glDeleteSamplers, (GLsizei count, const GLuint *samplers))
++GL_PROC(SamplerObjects, void, glBindSampler, (GLuint unit, GLuint sampler))
++GL_PROC(SamplerObjects, void, glSamplerParameteri, (GLuint sampler, GLenum parameter, GLint value))
++
+ /* Base vertex support makes life WAY easier for batching */
+ GL_PROC_EXT(ARB_draw_elements_base_vertex, OES, void, glDrawElementsInstancedBaseVertex, (GLenum a, GLsizei b, GLenum c, const GLvoid *d, GLsizei e, GLint f))
+ GL_PROC_EXT(ARB_draw_elements_base_vertex, OES, void, glDrawElementsBaseVertex, (GLenum a, GLsizei b, GLenum c, const GLvoid *d, GLint e))
+--- a/src/FNA3D_Driver_OpenGL.h
++++ b/src/FNA3D_Driver_OpenGL.h
+@@ -214,6 +214,7 @@
+ #define GL_TEXTURE_WRAP_R				0x8072
+ #define GL_TEXTURE_MAG_FILTER				0x2800
+ #define GL_TEXTURE_MIN_FILTER				0x2801
++#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT		0x84FF
+ #define GL_TEXTURE_MAX_ANISOTROPY_EXT			0x84FE
+ #define GL_TEXTURE_BASE_LEVEL				0x813C
+ #define GL_TEXTURE_MAX_LEVEL				0x813D
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -117,6 +117,20 @@
+ 	NULL
+ };
+ 
++typedef struct OpenGLSamplerKey
++{
++	GLint wrapS, wrapT, wrapR;
++	GLint minFilter, magFilter;
++	GLint anisotropy;
++} OpenGLSamplerKey;
++
++typedef struct OpenGLSampler
++{
++	OpenGLSamplerKey key;
++	GLuint handle;
++	struct OpenGLSampler *next;
++} OpenGLSampler;
++
+ struct OpenGLBuffer /* Cast from FNA3D_Buffer* */
+ {
+ 	GLuint handle;
+@@ -260,6 +274,11 @@
+ 	int32_t numVertexTextureSlots;
+ 	int32_t vertexSamplerStart;
+ 	OpenGLTexture *textures[MAX_TEXTURE_SAMPLERS + MAX_VERTEXTEXTURE_SAMPLERS];
++
++	OpenGLSampler *samplers;
++	OpenGLSampler *boundSamplers[MAX_TEXTURE_SAMPLERS + MAX_VERTEXTEXTURE_SAMPLERS];
++	uint64_t boundSamplerInputs[MAX_TEXTURE_SAMPLERS + MAX_VERTEXTEXTURE_SAMPLERS];
++	GLint maxSamplerAnisotropy;
+ 
+ 	/* Buffer Binding Cache */
+ 	GLuint currentVertexBuffer;
+@@ -1166,17 +1185,34 @@
+ 	}
+ }
+ 
++/* The caller has already selected this unit with glActiveTexture. */
++static inline void BindTextureOnActiveUnit(OpenGLRenderer *renderer, int32_t index, OpenGLTexture* tex)
++{
++	OpenGLTexture *previous = renderer->textures[index];
++	if (tex != previous)
++	{
++		if (tex->target != previous->target)
++		{
++			renderer->glBindTexture(previous->target, 0);
++		}
++		renderer->glBindTexture(tex->target, tex->handle);
++		renderer->textures[index] = tex;
++	}
++}
++
+ static inline void BindTexture(OpenGLRenderer *renderer, OpenGLTexture* tex)
+ {
+-	if (tex->target != renderer->textures[0]->target)
+-	{
+-		renderer->glBindTexture(renderer->textures[0]->target, 0);
+-	}
+-	if (renderer->textures[0] != tex)
+-	{
+-		renderer->glBindTexture(tex->target, tex->handle);
+-	}
+-	renderer->textures[0] = tex;
++	BindTextureOnActiveUnit(renderer, 0, tex);
++}
++
++static inline void BindSamplerObject(OpenGLRenderer *renderer, int32_t index, OpenGLSampler *sampler)
++{
++	if (renderer->boundSamplers[index] != sampler)
++	{
++		renderer->glBindSampler(index, sampler ? sampler->handle : 0);
++		renderer->boundSamplers[index] = sampler;
++		renderer->boundSamplerInputs[index] = 0;
++	}
+ }
+ 
+ static inline void BindVertexBuffer(OpenGLRenderer *renderer, GLuint handle)
+@@ -1282,6 +1318,14 @@
+ static void OPENGL_DestroyDevice(FNA3D_Device *device)
+ {
+ 	OpenGLRenderer *renderer = (OpenGLRenderer*) device->driverData;
++
++	while (renderer->samplers)
++	{
++		OpenGLSampler *sampler = renderer->samplers;
++		renderer->samplers = sampler->next;
++		renderer->glDeleteSamplers(1, &sampler->handle);
++		SDL_free(sampler);
++	}
+ 
+ 	TmlAstc_DestroyEncoder(renderer->astcEncoder);
+ 	if (renderer->useCoreProfile)
+@@ -2656,6 +2700,105 @@
+ 	}
+ }
+ 
++static OpenGLSampler *FetchSamplerObject(
++	OpenGLRenderer *renderer,
++	const OpenGLTexture *tex,
++	const FNA3D_SamplerState *state,
++	GLint anisotropy
++) {
++	OpenGLSamplerKey key;
++	OpenGLSampler *sampler;
++	key.wrapS = XNAToGL_Wrap[state->addressU];
++	key.wrapT = XNAToGL_Wrap[state->addressV];
++	key.wrapR = XNAToGL_Wrap[state->addressW];
++	key.minFilter = tex->hasMipmaps ? XNAToGL_MinMipFilter[state->filter] : XNAToGL_MinFilter[state->filter];
++	key.magFilter = XNAToGL_MagFilter[state->filter];
++	key.anisotropy = anisotropy;
++	for (sampler = renderer->samplers; sampler; sampler = sampler->next)
++	{
++		if (SDL_memcmp(&sampler->key, &key, sizeof(key)) == 0)
++		{
++			return sampler;
++		}
++	}
++
++	sampler = (OpenGLSampler*) SDL_malloc(sizeof(*sampler));
++	if (sampler == NULL)
++	{
++		return NULL;
++	}
++	sampler->handle = 0;
++	renderer->glGenSamplers(1, &sampler->handle);
++	if (sampler->handle == 0)
++	{
++		SDL_free(sampler);
++		return NULL;
++	}
++	renderer->glSamplerParameteri(sampler->handle, GL_TEXTURE_WRAP_S, key.wrapS);
++	renderer->glSamplerParameteri(sampler->handle, GL_TEXTURE_WRAP_T, key.wrapT);
++	renderer->glSamplerParameteri(sampler->handle, GL_TEXTURE_WRAP_R, key.wrapR);
++	renderer->glSamplerParameteri(sampler->handle, GL_TEXTURE_MIN_FILTER, key.minFilter);
++	renderer->glSamplerParameteri(sampler->handle, GL_TEXTURE_MAG_FILTER, key.magFilter);
++	if (key.anisotropy > 1)
++	{
++		renderer->glSamplerParameteri(sampler->handle, GL_TEXTURE_MAX_ANISOTROPY_EXT, key.anisotropy);
++	}
++	sampler->key = key;
++	sampler->next = renderer->samplers;
++	renderer->samplers = sampler;
++	return sampler;
++}
++
++static inline void ApplyBaseMipLevel(OpenGLRenderer *renderer, OpenGLTexture *tex, int32_t level)
++{
++	if (tex->maxMipmapLevel != level)
++	{
++		renderer->glTexParameteri(tex->target, GL_TEXTURE_BASE_LEVEL, level);
++		tex->maxMipmapLevel = level;
++	}
++}
++
++static inline uint8_t VerifySamplerObject(
++	OpenGLRenderer *renderer,
++	int32_t index,
++	OpenGLTexture *tex,
++	const FNA3D_SamplerState *state
++) {
++	GLint anisotropy = state->filter == FNA3D_TEXTUREFILTER_ANISOTROPIC ?
++		SDL_clamp(state->maxAnisotropy, 1, renderer->maxSamplerAnisotropy) : 1;
++	/* Same filter/address packing as GetPackedSamplerState. Include mipmap
++	 * availability in bit 10. Anisotropy is at least one, so zero is invalid. */
++	uint64_t inputs = ((uint64_t) anisotropy << 32) | (tex->hasMipmaps << 10) |
++		(state->filter << 6) | (state->addressU << 4) | (state->addressV << 2) | state->addressW;
++	if (renderer->boundSamplerInputs[index] != inputs)
++	{
++		OpenGLSampler *object = FetchSamplerObject(renderer, tex, state, anisotropy);
++		if (object == NULL)
++		{
++			return 0;
++		}
++		BindSamplerObject(renderer, index, object);
++		renderer->boundSamplerInputs[index] = inputs;
++	}
++
++	/* Uploads can rebind unit zero, and another unit can change this texture's
++	 * base mip even when the sampler object on this unit is still correct. */
++	if (tex != renderer->textures[index] || tex->maxMipmapLevel != state->maxMipLevel)
++	{
++		if (index != 0)
++		{
++			renderer->glActiveTexture(GL_TEXTURE0 + index);
++		}
++		BindTextureOnActiveUnit(renderer, index, tex);
++		ApplyBaseMipLevel(renderer, tex, state->maxMipLevel);
++		if (index != 0)
++		{
++			renderer->glActiveTexture(GL_TEXTURE0);
++		}
++	}
++	return 1;
++}
++
+ static void OPENGL_VerifySampler(
+ 	FNA3D_Renderer *driverData,
+ 	int32_t index,
+@@ -2667,6 +2810,7 @@
+ 
+ 	if (texture == NULL)
+ 	{
++		BindSamplerObject(renderer, index, NULL);
+ 		if (renderer->textures[index] != &NullTexture)
+ 		{
+ 			if (index != 0)
+@@ -2683,6 +2827,14 @@
+ 		}
+ 		return;
+ 	}
++
++	if (renderer->supports_SamplerObjects && !tex->external &&
++		VerifySamplerObject(renderer, index, tex, sampler))
++	{
++		return;
++	}
++	/* Imported textures and allocation failures use the texture's own state. */
++	BindSamplerObject(renderer, index, NULL);
+ 
+ 	/* GLES has no per-texture LOD bias. A non-anisotropic filter always
+ 	 * uses 1x, regardless of the requested maximum. Imported textures
+@@ -2708,17 +2860,7 @@
+ 		renderer->glActiveTexture(GL_TEXTURE0 + index);
+ 	}
+ 
+-	/* Bind the correct texture */
+-	if (tex != renderer->textures[index])
+-	{
+-		if (tex->target != renderer->textures[index]->target)
+-		{
+-			/* If we're changing targets, unbind the old texture first! */
+-			renderer->glBindTexture(renderer->textures[index]->target, 0);
+-		}
+-		renderer->glBindTexture(tex->target, tex->handle);
+-		renderer->textures[index] = tex;
+-	}
++	BindTextureOnActiveUnit(renderer, index, tex);
+ 
+ 	/* Apply the sampler states to the GL texture */
+ 	if (sampler->addressU != tex->wrapS)
+@@ -2786,15 +2928,7 @@
+ 			);
+ 		}
+ 	}
+-	if (sampler->maxMipLevel != tex->maxMipmapLevel)
+-	{
+-		tex->maxMipmapLevel = sampler->maxMipLevel;
+-		renderer->glTexParameteri(
+-			tex->target,
+-			GL_TEXTURE_BASE_LEVEL,
+-			tex->maxMipmapLevel
+-		);
+-	}
++	ApplyBaseMipLevel(renderer, tex, sampler->maxMipLevel);
+ 	if (sampler->mipMapLevelOfDetailBias != tex->lodBias && !renderer->useES3)
+ 	{
+ 		tex->lodBias = sampler->mipMapLevelOfDetailBias;
+@@ -4091,7 +4225,15 @@
+ 
+ 	glFormat = XNAToGL_TextureFormat[format];
+ 	glInternalFormat = XNAToGL_TextureInternalFormat[format];
+-	if (glFormat == GL_COMPRESSED_TEXTURE_FORMATS)
++	/* ASTC candidates need to redefine level zero on first upload and again
++	 * when a later write restores RGBA. Keep that storage mutable. */
++	if (renderer->supports_TextureStorage2D && format == FNA3D_SURFACEFORMAT_COLOR &&
++		!result->tryAstc && width > 0 && height > 0 && levelCount > 0 &&
++		levelCount <= 1 + SDL_MostSignificantBitIndex32((uint32_t) SDL_max(width, height)))
++	{
++		renderer->glTexStorage2D(GL_TEXTURE_2D, levelCount, GL_RGBA8, width, height);
++	}
++	else if (glFormat == GL_COMPRESSED_TEXTURE_FORMATS)
+ 	{
+ 		for (i = 0; i < levelCount; i += 1)
+ 		{
+@@ -4298,6 +4440,7 @@
+ 	{
+ 		if (renderer->textures[i] == texture)
+ 		{
++			BindSamplerObject(renderer, i, NULL);
+ 			/* Remove this texture from the sampler cache */
+ 			renderer->textures[i] = &NullTexture;
+ 		}
+@@ -6910,6 +7053,18 @@
+ 	);
+ 	LoadEntryPoints(renderer, driverInfo, debugMode);
+ 
++	/* Compatibility layers may export GLES3 symbols for an older context. */
++	uint8_t es3 = renderer->useES3 && versionStr &&
++		SDL_strncmp(versionStr, "OpenGL ES ", 10) == 0 && SDL_atoi(versionStr + 10) >= 3;
++	renderer->supports_TextureStorage2D &= es3 && SDL_GetHintBoolean("TML_GLES_TEXTURE_STORAGE", 1);
++	renderer->supports_SamplerObjects &= es3 && SDL_GetHintBoolean("TML_GLES_SAMPLER_OBJECTS", 1);
++	if (es3)
++	{
++		FNA3D_LogInfo("GLES texture storage %s, sampler objects %s",
++			renderer->supports_TextureStorage2D ? "enabled" : "disabled",
++			renderer->supports_SamplerObjects ? "enabled" : "disabled");
++	}
++
+ 	/* Check environment variable to disable glMapBufferRange optimization */
+ 	/* This is needed for Vulkan-translated renderers (zink, angle, gl4es+angle) */
+ 	const char *useMapBufferRange = SDL_getenv("FNA3D_OPENGL_USE_MAP_BUFFER_RANGE");
+@@ -7145,6 +7300,16 @@
+ 		);
+ 	}
+ 
++	renderer->maxSamplerAnisotropy = 1;
++	if (renderer->supports_SamplerObjects && renderer->supports_anisotropic_filtering)
++	{
++		renderer->glGetIntegerv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &renderer->maxSamplerAnisotropy);
++		if (renderer->qualityMaxAnisotropy < 16)
++		{
++			renderer->maxSamplerAnisotropy = SDL_min(renderer->maxSamplerAnisotropy, renderer->qualityMaxAnisotropy);
++		}
++	}
++
+ 	renderer->astcEncoder = NULL;
+ 	renderer->loggedAstcUpload = 0;
+ 	if (SDL_GetHintBoolean("TML_TEXTURE_MEMORY_SAVING", 0))

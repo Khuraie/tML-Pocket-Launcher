@@ -22,7 +22,8 @@ public sealed partial class MobileExternalUiSystem
 	private static List<DrawnInterface> visibleInterfaces = new();
 	private static List<DrawnInterface> drawingInterfaces = new();
 	private static string drawingUiLayer;
-	private static readonly HashSet<UIState> magicSearchRoots = new();
+	private static event Action<UIState> InterfaceDrawn;
+	private static event Action InterfacesCleared;
 
 	private static void FindForeignPanelTypes()
 	{
@@ -82,9 +83,7 @@ public sealed partial class MobileExternalUiSystem
 	private static void ClearForeignInterfaces()
 	{
 		ClearLegacyLayouts();
-		foreach (UIState root in magicSearchRoots)
-			root.OnLeftClick -= MagicSearchClicked;
-		magicSearchRoots.Clear();
+		InterfacesCleared?.Invoke();
 		ResetImproveTouchPointer();
 		visibleInterfaces.Clear();
 		drawingInterfaces.Clear();
@@ -102,6 +101,7 @@ public sealed partial class MobileExternalUiSystem
 	private static bool DrawInterfaceLayer(On_GameInterfaceLayer.orig_Draw orig, GameInterfaceLayer layer)
 	{
 		if (MobileMenuSystem.ShouldHideModLayer(layer)) return true;
+		if (statSign != null && layer.Name == "Fargos: Stat Sheet Toggler" && MobileMenuSystem.DrawingModLayout) return true;
 		// Mods can process clicks during Draw as well as Update. Each background
 		// layer gets read-only mouse input and the inventory visibility of this view.
 		bool passive = MobileMenuSystem.DrawingEditorScene && layer.Name != MobileMenuSystem.EditorLayerName;
@@ -144,21 +144,10 @@ public sealed partial class MobileExternalUiSystem
 
 	private static void RecordInterface(UserInterface ui, UIState state, float scale)
 	{
-		if ((state.GetType().FullName is MagicStorageStateName or MagicCraftingStateName) && magicSearchRoots.Add(state))
-			state.OnLeftClick += MagicSearchClicked;
+		InterfaceDrawn?.Invoke(state);
 		foreach (var panel in drawingInterfaces)
 			if (ReferenceEquals(panel.Interface, ui) && ReferenceEquals(panel.State, state) && panel.LayerName == drawingUiLayer) return;
 		drawingInterfaces.Add(new DrawnInterface(ui, state, scale, drawingUiLayer));
-	}
-
-	private static void MagicSearchClicked(UIMouseEvent evt, UIElement root)
-	{
-		if (Main.gameMenu || Main.mapFullscreen || MobileMenuSystem.DrawingEditorScene) return;
-		for (UIElement element = evt.Target; element != null && element != root; element = element.Parent) {
-			if (element.GetType().FullName != MagicStorageSearchBarName) continue;
-			MobileTextInputSystem.FocusNativeField(PanelBounds(element));
-			return;
-		}
 	}
 
 	// Foreign-state classification only depends on the UIState type, so memoize it per type.
@@ -184,6 +173,13 @@ public sealed partial class MobileExternalUiSystem
 
 	private static void RecordDrawnElement(On_UIElement.orig_Draw orig, UIElement element, SpriteBatch batch)
 	{
+		if (statSign != null) {
+			if (element == statSign.Root) {
+				statSign.Apply();
+				MobileSpriteLayerLayout.PreferElementAdapter();
+			}
+			else if (statSign.DrawHighlight(element, batch)) return;
+		}
 		if (fisherType != null) PlaceFisherPanel(element);
 		if (drawingUiLayer != null) {
 			if (improvePanelType?.IsInstanceOfType(element) == true) {

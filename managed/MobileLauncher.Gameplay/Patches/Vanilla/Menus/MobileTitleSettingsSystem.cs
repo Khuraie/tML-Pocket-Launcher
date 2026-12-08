@@ -182,7 +182,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 	private static void DrawRows()
 	{
 		Rectangle viewport = layout.Viewport;
-		float maximum = Math.Max(0, items.Count * 52 - 326);
+		float maximum = category == 9 ? 0 : Math.Max(0, items.Count * 52 - 326);
 		if (viewport.Contains(pointer.ToPoint()) && slider == null && dropdown == null) {
 			scroll -= PlayerInput.ScrollWheelDelta / 120f * 40;
 			if (down && !pressed && viewport.Contains(pressPosition.ToPoint()) && Math.Abs(pointer.Y - pressPosition.Y) > 8 * layout.Scale) scrolling = true;
@@ -196,8 +196,11 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 		device.ScissorRectangle = Rectangle.Intersect(viewport, device.Viewport.Bounds);
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, rowsClip);
 		try {
-			for (int i = 0; i < items.Count; i++) {
-				Rectangle r = layout.Row(i, scroll);
+			if (category == 9) MobileMenuFrame.CursorHeader(Main.spriteBatch, layout, items,
+				(text, bounds) => Label(text, bounds, .78f), Change, pointer, pressed,
+				ref consumed, ref slider, ref sliderBounds);
+			for (int i = category == 9 ? 2 : 0; i < items.Count; i++) {
+				Rectangle r = category == 9 ? layout.CursorAdjustmentRow(i - 2) : layout.Row(i, scroll);
 				if (r.Intersects(viewport)) DrawRow(items[i], r);
 			}
 		}
@@ -232,10 +235,14 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 			case MobileSettingKind.Slider:
 				Rectangle bar = MobileMenuFrame.SliderTrack(r, s);
 				float fraction = MathHelper.Clamp((item.Read() - item.Min) / Math.Max(.0001f, item.Max - item.Min), 0, 1);
-				MobileMenuFrame.Slider(Main.spriteBatch, Texture("PlayerSliderKnob"), bar, fraction, s);
+				MobileMenuFrame.Slider(Main.spriteBatch, Texture("PlayerSliderKnob"), bar, fraction, s, item);
 				Label(item.Display?.Invoke() ?? "", new Rectangle(r.X + (int)(225 * s), r.Y, (int)(68 * s), r.Height), .8f);
 				Rectangle sliderHit = new(bar.X - (int)(12 * s), r.Y, bar.Width + (int)(24 * s), r.Height);
 				if (canInput && !consumed && pressed && sliderHit.Contains(pointer.ToPoint())) { slider = item; sliderBounds = bar; consumed = true; Change(item, MathHelper.Lerp(item.Min, item.Max, MathHelper.Clamp((pointer.X - bar.X) / (float)Math.Max(1, bar.Width), 0, 1))); }
+				break;
+			case MobileSettingKind.CursorStyle:
+				MobileMenuFrame.CursorStyleField(Main.spriteBatch, control, r, s, (MobileCursorStyle)(int)item.Read());
+				if (canInput && Hit(r)) dropdown = item;
 				break;
 			case MobileSettingKind.Choice:
 				Label(item.Choices[Math.Clamp((int)item.Read(), 0, item.Choices.Length - 1)], new Rectangle(control.X, control.Y, control.Width - (int)(35 * s), control.Height), .7f);
@@ -261,6 +268,18 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 	{
 		MobileSetting item = dropdown;
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, layout.Panel, Color.Black * .6f);
+		if (item.Kind == MobileSettingKind.CursorStyle) {
+			var picked = MobileMenuFrame.CursorStylePicker(Main.spriteBatch, layout, (MobileCursorStyle)(int)item.Read(),
+				bounds => Label(item.Label, bounds, .8f), Hit, out Rectangle picker);
+			if (picked.HasValue) {
+				Change(item, (int)picked.Value);
+				dropdown = null;
+			} else if (!consumed && released && !picker.Contains(pointer.ToPoint())) {
+				dropdown = null;
+				consumed = true;
+			}
+			return;
+		}
 		Rectangle panel = layout.DropdownPanel(item.Choices.Length, out float rowStep);
 		Nine("CreationPopup", panel, Color.White, 12);
 		Label(item.Label, new Rectangle(panel.X + 8, panel.Y + 4, panel.Width - 16, (int)(46 * layout.Scale)), .8f);

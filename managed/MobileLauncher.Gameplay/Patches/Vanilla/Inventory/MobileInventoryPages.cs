@@ -222,7 +222,10 @@ public partial class MobileInventorySystem
 	{
 		int size = Math.Max(1, slot.Width / 3);
 		Rectangle r = new(slot.Right - size, slot.Top, size, size);
-		visibilityTicks.Add((r, hidden)); Tooltip(r, hidden ? T("Show") : T("Hide")); if (Click(r)) toggle();
+		visibilityTicks.Add((r, hidden));
+		if (itemDetailsSource.HasValue && recipeDetailsBounds.Contains(pointer.ToPoint())) return;
+		Tooltip(r, hidden ? T("Show") : T("Hide"));
+		if (Click(r)) toggle();
 	}
 	private static void SyncAppearance() { if (Main.netMode == NetmodeID.MultiplayerClient) NetMessage.SendData(MessageID.SyncPlayer, -1, -1, null, Main.myPlayer); }
 	private static void Border(Rectangle r, Color color)

@@ -22,7 +22,17 @@ MappedFile::MappedFile(const fs::path &path)
 
 MappedFile::~MappedFile()
 {
-    munmap(const_cast<uint8_t *>(data.data()), data.size());
+    if (!data.empty()) {
+        madvise(const_cast<uint8_t *>(data.data()), data.size(), MADV_DONTNEED);
+        munmap(const_cast<uint8_t *>(data.data()), data.size());
+    }
+}
+
+void MappedFile::adviseSequential() const
+{
+    if (!data.empty()) {
+        madvise(const_cast<uint8_t *>(data.data()), data.size(), MADV_SEQUENTIAL);
+    }
 }
 
 namespace {
@@ -48,6 +58,7 @@ View decompress(View packed, uint32_t size, uint32_t flags, Bytes &buffer)
 fs::path unpack(const fs::path &workspace, const Progress &progress)
 {
     MappedFile packed(workspace / "data.unity3d");
+    packed.adviseSequential();
     Reader header{packed.bytes(), 0, true};
     require(header.string() == "UnityFS", "Unsupported Unity archive");
     const auto version = header.read<uint32_t>();
@@ -123,6 +134,7 @@ struct SerializedFile {
         const auto typeCount = reader.read<uint32_t>();
         require(typeCount <= 20000, "Too many serialized Unity types");
         std::vector<int> types;
+        types.reserve(typeCount);
         for (uint32_t i = 0; i < typeCount; ++i) {
             const auto type = reader.read<int32_t>();
             types.push_back(type);
@@ -130,6 +142,7 @@ struct SerializedFile {
         }
         const auto objectsCount = reader.read<uint32_t>();
         require(objectsCount <= 100000, "Too many serialized Unity objects");
+        objects.reserve(objectsCount);
         for (uint32_t i = 0; i < objectsCount; ++i) {
             reader.align();
             const auto id = reader.read<uint64_t>();
@@ -164,7 +177,7 @@ std::string basename(const std::string &path)
 }
 
 UnityResources::UnityResources(const fs::path &workspace, const Progress &progress, bool includeAudio)
-    : unpacked(unpack(workspace, progress))
+    : unpacked(std::make_unique<MappedFile>(unpack(workspace, progress)))
 {
     if (includeAudio) streamedAudio = std::make_unique<MappedFile>(workspace / "resources.resource");
     MappedFile index(workspace / "unity-index");
@@ -173,7 +186,7 @@ UnityResources::UnityResources(const fs::path &workspace, const Progress &progre
     for (uint32_t i = 0; i < count; ++i) {
         const auto offset = entries.read<uint64_t>();
         const auto size = entries.read<uint64_t>();
-        files.emplace(basename(entries.string()), slice(unpacked.bytes(), offset, size));
+        files.emplace(basename(entries.string()), slice(unpacked->bytes(), offset, size));
     }
     SerializedFile managerFile(files.at("globalgamemanagers"));
     SerializedFile resources(files.at("resources.assets"));
@@ -202,7 +215,15 @@ Image::Image(int w, int h) : width(w), height(h)
     rgba.resize(size_t(width) * height * 4);
 }
 
-Image UnityResources::texture(const UnityAsset &asset) const
+namespace {
+struct TextureHeader {
+    int width, height;
+    uint32_t format;
+    int stride;
+    View pixels;
+};
+
+TextureHeader parseTexture(const UnityAsset &asset, const std::map<std::string, View> &files)
 {
     require(asset.type == UnityAsset::Texture, "Expected a Unity Texture2D");
     Reader reader{asset.data};
@@ -226,25 +247,50 @@ Image UnityResources::texture(const UnityAsset &asset) const
     }
     const int stride = format == 1 ? 1 : format == 3 ? 3 : format == 4 ? 4 : format == 13 ? 2 : 0;
     require(stride != 0, "Unsupported Unity texture format");
-    Image result(width, height);
+    require(width > 0 && height > 0 && uint64_t(width) * height <= 8192ull * 8192,
+        "Unsupported texture dimensions");
     require(pixels.size() >= size_t(width) * height * stride, "Truncated Unity texture pixels");
-    for (int y = 0; y < height; ++y) {
-        auto src = pixels.data() + size_t(height - 1 - y) * width * stride;
+    return TextureHeader{width, height, format, stride, pixels};
+}
+}
+
+Image UnityResources::texture(const UnityAsset &asset) const
+{
+    const auto meta = parseTexture(asset, files);
+    Image result(meta.width, meta.height);
+    for (int y = 0; y < meta.height; ++y) {
+        auto src = meta.pixels.data() + size_t(meta.height - 1 - y) * meta.width * meta.stride;
         auto dst = result.rgba.data() + result.offset(0, y);
-        for (int x = 0; x < width; ++x, src += stride, dst += 4) {
-            if (format == 1) dst[3] = src[0];
-            else if (format == 13) {
+        for (int x = 0; x < meta.width; ++x, src += meta.stride, dst += 4) {
+            if (meta.format == 1) dst[3] = src[0];
+            else if (meta.format == 13) {
                 dst[0] = (src[0] & 15) * 17;
                 dst[1] = (src[0] >> 4) * 17;
                 dst[2] = (src[1] & 15) * 17;
                 dst[3] = (src[1] >> 4) * 17;
             } else {
-                std::copy_n(src, stride, dst);
-                if (stride == 3) dst[3] = 255;
+                std::copy_n(src, meta.stride, dst);
+                if (meta.stride == 3) dst[3] = 255;
             }
         }
     }
     return result;
+}
+
+void UnityResources::applyAlpha(const UnityAsset &asset, Image &target) const
+{
+    const auto meta = parseTexture(asset, files);
+    require(meta.width == target.width && meta.height == target.height, "Atlas alpha map size mismatch");
+    for (int y = 0; y < meta.height; ++y) {
+        auto src = meta.pixels.data() + size_t(meta.height - 1 - y) * meta.width * meta.stride;
+        auto dst = target.rgba.data() + target.offset(0, y);
+        for (int x = 0; x < meta.width; ++x, src += meta.stride, dst += 4) {
+            if (meta.format == 1) dst[3] = src[0];
+            else if (meta.format == 13) dst[3] = (src[1] >> 4) * 17;
+            else if (meta.format == 4) dst[3] = src[3];
+            else dst[3] = 255;
+        }
+    }
 }
 
 View UnityResources::text(const UnityAsset &asset) const
@@ -270,5 +316,41 @@ View UnityResources::audio(const UnityAsset &asset) const
     require(bytes.size() >= 4 && std::string_view(reinterpret_cast<const char *>(bytes.data()), 4) == "FSB5",
         "Unsupported Unity audio format");
     return bytes;
+}
+
+View UnityResources::audioByName(const std::string &name) const
+{
+    if (!audioSlices.empty()) {
+        const auto it = audioSlices.find(name);
+        require(it != audioSlices.end(), "Missing Unity music asset");
+        require(bool(streamedAudio), "Unity audio stream is unavailable");
+        auto bytes = slice(streamedAudio->bytes(), it->second.offset, it->second.size);
+        require(bytes.size() >= 4 && std::string_view(reinterpret_cast<const char *>(bytes.data()), 4) == "FSB5",
+            "Unsupported Unity audio format");
+        return bytes;
+    }
+    return audio(get(name));
+}
+
+void UnityResources::releaseUnpacked(const fs::path &workspace)
+{
+    if (!unpacked) return;
+    audioSlices.clear();
+    for (const auto &[name, asset] : assets) {
+        if (!name.starts_with("content/music/") || asset.type != UnityAsset::Audio) continue;
+        Reader reader{asset.data};
+        reader.alignedString();
+        reader.take(32);
+        require(basename(reader.alignedString()) == "resources.resource", "Unsupported audio resource stream");
+        const auto offset = reader.read<uint64_t>();
+        const auto size = reader.read<uint64_t>();
+        audioSlices.emplace(name, AudioSlice{offset, size});
+    }
+    assets.clear();
+    files.clear();
+    unpacked.reset();
+    std::error_code ec;
+    fs::remove(workspace / "unity-unpacked", ec);
+    fs::remove(workspace / "unity-index", ec);
 }
 }

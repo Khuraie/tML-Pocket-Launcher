@@ -36,7 +36,7 @@ import org.json.JSONObject
 
 private val importKinds = listOf(
     "terraria-steam" to "Steam ZIP", "terraria-gog" to "GOG Linux .sh", "tml" to "tModLoader ZIP",
-    "mod" to "游戏模组", "texture" to "材质包 · ZIP", "pack" to "模组包 · JSON", "patch" to "补丁 · JSON",
+    "mod" to "游戏模组", "texture" to "材质包 · ZIP", "pack" to "模组包 · JSON", "patch" to "补丁 · JSON / CS / TMLPATCH",
     "backup-import" to "导入备份",
 )
 

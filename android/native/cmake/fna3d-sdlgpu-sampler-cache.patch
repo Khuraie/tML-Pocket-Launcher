@@ -1,0 +1,71 @@
+--- a/src/FNA3D_Driver_SDL.c
++++ b/src/FNA3D_Driver_SDL.c
+@@ -678,6 +678,8 @@
+ 	/* Hashing */
+ 
+ 	GraphicsPipelineHashTable graphicsPipelineHashTable;
++	/* Non-owning shortcuts. samplerStateArray owns all successfully created samplers. */
++	SDL_GPUSampler *defaultSamplers[FNA3D_TEXTUREFILTER_POINT + 1][FNA3D_TEXTUREADDRESSMODE_MIRROR + 1];
+ 	SamplerStateHashArray samplerStateArray;
+ 
+ 	/* MOJOSHADER */
+@@ -2471,7 +2473,29 @@
+ 	SDL_GPUSamplerCreateInfo samplerCreateInfo;
+ 	SDL_GPUSampler *sampler;
+ 
+-	PackedState hash = GetPackedSamplerState(*samplerState);
++	SDL_GPUSampler **defaultSlot = NULL;
++	FNA3D_SamplerState key = *samplerState;
++	if (key.filter != FNA3D_TEXTUREFILTER_ANISOTROPIC)
++	{
++		key.maxAnisotropy = 1;
++		if ((uint32_t) key.filter <= FNA3D_TEXTUREFILTER_POINT &&
++			(uint32_t) key.addressU <= FNA3D_TEXTUREADDRESSMODE_MIRROR &&
++			key.addressU == key.addressV && key.addressU == key.addressW &&
++			key.maxMipLevel == 0 && key.mipMapLevelOfDetailBias == 0.0f)
++		{
++			defaultSlot = &renderer->defaultSamplers[key.filter][key.addressU];
++			if (*defaultSlot != NULL)
++			{
++				return *defaultSlot;
++			}
++		}
++	}
++	else
++	{
++		key.maxAnisotropy = SDL_max(1, key.maxAnisotropy);
++	}
++
++	PackedState hash = GetPackedSamplerState(key);
+ 	sampler = SamplerStateHashArray_Fetch(
+ 		&renderer->samplerStateArray,
+ 		hash
+@@ -2496,7 +2520,7 @@
+ 
+ 	samplerCreateInfo.mip_lod_bias = samplerState->mipMapLevelOfDetailBias;
+ 	samplerCreateInfo.enable_anisotropy = (samplerState->filter == FNA3D_TEXTUREFILTER_ANISOTROPIC);
+-	samplerCreateInfo.max_anisotropy = (float) SDL_max(1, samplerState->maxAnisotropy);
++	samplerCreateInfo.max_anisotropy = (float) key.maxAnisotropy;
+ 	samplerCreateInfo.enable_compare = 0;
+ 	samplerCreateInfo.compare_op = 0;
+ 	samplerCreateInfo.min_lod = (float) samplerState->maxMipLevel;
+@@ -2520,6 +2544,10 @@
+ 		sampler
+ 	);
+ 
++	if (defaultSlot != NULL)
++	{
++		*defaultSlot = sampler;
++	}
+ 	return sampler;
+ }
+ 
+@@ -5766,6 +5794,8 @@
+ 		);
+ 	}
+ 
++	SDL_free(renderer->samplerStateArray.elements);
++
+ 	SDL_ReleaseGPUTexture(
+ 		renderer->device,
+ 		renderer->dummyTexture2D

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -97,8 +99,29 @@ public partial class MobileInventorySystem : MobileSystem
 		if (recordingHitAreas && area.Width > 0 && area.Height > 0) drawingHitAreas.Add(area);
 	}
 
+	[AttributeUsage(AttributeTargets.Method)]
+	private sealed class DropTargetAttribute(string mod, int priority, bool clearSplit = true) : Attribute
+	{
+		internal string Mod => mod;
+		internal int Priority => priority;
+		internal bool ClearSplit => clearSplit;
+	}
+
+	private readonly List<(Func<Vector2, bool> Handle, bool ClearSplit)> dropAdapters = new();
+
+	private void RegisterDropAdapters()
+	{
+		var targets = GetType().GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+			.Select(method => (method, target: method.GetCustomAttribute<DropTargetAttribute>()))
+			.Where(pair => pair.target != null && ModLoader.HasMod(pair.target.Mod))
+			.OrderBy(pair => pair.target.Priority);
+		foreach (var (method, target) in targets)
+			dropAdapters.Add((method.CreateDelegate<Func<Vector2, bool>>(this), target.ClearSplit));
+	}
+
 	public override void Load()
 	{
+		RegisterDropAdapters();
 		if (!Main.dedServ) On_Main.DoDraw_UpdateCameraPosition += UpdateInventoryCamera;
 		if (!Main.dedServ) On_Main.DrawInventory += DrawInventory;
 		if (!Main.dedServ) IL_Main.DrawInterface_38_MouseCarriedObject += FilterTouchCarriedIcon;
@@ -106,13 +129,9 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	public override void Unload()
 	{
+		dropAdapters.Clear();
 		DisposeHotbarDetails();
 		repeatingOutput = null;
-		upperSkill = null;
-		upperIcon = null;
-		UnloadFargoLayout();
-		UnloadStatsLayout();
-		UnloadTrashHooks();
 		EndEditorInventory();
 		RestoreInventoryCamera();
 		if (!Main.dedServ) On_Main.DoDraw_UpdateCameraPosition -= UpdateInventoryCamera;
@@ -172,6 +191,10 @@ public partial class MobileInventorySystem : MobileSystem
 	internal void ReadPointer()
 	{
 		inputVersion++;
+		pendingRightItem = null;
+		pendingRightSlot = null;
+		selectedItemRightHeld = false;
+		selectedRightPointer = null;
 		if (selectedContainerSlot.HasValue && (!Active || !ContainerSelectionValid)) {
 			selectedContainerSlot = null;
 			selectedContainerItem = null;
@@ -294,8 +317,7 @@ public partial class MobileInventorySystem : MobileSystem
 			else if (touchInput || MobileTouchInput.UsingTouch && hasTouch) touchCursorPosition = pointer;
 		}
 		if (pointerCancelled) { pendingTouchPress = null; pointerPressed = pointerReleased = false; CancelInventoryGesture(); }
-		if (!pointerDown && !Main.mouseRight) MobileInventoryNative.ResetCrafting();
-		if (MobileJoystickInput.WasActionPressed(MobileControlAction.Interact)) RightClickSelectedItem();
+		if (MobileJoystickInput.WasActionPressed(MobileControlAction.Interact) && !MobileJoystickInput.InteractDragCommitted) RightClickSelectedItem();
 		if (Active && HitArea(pointer)) Main.LocalPlayer.mouseInterface = true;
 	}
 
@@ -326,6 +348,7 @@ public partial class MobileInventorySystem : MobileSystem
 		}
 		int mouseX = Main.mouseX, mouseY = Main.mouseY;
 		bool left = Main.mouseLeft, release = Main.mouseLeftRelease, right = Main.mouseRight, rightRelease = Main.mouseRightRelease;
+		bool inventoryRight = fresh && !touchInput && !SelectedItemRightHeld && !MobileWorldInteraction.UsesRightTrigger && !WorldRightUseHeld;
 		float scale = Main.inventoryScale;
 		Color back = Main.inventoryBack;
 		Begin();
@@ -338,9 +361,9 @@ public partial class MobileInventorySystem : MobileSystem
 			Main.mouseX = (int)pointer.X; Main.mouseY = (int)pointer.Y;
 			Main.mouseLeft = fresh && pointerDown;
 			Main.mouseLeftRelease = fresh && pointerPressed;
-			bool inventoryRight = fresh && !touchInput && !WorldRightUseHeld;
-			Main.mouseRight = inventoryRight && right;
-			Main.mouseRightRelease = inventoryRight && rightRelease;
+			// A captured HUD press stays visible to mods while item details are drawn.
+			Main.mouseRight = (inventoryRight || SelectedItemRightHeld) && right;
+			Main.mouseRightRelease = (inventoryRight || SelectedItemRightHeld) && rightRelease;
 			Main.inventoryBack = Color.White;
 			DrawInventoryFrame(fresh);
 			(visibleHitAreas, drawingHitAreas) = (drawingHitAreas, visibleHitAreas);
@@ -357,7 +380,9 @@ public partial class MobileInventorySystem : MobileSystem
 			Main.mouseX = mouseX; Main.mouseY = mouseY;
 			// The mobile housing page owns room presses. The later native NPC-head layer sees the SDL mouse.
 			Main.mouseLeft = left; Main.mouseLeftRelease = release && !consumeClick && !(left && HousingCursorActive);
-			Main.mouseRight = right; Main.mouseRightRelease = rightRelease;
+			// A native slot can consume the physical right edge during this draw.
+			Main.mouseRight = right;
+			if (!inventoryRight || !right) Main.mouseRightRelease = rightRelease;
 			Main.inventoryScale = scale; Main.inventoryBack = back;
 			Main.spriteBatch.End();
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
@@ -367,6 +392,7 @@ public partial class MobileInventorySystem : MobileSystem
 
 	private void DrawInventoryFrame(bool fresh)
 	{
+		drawnDetailBounds = Rectangle.Empty;
 		trashDropConsumed = false;
 		if (rightPage != 1 || MobileShop || Main.InReforgeMenu) infoPanelOpen = false;
 		bool phoneWasOpen = infoPanelOpen;
@@ -411,9 +437,11 @@ public partial class MobileInventorySystem : MobileSystem
 		DrawInventoryGesture(fresh);
 		if (!editorRendering && Main.InReforgeMenu) Main.reforgeItem = reforgeSlot[0];
 		SyncGuideQuerySlot();
-		if (itemDetailsSource.HasValue) DrawRecipeDetails();
+		Rectangle detailsPanel = itemDetailsSource.HasValue ? DrawRecipeDetails() : Rectangle.Empty;
 		if (!editorRendering && leftPage == 0) Main.LocalPlayer.trashItem = trashSlot[0];
-		foreach (var tick in visibilityTicks) InventoryGlyph(tick.hidden ? "VisibilityOff" : "VisibilityOn", tick.bounds, Color.White, 1f);
+		foreach (var tick in visibilityTicks) {
+			if (!tick.bounds.Intersects(detailsPanel)) InventoryGlyph(tick.hidden ? "VisibilityOff" : "VisibilityOn", tick.bounds, Color.White, 1f);
+		}
 		DrawInventoryTools(fresh);
 		if (!toolsOpenAtFrameStart) DrawTrashPanel(fresh);
 		if (infoPanelOpen) {
@@ -504,12 +532,21 @@ public partial class MobileInventorySystem : MobileSystem
 					}
 					else if (!locked || Main.mouseItem.IsAir) {
 						// A complete tap can arrive before this draw. Replay its press only for this slot.
-						bool left = Main.mouseLeft;
+						bool left = Main.mouseLeft, right = Main.mouseRight, rightRelease = Main.mouseRightRelease;
+						bool hudRight = SelectedItemRightHeld;
 						try {
+							if (hudRight) Main.mouseRight = Main.mouseRightRelease = false;
 							if (pointerPressed && pointerReleased) Main.mouseLeft = true;
+							if (Main.mouseRight && Main.mouseRightRelease) {
+								Main.HoverItem = slot.Item;
+								Main.hoverItemName = slot.Item.HoverName;
+							}
 							ItemSlot.Handle(items, context, index);
 						}
-						finally { Main.mouseLeft = left; }
+						finally {
+							Main.mouseLeft = left;
+							if (hudRight) { Main.mouseRight = right; Main.mouseRightRelease = rightRelease; }
+						}
 					}
 					else ItemSlot.MouseHover(items, Math.Abs(context), index);
 				}
@@ -517,14 +554,12 @@ public partial class MobileInventorySystem : MobileSystem
 					ItemSlot.MouseHover(items, Math.Abs(context), index);
 					if (pointerPressed && !splitSource.HasValue) {
 						if (ReferenceEquals(items, Main.LocalPlayer.inventory) && index < 50) {
-							selectedContainerSlot = null;
-							selectedContainerItem = null;
-							ClearSelectedMagicItem();
+							ClearOtherSlotSelections();
 							selectedSlot = index;
 							Main.LocalPlayer.selectedItem = index;
 						}
 						else if (context is ItemSlot.Context.ChestItem or ItemSlot.Context.BankItem or ItemSlot.Context.VoidItem) {
-							ClearSelectedMagicItem();
+							ClearOtherSlotSelections();
 							selectedContainerSlot = slot.Item.IsAir ? null : slot;
 							selectedContainerItem = slot.Item;
 							selectedContainerId = Main.LocalPlayer.chest;
@@ -584,7 +619,8 @@ public partial class MobileInventorySystem : MobileSystem
 				return false;
 			}
 			if (inputVersion < nextTransactionTick) return false;
-			int delay = crafting ? Math.Max(1, Main.stackDelay) : ShopRepeatDelay(inputVersion - transactionStartTick);
+			// Both mobile buttons accelerate with the captured hold, independently of desktop mouse state.
+			int delay = ShopRepeatDelay(inputVersion - transactionStartTick);
 			nextTransactionTick = inputVersion + (ulong)delay;
 		}
 		used = true;

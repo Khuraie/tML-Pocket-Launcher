@@ -15,6 +15,7 @@ internal sealed class ExternalUiLayoutAdapter
 	internal string ModName { get; }
 	internal bool UsesProfile { get; }
 	internal Func<UIElement> NativeElement { get; set; }
+	internal Action<Microsoft.Xna.Framework.Graphics.SpriteBatch, Rectangle> DrawPreview { get; set; }
 	private readonly string displayName;
 	internal string Name => displayName ?? MobileSettingsCatalog.Text(nameKey);
 	internal Func<bool> IsVisible { get; }

@@ -121,7 +121,7 @@ public class MobileJoystickPlayer
 	private static void ApplyMoveStick(Player player)
 	{
 		Vector2 move = MobileJoystickInput.JoystickVector;
-		if (System.Math.Abs(move.X) > 0.25f) {
+		if (!MobileDashInput.HandlesHorizontalStick && System.Math.Abs(move.X) > 0.25f) {
 			player.controlLeft = move.X < 0f;
 			player.controlRight = move.X > 0f;
 		}
@@ -164,6 +164,7 @@ public class MobileJoystickPlayer
 
 	internal static Vector2 GetTouchAimPointer()
 	{
+		if (MobileJoystickInput.HasInteractAim) return MobileJoystickInput.InteractAimPosition;
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
 		Player player = Main.LocalPlayer;
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;

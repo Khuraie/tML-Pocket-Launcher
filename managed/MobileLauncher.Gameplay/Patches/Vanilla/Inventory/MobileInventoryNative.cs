@@ -13,9 +13,7 @@ internal static class MobileInventoryNative
 {
 	private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 	private const BindingFlags StaticPrivate = BindingFlags.Static | BindingFlags.NonPublic;
-	private static readonly Action<int> HoverRecipe = typeof(Main).GetMethod("HoverOverCraftingItemButton", StaticPrivate)?.CreateDelegate<Action<int>>();
-	private static readonly FieldInfo CraftLock = typeof(Main).GetField("_preventCraftingBecauseClickWasUsedToChangeFocusedRecipe", StaticPrivate);
-	private static readonly FieldInfo CurrentCraft = typeof(Main).GetField("_currentRecipeBeingCrafted", StaticPrivate);
+	private static readonly Action<Recipe> CraftItem = typeof(Main).GetMethod("CraftItem", StaticPrivate | BindingFlags.Public, null, new[] { typeof(Recipe) }, null)?.CreateDelegate<Action<Recipe>>();
 	private static readonly FieldInfo Accessories = typeof(ModAccessorySlotPlayer).GetField("exAccessorySlot", Private);
 	private static readonly FieldInfo Dyes = typeof(ModAccessorySlotPlayer).GetField("exDyesAccessory", Private);
 	private static readonly FieldInfo Hidden = typeof(ModAccessorySlotPlayer).GetField("exHideAccessory", Private);
@@ -23,34 +21,27 @@ internal static class MobileInventoryNative
 	private static readonly Action<AccessorySlotLoader, Item[], int, int, bool, int, int, bool> DrawSlot = typeof(AccessorySlotLoader).GetMethod("DrawSlot", Private)
 		?.CreateDelegate<Action<AccessorySlotLoader, Item[], int, int, bool, int, int, bool>>();
 
-	internal static bool CanCraft => HoverRecipe != null;
+	internal static bool CanCraft => CraftItem != null;
 	internal static bool CanDrawModSlots => Accessories != null && Dyes != null && DrawCounter != null && DrawSlot != null;
 	internal static bool[] ModVisibility => Hidden?.GetValue(Main.LocalPlayer.GetModPlayer<ModAccessorySlotPlayer>()) as bool[];
-	internal static void CraftHover(int recipe) => HoverRecipe?.Invoke(recipe);
-	internal static void CraftIntoInventory(int recipe, bool firstPress)
+	internal static bool CanReceiveCraftOutput(Item output)
 	{
-		if (!CanCraft || !Main.mouseItem.IsAir || !Main.guideItem.IsAir) return;
-		bool left = Main.mouseLeft;
-		int stackSplit = Main.stackSplit;
-		try {
-			if (firstPress) ResetCrafting();
-			// A short tap can be released before the next draw. Deliver the accepted action once.
-			Main.mouseLeft = true;
-			Main.stackSplit = 1;
-			HoverRecipe(recipe);
-		}
-		finally {
-			Main.mouseLeft = left;
-			Main.stackSplit = stackSplit;
-		}
-		if (Main.mouseItem.IsAir) return;
-		Main.mouseItem = Main.LocalPlayer.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettingsShowAsNew);
-		Recipe.FindRecipes();
+		Item held = Main.mouseItem;
+		if (held.IsAir) return Main.LocalPlayer.ItemSpace(output).CanTakeItemToPersonalInventory;
+		return held.netID == output.netID && held.type == output.type && output.stack <= held.maxStack - held.stack
+			&& !(held.AllowReforgeForStackableItem && held.prefix > 0) && ItemLoader.CanStack(held, output);
 	}
-	internal static void ResetCrafting()
+	internal static void CraftSelectedRecipe(Recipe recipe)
 	{
-		CraftLock?.SetValue(null, false);
-		CurrentCraft?.SetValue(null, -1);
+		Player player = Main.LocalPlayer;
+		if (!CanCraft || !Main.guideItem.IsAir || !player.ItemTimeIsZero || player.itemAnimation != 0 || player.HasLockedInventory()) return;
+		bool intoInventory = Main.mouseItem.IsAir;
+		// The mobile craft button dispatches one recipe per accepted press or repeat.
+		// Recipe hover belongs to the recipe grid and never runs as part of crafting.
+		CraftItem(recipe);
+		if (intoInventory && !Main.mouseItem.IsAir)
+			Main.mouseItem = player.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettingsShowAsNew);
+		Recipe.FindRecipes();
 	}
 	internal static (Item[] Accessories, Item[] Dyes) GetModSlotItems(ModAccessorySlotPlayer player)
 		=> ((Item[])Accessories.GetValue(player), (Item[])Dyes.GetValue(player));

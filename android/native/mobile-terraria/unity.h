@@ -13,6 +13,7 @@ public:
     MappedFile(const MappedFile &) = delete;
     MappedFile &operator=(const MappedFile &) = delete;
     View bytes() const { return data; }
+    void adviseSequential() const;
 
 private:
     View data;
@@ -35,8 +36,11 @@ class UnityResources {
 public:
     UnityResources(const fs::path &workspace, const Progress &progress, bool includeAudio = true);
     Image texture(const UnityAsset &asset) const;
+    void applyAlpha(const UnityAsset &asset, Image &target) const;
     View text(const UnityAsset &asset) const;
     View audio(const UnityAsset &asset) const;
+    View audioByName(const std::string &name) const;
+    void releaseUnpacked(const fs::path &workspace);
     const UnityAsset &get(const std::string &name) const {
         auto asset = assets.find(name);
         if (asset == assets.end()) throw std::runtime_error("Missing Unity asset: " + name);
@@ -45,8 +49,10 @@ public:
     std::map<std::string, UnityAsset> assets;
 
 private:
-    MappedFile unpacked;
+    struct AudioSlice { uint64_t offset, size; };
+    std::unique_ptr<MappedFile> unpacked;
     std::unique_ptr<MappedFile> streamedAudio;
     std::map<std::string, View> files;
+    std::unordered_map<std::string, AudioSlice> audioSlices;
 };
 }

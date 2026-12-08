@@ -20,9 +20,30 @@ public partial class MobileMinimapSystem : MobileSystem
 	private Rectangle frameBounds;
 	private Rectangle mobileOpening, importedOpening;
 
+	// Only the framed HUD map uses this selection. Fullscreen and overlay maps have their own transforms.
+	private static MinimapFrame NativeFrame => MobileJoystickConfig.Instance?.LargeMinimap == true
+		&& Main.MinimapFrameManagerInstance is { } manager ? ActiveFrameField?.GetValue(manager) as MinimapFrame : null;
+
+	internal static Point LogicalFrameSize {
+		get {
+			if (NativeFrame is not { } frame) return new(FrameWidth, FrameHeight);
+			Texture2D texture = FrameTexture(frame).Value;
+			return new(texture.Width, texture.Height);
+		}
+	}
+
 	// The standard mobile frames include transparent padding around the decorative rim.
 	internal static Rectangle VisibleFrame(Rectangle frame)
 	{
+		if (NativeFrame is { } native) {
+			var texture = FrameTexture(native).Value;
+			var system = MobileControlsSession.Get<MobileMinimapSystem>();
+			var visible = system.apertures.GetValue(texture, MeasureTexture).Visible;
+			float pixels = frame.Width / (float)texture.Width;
+			int left = (int)MathF.Round(visible.Left * pixels), top = (int)MathF.Round(visible.Top * pixels);
+			return new Rectangle(frame.X + left, frame.Y + top,
+				(int)MathF.Round(visible.Right * pixels) - left, (int)MathF.Round(visible.Bottom * pixels) - top);
+		}
 		if (Main.MinimapFrameManagerInstance?.ActiveSelectionKeyName is "Leaf" or "Sticks" or "StoneGold" or "TwigLeaf" or "Valkyrie") return frame;
 		int xInset = (int)MathF.Round(frame.Width * (6f / FrameWidth));
 		int yInset = (int)MathF.Round(frame.Height * (4f / FrameHeight));
@@ -66,6 +87,12 @@ public partial class MobileMinimapSystem : MobileSystem
 
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_frameTexture")]
 	private static extern ref Asset<Texture2D> FrameTexture(MinimapFrame frame);
+
+	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_frameOffset")]
+	private static extern ref Vector2 FrameOffset(MinimapFrame frame);
+
+	private static readonly System.Reflection.FieldInfo ZoomInButtonField = typeof(MinimapFrame).GetField("_zoomInButton",
+		System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
 	public override void Load()
 	{
@@ -162,6 +189,18 @@ public partial class MobileMinimapSystem : MobileSystem
 			MobileControlsSession.Logger.Warn("Mobile minimap draw scale hook unavailable; retaining the vanilla minimap.");
 			return;
 		}
+		// Match the terrain tile draw after the framed map's DrawTo call. Other map
+		// layers, including icons and the foreground frame, keep their own draws.
+		var terrain = new ILCursor(il);
+		if (terrain.TryGotoNext(MoveType.After, i => i.MatchCallvirt<MinimapFrameManager>("DrawTo"))
+			&& terrain.TryGotoNext(MoveType.After, i => i.MatchLdfld<Main>("mapTarget"))
+			&& terrain.TryGotoNext(i => i.MatchCallvirt<SpriteBatch>(nameof(SpriteBatch.Draw))
+				&& i.Operand is Mono.Cecil.MethodReference m && m.Parameters.Count == 9
+				&& m.Parameters[1].ParameterType.FullName == typeof(Vector2).FullName
+				&& m.Parameters[6].ParameterType.FullName == typeof(float).FullName)) {
+			terrain.Remove();
+			terrain.EmitDelegate<Action<SpriteBatch, Texture2D, Vector2, Rectangle?, Color, float, Vector2, float, SpriteEffects, float>>(DrawTerrainTile);
+		}
 		scaleCursor.EmitDelegate<Func<float, float>>(EffectiveMapScale);
 		cursor.EmitDelegate<Action>(ApplyViewport);
 		viewportHookApplied = true;
@@ -173,7 +212,7 @@ public partial class MobileMinimapSystem : MobileSystem
 			return;
 		}
 		Rectangle aperture = ActiveFrameField?.GetValue(Main.MinimapFrameManagerInstance) is MinimapFrame frame
-			? ViewportOpening(FrameTexture(frame).Value) : mobileOpening;
+			? SelectOpening(FrameTexture(frame).Value, MobileJoystickConfig.Instance.LargeMinimap) : mobileOpening;
 		Main.miniMapX = frameBounds.X + aperture.X;
 		Main.miniMapY = frameBounds.Y + aperture.Y;
 		Main.miniMapWidth = aperture.Width;
@@ -182,12 +221,14 @@ public partial class MobileMinimapSystem : MobileSystem
 
 	private float EffectiveMapScale(float vanilla)
 	{
+		activeBands = null;
 		if (!UseMobileMap) return vanilla;
 		Rectangle bounds = MobileJoystickLayout.GetMinimapBounds(MobileJoystickConfig.Instance,
 			PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 		MobileMenuSystem.RecordHudRegion(MobileInterfaceRegion.Minimap, bounds);
-		float pixelsPerUnit = bounds.Width / (float)FrameWidth;
-		frameBounds = new Rectangle((int)MathF.Round(bounds.X / pixelsPerUnit), (int)MathF.Round(bounds.Y / pixelsPerUnit), FrameWidth, FrameHeight);
+		Point size = LogicalFrameSize;
+		float pixelsPerUnit = bounds.Width / (float)size.X;
+		frameBounds = new Rectangle((int)MathF.Round(bounds.X / pixelsPerUnit), (int)MathF.Round(bounds.Y / pixelsPerUnit), size.X, size.Y);
 		(mobileOpening, importedOpening) = FrameOpenings(Main.MinimapFrameManagerInstance.ActiveSelectionKeyName);
 		return pixelsPerUnit / Main.UIScale;
 	}
@@ -208,13 +249,21 @@ public partial class MobileMinimapSystem : MobileSystem
 	private void DrawBackground(On_MinimapFrame.orig_DrawBackground orig, MinimapFrame frame, SpriteBatch batch)
 	{
 		if (!UseMobileMap) { orig(frame, batch); return; }
-		batch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(Main.miniMapX, Main.miniMapY, Main.miniMapWidth, Main.miniMapHeight), Color.Black * Main.mapMinimapAlpha);
+		var pixel = TextureAssets.MagicPixel.Value;
+		var color = Color.Black * Main.mapMinimapAlpha;
+		if (activeBands != null) {
+			foreach (var band in activeBands) {
+				batch.Draw(pixel, new Vector2(frameBounds.X + band.X, frameBounds.Y + band.Y), null, color, 0f, Vector2.Zero,
+					new Vector2((band.Z - band.X) / pixel.Width, (band.W - band.Y) / pixel.Height), SpriteEffects.None, 0f);
+			}
+		} else batch.Draw(pixel, new Rectangle(Main.miniMapX, Main.miniMapY, Main.miniMapWidth, Main.miniMapHeight), color);
 	}
 
 	private void DrawForeground(On_MinimapFrame.orig_DrawForeground orig, MinimapFrame frame, SpriteBatch batch)
 	{
 		if (!UseMobileMap) { orig(frame, batch); return; }
-		DrawMobileFrame(frame, batch);
+		if (NativeFrame != null) orig(frame, batch);
+		else DrawMobileFrame(frame, batch);
 		if (ShowZoomButtons) DrawZoomButtons(batch);
 	}
 
@@ -241,7 +290,11 @@ public partial class MobileMinimapSystem : MobileSystem
 	private void UpdateFrame(On_MinimapFrame.orig_Update orig, MinimapFrame self)
 	{
 		// The mobile minimap uses the HUD toolbar and touch gestures.
-		if (!UseMobileMap) {
+		if (!UseMobileMap) { orig(self); return; }
+		if (NativeFrame != null) {
+			// DrawTo derives the frame position from the viewport. Keep the old HUD
+			// anchor (and native button hitboxes) when the artwork's opening is inset.
+			self.MinimapPosition = frameBounds.Location.ToVector2() - FrameOffset(self);
 			orig(self);
 		}
 	}

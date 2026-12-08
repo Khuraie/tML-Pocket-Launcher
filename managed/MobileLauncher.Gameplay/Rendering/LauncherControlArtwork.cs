@@ -83,7 +83,7 @@ internal static class LauncherControlArtwork
 	{
 		if (control.Kind != MobileCustomControlKind.Button) return false;
 		if (action == MobileControlAction.ModKeybind) return !control.HideModKeybindLabel;
-		if (image || action is MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot
+		if (image || action is MobileControlAction.Dash or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot
 			|| LauncherControlBindings.WheelAction(control.Launcher?.String("keycode")) != null) return false;
 		var style = control.Launcher ?? control.Appearance;
 		if (style == null || style.GameArtwork) return action == MobileControlAction.KeyboardKey;
@@ -194,6 +194,7 @@ internal static class LauncherControlArtwork
 			case MobileControlAction.NextHotbarSlot:
 			case MobileControlAction.MouseMiddle:
 			case MobileControlAction.MouseLeftAndRight:
+			case MobileControlAction.Dash:
 				MobileControlArtwork.DrawActionIcon(batch, button.Action, center, radius * 1.35f, color);
 				break;
 			case MobileControlAction.QuickPotions:
@@ -280,8 +281,10 @@ internal static class LauncherControlArtwork
 		MobileLauncherControl data = button.Launcher;
 		var wheelAction = data.Type == "button" ? LauncherControlBindings.WheelAction(data.String("keycode")) : null;
 		bool mouseBinding = data.Type == "button" && data.String("keycode") is "ACTION_MouseMiddle" or "ACTION_MouseLeftAndRight" or "MOUSE_MIDDLE";
+		bool dashBinding = data.Type == "button" && data.String("keycode") == "ACTION_Dash";
 		bool held = MobileJoystickInput.LauncherHeld(button.Id)
-			|| mouseBinding && button.Action != MobileControlAction.LauncherControl && MobileJoystickInput.IsActionDown(button.Action);
+			|| (mouseBinding || button.Action is MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp)
+				&& button.Action != MobileControlAction.LauncherControl && MobileJoystickInput.IsActionDown(button.Action);
 		bool toggled = MobileJoystickInput.LauncherToggled(button.Id);
 		var gesture = MobileJoystickInput.LauncherState(button.Id);
 		Vector2 dimensions = button.Dimensions;
@@ -307,6 +310,8 @@ internal static class LauncherControlArtwork
 			if (!drawn || entry.Category == "surface")
 				MobileControlArtwork.DrawActionIcon(batch, wheelAction.Value, center, size * .675f, color);
 		}
+		else if (!custom && dashBinding)
+			MobileControlArtwork.DrawActionIcon(batch, MobileControlAction.Dash, center, Math.Min(dimensions.X, dimensions.Y) * .675f, color);
 		else if (!custom && mouseBinding) {
 			var action = data.String("keycode") == "ACTION_MouseLeftAndRight" ? MobileControlAction.MouseLeftAndRight : MobileControlAction.MouseMiddle;
 			MobileControlArtwork.DrawActionIcon(batch, action, center, Math.Min(dimensions.X, dimensions.Y) * .72f, color);
@@ -358,7 +363,7 @@ internal static class LauncherControlArtwork
 				}
 			}
 		}
-		string text = data.Type == "button" && !mouseBinding && !wheelAction.HasValue && !showLockedTarget ? data.String("name") : "";
+		string text = data.Type == "button" && !mouseBinding && !dashBinding && !wheelAction.HasValue && !showLockedTarget ? data.String("name") : "";
 		if (!hideLabel && !custom && !string.IsNullOrWhiteSpace(text))
 			Label(batch, text, center, dimensions * .8f, RalControlStyle.Paint(ColorValue(data.Data, "textColor", 0xFFFFFFFF), data.Number("textOpacity", .9f)) * (color.A / 255f));
 	}

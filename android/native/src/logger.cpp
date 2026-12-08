@@ -18,6 +18,8 @@ namespace {
 std::mutex game_log_mutex;
 std::string game_log_path;
 FILE* game_log = nullptr;
+FILE* render_device_log = nullptr;
+long render_device_bytes = 0;
 long game_log_bytes = 0;
 int64_t game_log_last_flush_ms = 0;
 SDL_LogOutputFunction previous_sdl_log = nullptr;
@@ -97,6 +99,22 @@ void redirect_stream(FILE* stream, int target, int priority) {
 void mobile_launcher::append_game_log(const char* source, const char* message) {
     std::lock_guard lock(game_log_mutex);
     if (!game_log || !message) return;
+    // Retain startup evidence across process-log rotations and abrupt exits.
+    if (render_device_log && render_device_bytes < 128 * 1024) {
+        static constexpr const char* markers[] = {
+            "FNA3D Driver:", "OpenGL Renderer:", "OpenGL Driver:", "D3D11 Adapter:",
+            "SDL_GPU selected driver:", "Vulkan Device:", "Vulkan Driver:", "Vulkan pipeline cache",
+            "Vulkan driverVersion:", "Driver   :", "Adding Content:", "[MobilePerfStats] state="
+        };
+        for (const char* marker : markers) {
+            if (std::strstr(message, marker)) {
+                // Preserve the entire cache message, including its hit/miss verb.
+                int size = fprintf(render_device_log, "%.2048s\n", message);
+                if (size > 0) render_device_bytes += size;
+                break;
+            }
+        }
+    }
     if (game_log_bytes >= 512 * 1024) {
         fclose(game_log);
         rename(game_log_path.c_str(), (game_log_path + ".1").c_str());
@@ -121,7 +139,7 @@ void mobile_launcher::append_game_log(const char* source, const char* message) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeStartGameLog(JNIEnv* env, jclass, jstring path) {
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeStartGameLog(JNIEnv* env, jclass, jstring path, jboolean diagnose) {
     const char* chars = env->GetStringUTFChars(path, nullptr);
     if (!chars) return JNI_FALSE;
     {
@@ -129,6 +147,16 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeStartGameLog(JNIEnv* en
         if (game_log) fclose(game_log);
         game_log_path = chars;
         game_log = fopen(chars, "ae");
+        if (render_device_log) fclose(render_device_log);
+        render_device_log = nullptr;
+        if (diagnose) {
+            const auto directory = game_log_path.substr(0, game_log_path.find_last_of('/') + 1);
+            render_device_log = fopen((directory + "render-device.log").c_str(), "ae");
+            if (render_device_log) {
+                setvbuf(render_device_log, nullptr, _IOLBF, 0);
+                render_device_bytes = ftell(render_device_log);
+            }
+        }
         // Keep completed records readable if the game exits without closing the stream.
         if (game_log) setvbuf(game_log, nullptr, _IOLBF, 0);
         game_log_bytes = game_log ? ftell(game_log) : 0;
@@ -142,6 +170,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeStartGameLog(JNIEnv* en
         SDL_GetLogOutputFunction(&previous_sdl_log, &previous_sdl_data);
         SDL_SetLogOutputFunction(log_sdl, nullptr);
     });
+    if (diagnose) SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_INFO);
     mobile_launcher::append_game_log("startup", "Game process logging started");
     return JNI_TRUE;
 }

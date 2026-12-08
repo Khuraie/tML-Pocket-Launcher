@@ -46,6 +46,7 @@ dotnet build (Join-Path $repoRoot 'external/tML-Pocket-Patches/MobileLauncher.Pa
     "-p:LauncherRoot=$repoRoot" "-p:DirectoryBuildPropsPath=$(Join-Path $repoRoot 'managed/Directory.Build.props')"
 if ($LASTEXITCODE -ne 0) { throw 'Built-in patches build failed' }
 Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/bin/Release/net10.0/MobileLauncher.Patches.dll') -Destination $assetRoot -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/bin/Release/net10.0/Pocket.Patches.Abstractions.dll') -Destination $assetRoot -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/LICENSE') -Destination (Join-Path $assetRoot 'RotatingartLauncher-LICENSE.txt') -Force
 $hashes = [ordered]@{}
 Get-ChildItem -LiteralPath $assetRoot -Recurse -File | ForEach-Object {

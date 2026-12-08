@@ -31,7 +31,7 @@ public sealed partial class MobileExternalUiSystem
 			Id = id; Api = api; View = view;
 			Transformed = InstallLegacyViewHooks(view.GetType(), api.BaseView);
 			CanScale = Transformed || canScale;
-			if (Transformed && api.ModName == "CheatSheet") shownPosition = CheatSheetShownPosition(view.GetType(), api);
+			if (Transformed) shownPosition = api.ShownPosition?.Invoke(view.GetType(), api);
 		}
 
 		internal bool TryTransform(out LegacyUiTransform transform)

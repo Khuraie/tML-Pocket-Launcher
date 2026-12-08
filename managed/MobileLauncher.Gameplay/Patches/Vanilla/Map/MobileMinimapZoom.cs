@@ -12,12 +12,17 @@ public partial class MobileMinimapSystem
 	private bool ShowZoomButtons => UseMobileMap && Main.mapEnabled && !Main.hideUI && Main.hasFocus
 		&& MobileJoystickInput.EnabledThisFrame && !MobileJoystickInput.ControlsHidden
 		&& !MobileMenuSystem.IsPauseMenuOpen && !MobileMenuSystem.EditingInterfaceLayout && !MobileMenuSystem.EditingCustomControls
-		&& !MobileChatSystem.IsOpen && (!MobileInventorySystem.Active || MobileInventorySystem.MinimapVisible);
+		&& !MobileChatSystem.IsOpen && (!MobileInventorySystem.Active || MobileInventorySystem.MinimapVisible)
+		&& (NativeFrame is not { } native || ZoomInButtonField?.GetValue(native) == null);
 
 	// In the same logical coordinates as the drawn frame. Leave room for each theme's corner ornament.
-	private static Rectangle ZoomHitBox(Rectangle opening, int index) => new(
-		opening.Right - (ZoomButtonCount - index) * ZoomHitSize,
-		Math.Min(FrameHeight - 5, opening.Bottom + 9) - ZoomHitSize, ZoomHitSize, ZoomHitSize);
+	private static Rectangle ZoomHitBox(int index)
+	{
+		var openings = FrameOpenings(Main.MinimapFrameManagerInstance.ActiveSelectionKeyName);
+		Rectangle opening = NativeFrame != null ? openings.imported : openings.mobile;
+		return new(opening.Right - (ZoomButtonCount - index) * ZoomHitSize,
+			Math.Min(LogicalFrameSize.Y - 5, opening.Bottom + 9) - ZoomHitSize, ZoomHitSize, ZoomHitSize);
+	}
 
 	internal static int ZoomButtonAt(Vector2 point)
 	{
@@ -25,12 +30,11 @@ public partial class MobileMinimapSystem
 		if (!system.ShowZoomButtons) return -1;
 		Rectangle frame = TouchBounds();
 		if (!frame.Contains(point.ToPoint()) || frame.Width <= 0) return -1;
-		float pixels = frame.Width / (float)FrameWidth;
+		float pixels = frame.Width / (float)LogicalFrameSize.X;
 		Point local = new((int)MathF.Floor(point.X / pixels - MathF.Round(frame.X / pixels)),
 			(int)MathF.Floor(point.Y / pixels - MathF.Round(frame.Y / pixels)));
-		var (opening, _) = FrameOpenings(Main.MinimapFrameManagerInstance.ActiveSelectionKeyName);
 		for (int i = 0; i < ZoomButtonCount; i++)
-			if (ZoomHitBox(opening, i).Contains(local)) return i;
+			if (ZoomHitBox(i).Contains(local)) return i;
 		return -1;
 	}
 
@@ -48,7 +52,7 @@ public partial class MobileMinimapSystem
 	{
 		var pixel = TextureAssets.MagicPixel.Value;
 		for (int i = 0; i < ZoomButtonCount; i++) {
-			Rectangle button = ZoomHitBox(mobileOpening, i);
+			Rectangle button = ZoomHitBox(i);
 			button.Offset(frameBounds.X, frameBounds.Y);
 			button.Inflate(-3, -4);
 			batch.Draw(pixel, button, new Color(38, 31, 36));

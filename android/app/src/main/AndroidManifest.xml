@@ -99,23 +99,6 @@
                 android:name="SDL_HINT_ORIENTATIONS"
                 android:value="LandscapeLeft LandscapeRight" />
         </activity>
-        <activity
-            android:name="app.com.tmlpocket.feature.game.Sdl2GameActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:exported="false"
-            android:hardwareAccelerated="true"
-            android:process=":game"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.MobileLauncher.Game"
-            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing">
-            <meta-data
-                android:name="SDL_ORIENTATION"
-                android:value="Landscape" />
-            <meta-data
-                android:name="SDL_HINT_ORIENTATIONS"
-                android:value="LandscapeLeft LandscapeRight" />
-        </activity>
 
         <activity
             android:name="app.com.tmlpocket.feature.launcher.ui.MainActivity"

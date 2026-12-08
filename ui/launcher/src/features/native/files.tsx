@@ -59,7 +59,7 @@ const labels: Record<FileKind, string> = {
   tml: 'tModLoader · ZIP',
   mod: '游戏模组',
   texture: '材质包 · ZIP',
-  patch: '补丁 · JSON',
+  patch: '补丁 · JSON / CS / TMLPATCH',
   pack: '模组包 · JSON',
   image: '背景 · PNG / JPG / WebP',
   export: '导出模组包 · JSON',

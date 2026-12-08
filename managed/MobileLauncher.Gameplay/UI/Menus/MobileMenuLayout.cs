@@ -60,6 +60,7 @@ internal readonly struct MobileMenuLayout
 	public Rectangle Tab(int index) => At(20 + index * 62, 24, 62, 46);
 	public Rectangle Viewport => At(12, 84, 512, 326);
 	public Rectangle Row(int index, float scroll) => At(12, 84 + index * 52 - scroll, 502, 46);
+	public Rectangle CursorAdjustmentRow(int index) => At(12, 170 + index * 48, 502, 44);
 	public Rectangle Back => At(12, 426, 174, 42);
 	public Rectangle PauseButton(int index) => At(12, 12 + index * 60, 312, 54);
 }

@@ -4,6 +4,9 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <chrono>
+#include <mutex>
 #include <array>
 #include <cerrno>
 #include <climits>
@@ -12,6 +15,8 @@
 #include <cstring>
 
 #include "logger.hpp"
+
+using namespace mobile_launcher;
 
 namespace {
 
@@ -32,7 +37,7 @@ bool read_core_scores(const cpu_set_t& allowed, const char* attribute, std::arra
 
 }
 
-void mobile_launcher::configure_game_thread_scheduling() {
+static void apply_profile() {
     const char* profile = std::getenv("TML_PERFORMANCE_PROFILE");
     const char* legacy_mode = std::getenv("TML_CPU_SCHEDULING");
     const bool pin_performance =
@@ -89,4 +94,94 @@ void mobile_launcher::configure_game_thread_scheduling() {
         return;
     }
     __android_log_print(ANDROID_LOG_INFO, "tMLPocketCoreClr", "CPU scheduling: game thread %d restricted to %d performance cores", gettid(), count);
+}
+
+namespace {
+using Clock = std::chrono::steady_clock;
+std::mutex scheduling_lock;
+pid_t game_tid = 0;
+cpu_set_t baseline{}, economical{};
+int target_fps = 0;
+bool parked = false;
+bool paused = false;
+Clock::time_point steady_since{}, last_sample{}, retry_after{};
+
+bool apply_mask(const cpu_set_t& mask) {
+    if (sched_setaffinity(game_tid, sizeof(mask), &mask) == 0) return true;
+    __android_log_print(ANDROID_LOG_WARN, "tMLPocketCoreClr", "CPU affinity unavailable: %s", strerror(errno));
+    return false;
+}
+
+void restore_baseline() {
+    if (parked && apply_mask(baseline)) {
+        parked = false;
+        log_info("Steady FPS: restored game cores");
+    }
+    steady_since = {};
+}
+}
+
+void mobile_launcher::configure_game_thread_scheduling() {
+    std::lock_guard guard(scheduling_lock);
+    if (game_tid == gettid()) return;
+    game_tid = gettid();
+    cpu_set_t allowed{};
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) return;
+    cpu_set_t candidates = allowed;
+    const char* selection = std::getenv("TML_GAME_CORES");
+    if (!selection || std::strcmp(selection, "profile") == 0) {
+        apply_profile();
+    } else if (std::strcmp(selection, "system") != 0) {
+        cpu_set_t requested{};
+        while (*selection) {
+            char* end;
+            long id = std::strtol(selection, &end, 10);
+            if (end == selection || (*end && *end != ',')) return;
+            if (id >= 0 && id < CPU_SETSIZE && CPU_ISSET(id, &allowed)) CPU_SET(id, &requested);
+            selection = *end ? end + 1 : end;
+        }
+        if (CPU_COUNT(&requested) && apply_mask(requested)) {
+            candidates = requested;
+            log_info("Applied custom game-thread CPU affinity");
+        } else log_warn("Selected cores unavailable; using system scheduling");
+    }
+    const char* steady = std::getenv("TML_STEADY_CORES");
+    const char* cap = std::getenv("TML_GAME_FRAME_RATE_CAP");
+    if (!steady || std::strcmp(steady, "1") != 0 || !cap) return;
+    if (sched_getaffinity(0, sizeof(baseline), &baseline) != 0) return;
+    std::array<int, CPU_SETSIZE> scores{};
+    if (!read_core_scores(candidates, "cpu_capacity", scores) &&
+        !read_core_scores(candidates, "cpufreq/cpuinfo_max_freq", scores)) return;
+    int fastest = *std::max_element(scores.begin(), scores.end());
+    CPU_ZERO(&economical);
+    for (int i = 0; i < CPU_SETSIZE; ++i)
+        if (CPU_ISSET(i, &candidates) && scores[i] < fastest) CPU_SET(i, &economical);
+    if (CPU_COUNT(&economical) && !CPU_EQUAL(&baseline, &economical))
+        target_fps = std::atoi(cap);
+}
+
+void mobile_launcher::sample_game_frame_rate(int fps) {
+    std::lock_guard guard(scheduling_lock);
+    if (target_fps <= 0 || paused || gettid() != game_tid) return;
+    const auto now = Clock::now();
+    if (now - last_sample > std::chrono::seconds(3)) restore_baseline();
+    last_sample = now;
+    if (fps * 100 < target_fps * 95) {
+        restore_baseline();
+        retry_after = now + std::chrono::seconds(20);
+    } else if (!parked && now >= retry_after && fps * 100 >= target_fps * 98) {
+        if (steady_since == Clock::time_point{}) steady_since = now;
+        if (now - steady_since >= std::chrono::seconds(8)) {
+            parked = apply_mask(economical);
+            if (parked) log_info("Steady FPS: using lower-frequency game cores");
+            else retry_after = now + std::chrono::seconds(20);
+            steady_since = {};
+        }
+    } else steady_since = {};
+}
+
+void mobile_launcher::pause_game_scheduling(bool pause) {
+    std::lock_guard guard(scheduling_lock);
+    paused = pause;
+    if (pause) restore_baseline();
 }

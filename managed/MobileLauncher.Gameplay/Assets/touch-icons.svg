@@ -368,6 +368,16 @@
       <path d="M12 10H20V12H12Z" fill="#b9d5eb" />
       <path d="M14 25H18V22H21V19H24V16H18V13H14V16H8V19H11V22H14Z" fill="#ffd367" />
     </g>
+    <g id="dash-right" data-sprites="MobileControls/DashGlyph">
+      <path d="M1 7H13L22 16L13 25H1L10 16ZM13 5H21L32 16L21 27H13L24 16Z" fill="#252136" />
+      <path d="M5 9H12L19 16L12 23H5L12 16ZM17 7H20L29 16L20 25H17L26 16Z" fill="#b9d5eb" />
+      <path d="M5 9H12L19 16H12ZM17 7H20L29 16H26Z" fill="#e0fff6" />
+    </g>
+    <g id="dash-left" data-sprites="MobileControls/DashGlyphLeft">
+      <path d="M31 7H19L10 16L19 25H31L22 16ZM19 5H11L0 16L11 27H19L8 16Z" fill="#252136" />
+      <path d="M27 9H20L13 16L20 23H27L20 16ZM15 7H12L3 16L12 25H15L6 16Z" fill="#b9d5eb" />
+      <path d="M27 9H20L13 16H20ZM15 7H12L3 16H6Z" fill="#e0fff6" />
+    </g>
     <g id="mouse-middle" data-sprites="MobileControls/MouseMiddleGlyph">
       <path d="M12 2H20V4H23V6H25V9H27V23H25V27H22V29H10V27H7V23H5V9H7V6H9V4H12Z" fill="#252136" />
       <path d="M12 4H20V6H23V9H25V22H23V25H21V27H11V25H9V22H7V9H9V6H12Z" fill="#b9d5eb" />

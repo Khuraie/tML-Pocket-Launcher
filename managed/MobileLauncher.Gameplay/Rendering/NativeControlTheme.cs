@@ -20,6 +20,11 @@ internal static class NativeControlTheme
 	{
 		foreach (Texture2D texture in geometry.Values) texture.Dispose();
 		geometry.Clear();
+		for (int i = 0; i < cursorMasks.Length; i++) {
+			cursorMasks[i].Face?.Dispose();
+			cursorMasks[i].Edge?.Dispose();
+			cursorMasks[i] = default;
+		}
 		for (int i = 0; i < outlineCache.Length; i++) {
 			outlineCache[i]?.Dispose();
 			outlineCache[i] = null;
@@ -119,10 +124,102 @@ internal static class NativeControlTheme
 		DrawMask(batch, name, center, size, color.MultiplyRGB(Foreground));
 	}
 
-	internal static void Reticle(SpriteBatch batch, Vector2 center, float size, Color color)
+	// Multiples of 7 and 16 keep both the vanilla ring cells and centered plus stroke pixel-aligned.
+	private const int CursorFaceWidth = 112;
+	private const int CursorBorderWidth = 3;
+
+	private enum CursorMask { Cross, Ring, Diagonal, RingWithTicks }
+	private static readonly (Texture2D Face, Texture2D Edge, int Thickness)[] cursorMasks = new (Texture2D, Texture2D, int)[4];
+
+	internal static void DrawCursorShape(SpriteBatch batch, Vector2 center, float diameter, bool ring, MobileCursorStyle style, Color fill, Color border)
 	{
-		if (!DefaultControlTextures.TryDrawDefault(batch, "AimReticle", center, size, color))
-			Outline(batch, center, size * .5f, Math.Max(1f, size * .07f), color);
+		CursorMask mask = style switch {
+			MobileCursorStyle.TickedRing => CursorMask.RingWithTicks,
+			MobileCursorStyle.DottedDiagonalCross => CursorMask.Diagonal,
+			_ => ring ? CursorMask.Ring : CursorMask.Cross
+		};
+		DrawCursorMask(batch, center, diameter, mask, fill, border);
+	}
+
+	private static void DrawCursorMask(SpriteBatch batch, Vector2 center, float diameter, CursorMask mask, Color fill, Color border)
+	{
+		int thickness = MobileJoystickConfig.Instance?.CursorThickness ?? MobileJoystickConfig.DefaultCursorThickness;
+		ref var cached = ref cursorMasks[(int)mask];
+		if (cached.Face == null || cached.Thickness != thickness) {
+			float stroke = thickness / 50f; // A slider value of 50 matches the original artwork.
+			int size = CursorFaceWidth + 2 * CursorBorderWidth;
+			var facePixels = new Color[size * size];
+			var edgePixels = new Color[size * size];
+			for (int y = 0; y < CursorFaceWidth; y++) {
+				for (int x = 0; x < CursorFaceWidth; x++) {
+					if (!CursorPixel(x, y, mask, stroke)) continue;
+					int index = (y + CursorBorderWidth) * size + x + CursorBorderWidth;
+					facePixels[index] = Color.White;
+					for (int dy = -CursorBorderWidth; dy <= CursorBorderWidth; dy++)
+						for (int dx = -CursorBorderWidth; dx <= CursorBorderWidth; dx++)
+							edgePixels[index + dy * size + dx] = Color.White;
+				}
+			}
+			// Disjoint masks keep a translucent border from showing through the face.
+			for (int i = 0; i < facePixels.Length; i++)
+				if (facePixels[i].A != 0) edgePixels[i] = Color.Transparent;
+			cached.Face ??= new Texture2D(batch.GraphicsDevice, size, size);
+			cached.Edge ??= new Texture2D(batch.GraphicsDevice, size, size);
+			cached.Face.SetData(facePixels);
+			cached.Edge.SetData(edgePixels);
+			cached.Thickness = thickness;
+		}
+		Vector2 origin = cached.Face.Size() * .5f;
+		float scale = diameter / cached.Face.Width;
+		if (border.A != 0) batch.Draw(cached.Edge, center, null, border, 0f, origin, scale, SpriteEffects.None, 0f);
+		batch.Draw(cached.Face, center, null, fill, 0f, origin, scale, SpriteEffects.None, 0f);
+	}
+
+	private static bool CursorPixel(int x, int y, CursorMask mask, float stroke)
+	{
+		float dx = MathF.Abs(x + .5f - CursorFaceWidth / 2f);
+		float dy = MathF.Abs(y + .5f - CursorFaceWidth / 2f);
+		if (mask == CursorMask.Cross)
+			return MathF.Min(dx, dy) <= MathF.Max(.5f, CursorFaceWidth / 16f * stroke);
+		if (mask == CursorMask.Ring) {
+			// Keep the original seven-cell stepped silhouette and vary its inner contour.
+			const float cell = CursorFaceWidth / 7f;
+			float major = MathF.Max(dx, dy) / cell, minor = MathF.Min(dx, dy) / cell;
+			if (minor >= 1.5f && major >= 2.5f) return false;
+			float inset = MathF.Max(1f / cell, stroke);
+			bool insideInset = major < 3.5f - inset && minor < 1.5f - inset || major < 2.5f - inset;
+			float extra = MathF.Max(0f, inset - 1f);
+			bool insideCenter = major < 2.5f - extra && minor < 1.5f - extra;
+			return !insideInset && !insideCenter;
+		}
+
+		float u = MathF.Abs((x + .5f) / CursorFaceWidth - .5f);
+		float v = MathF.Abs((y + .5f) / CursorFaceWidth - .5f);
+		if (mask == CursorMask.Diagonal) {
+			// Rotate back into the reference drawing's arm coordinates (12..31, round caps of radius 2).
+			const float cos45 = .70710678f;
+			const float width = 2f * (31f * cos45 + 2f);
+			u *= width;
+			v *= width;
+			float along = (u + v) * cos45;
+			float capRadius = MathF.Max(.5f, 2f * stroke);
+			// Move the outer cap center so the tip stays at the same extent.
+			float tip = 31f + (2f - capRadius) / cos45;
+			float beyondCap = along - Math.Clamp(along, 12f, tip);
+			float across = (u - v) * cos45;
+			float dotRadius = MathF.Max(.5f, 3.8f * stroke);
+			return beyondCap * beyondCap + across * across <= capRadius * capRadius || u * u + v * v <= dotRadius * dotRadius;
+		}
+
+		// The 13 artwork spans -120..120. Its four square-ended ticks cross the ring.
+		u *= 240f;
+		v *= 240f;
+		float radiusSquared = u * u + v * v;
+		float halfStroke = MathF.Max(1.6f, 10f * stroke);
+		float innerRadius = 90f - halfStroke, outerRadius = 90f + halfStroke;
+		return radiusSquared <= halfStroke * halfStroke
+			|| radiusSquared >= innerRadius * innerRadius && radiusSquared <= outerRadius * outerRadius
+			|| MathF.Min(u, v) <= halfStroke && MathF.Max(u, v) >= 59f;
 	}
 
 	internal static string RadialCenterTexture => "PhoneTealCircle";

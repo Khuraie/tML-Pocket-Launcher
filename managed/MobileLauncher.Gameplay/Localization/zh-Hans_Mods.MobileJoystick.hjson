@@ -651,6 +651,7 @@ UI: {
 	MouseRightClick: 右键
 	MouseMiddleClick: 鼠标中键
 	MouseLeftAndRightClick: 鼠标左右键同按
+	Dash: 冲刺
 	MouseAimOnly: 仅瞄准
 	AimDistance: 瞄准距离
 	AimMode: 瞄准模式
@@ -722,8 +723,13 @@ UI: {
 	Crimson: 猩红
 	CrossPlatform: 跨平台：
 	CrosshairSize: 十字准心大小
+	CursorStyle: 光标样式
+	CursorStyleVanilla: 原版
+	CursorStyleDottedDiagonalCross: 2号 带点斜十字
+	CursorStyleBreathingRing: 13号 呼吸圆环
 	CursorAndBorderColors: 光标和边框颜色
 	CursorColors: 光标颜色
+	CursorPreview: 光标预览
 	CursorHue: 光标色相
 	CursorLightness: 光标亮度
 	CursorOpacity: 光标不透明度
@@ -903,6 +909,7 @@ UI: {
 	Mediumcore: 中核
 	Menu: 菜单
 	MinimapScale: 小地图比例
+	MinimapSize: 小地图大小
 	MobileCrossPlatformSessionsAreUnavailableInTModLoader: 当前 tModLoader 不支持手机版跨平台会话。
 	Mod: 模组
 	ModConfiguration: 模组配置
@@ -915,6 +922,8 @@ UI: {
 	ShowLayoutToolbar: 展开工具栏
 	CalamityDifficulty: 灾厄 · 难度切换
 	CalamityFlightBar: 灾厄 · 剩余飞行
+	CalamitySummon: 灾厄 · 星流巨械召唤
+	CalamityEnchant: 灾厄 · 女巫注炼
 	ModdedEquipmentExtensionsAreUnavailable: 模组装备扩展暂不可用
 	MouseTouchSimulation: 鼠标模拟触摸
 	SingleTapLeftClick: 单指点按映射为左键
@@ -1041,6 +1050,8 @@ UI: {
 	ModUiNotLoaded: 未加载
 	ImproveGamePlayerStatsWindow: 属性面板控制器
 	ImproveGamePlayerStatsToggle: 四叶草（属性面板开关）
+	FargoStatSign: 木牌图像
+	FargoStatSignHighlight: 木牌高亮点击框
 	NoEditableModUi: 没有可编辑的模组 UI
 	NoCompatibleModUI: 无兼容的模组 UI
 	NoMatchingRecipes: 暂无可制作物品
@@ -1083,6 +1094,7 @@ UI: {
 	ResolutionClickToCycle: 分辨率（点击切换）
 	Restock: 补充物品
 	Resume: 回到游戏
+	CursorThickness: 光标粗细
 	ReticleSize: 光圈大小
 	ReverseArmorSetKey: 反转套装效果按键
 	Ruler: 标尺

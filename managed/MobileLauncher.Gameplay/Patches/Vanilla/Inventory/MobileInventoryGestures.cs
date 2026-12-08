@@ -312,13 +312,69 @@ public partial class MobileInventorySystem
 		splitAmount = Math.Clamp(splitStack / 2, 1, splitStack - 1);
 	}
 
+	private bool selectedItemRightHeld;
+	private InventoryGestureSlot? pendingRightSlot;
+	private Item pendingRightItem;
+	private Vector2? selectedRightPointer;
+	internal static bool SelectedItemRightHeld => Enabled && Instance.selectedItemRightHeld;
+	internal static Vector2? SelectedRightPointer => Active ? Instance.selectedRightPointer : null;
+
+	private void ClearOtherSlotSelections()
+	{
+		selectedEquipment = selectedContainerSlot = null;
+		selectedEquipmentItem = selectedContainerItem = null;
+		selectedShopSlot = -1;
+		ClearSelectedMagicItem();
+	}
+
+	private InventoryGestureSlot? SelectedNativeSlot()
+	{
+		if (MobileShop && Main.npcShop < Main.instance.shop.Length && selectedShopNpc == Main.LocalPlayer.talkNPC
+			&& selectedShopStock != null && ReferenceEquals(Main.instance.shop[Main.npcShop]?.item, selectedShopStock)
+			&& (uint)selectedShopSlot < selectedShopStock.Length && !selectedShopStock[selectedShopSlot].IsAir)
+			return new(selectedShopStock, ItemSlot.Context.ShopItem, selectedShopSlot, layout.ShopSlot(selectedShopSlot), false);
+		if (ContainerSelectionValid) return selectedContainerSlot;
+		if (rightPage == 1 && !MobileShop && !Main.InReforgeMenu && display.Owner == null && selectedEquipment.HasValue)
+			foreach (var slot in gestureSlots)
+				if (IsSelectedEquipment(slot) && !slot.Item.IsAir) return slot;
+		if (leftPage == 0 && (uint)selectedSlot < 50)
+			return new(Main.LocalPlayer.inventory, ItemSlot.Context.InventoryItem, selectedSlot, layout.Inventory(selectedSlot), false);
+		return null;
+	}
+
 	private void RightClickSelectedItem()
 	{
-		if (!Active || leftPage != 0 || (uint)selectedSlot >= 50 || touchId >= 0 || dragSource.HasValue || splitSource.HasValue
-			|| inventoryToolsOpen || infoPanelOpen || craftingCategoryOpen || !Main.mouseItem.IsAir) return;
-		Player player = Main.LocalPlayer;
-		if (ItemLoader.CanRightClick(player.inventory[selectedSlot]))
-			MobileJoystickInput.UseRightClickItem(player, selectedSlot);
+		if (!Active) return;
+		// Let Magic Storage handle its own right press, including single-item withdrawal and network sync.
+		bool magic = ResolveSelectedMagicItem(false, out Rectangle bounds) != null;
+		InventoryGestureSlot? target = magic ? null : SelectedNativeSlot();
+		if (!magic && !target.HasValue) return;
+		selectedItemRightHeld = true;
+		if (touchId >= 0 || dragSource.HasValue || splitSource.HasValue || inventoryToolsOpen || infoPanelOpen
+			|| craftingCategoryOpen || magicDragFinger >= 0 || magicScrollFinger >= 0 || magicDragPendingDrop) return;
+		if (magic) {
+			selectedRightPointer = bounds.Center.ToVector2();
+			return;
+		}
+		var slot = target.Value;
+		if (slot.Locked || slot.Item.IsAir && Main.mouseItem.IsAir) return;
+		if (itemDetailsSource is { } source && source.SameSlot(slot) && ReferenceEquals(source.Item, itemDetailsItem)) {
+			// Mod tooltip hooks can read Mouse.GetState even for items without a CanRightClick action.
+			selectedRightPointer = slot.Bounds.Center.ToVector2();
+			if (Main.mouseItem.IsAir && slot.Item.ModItem != null && !ItemLoader.CanRightClick(slot.Item) && slot.Item.maxStack == 1) return;
+		}
+		pendingRightSlot = slot;
+		pendingRightItem = slot.Item;
+	}
+
+	internal static void DispatchSelectedItemRightClick()
+	{
+		var bag = Instance;
+		if (bag.pendingRightSlot is not { } pending) return;
+		bag.pendingRightSlot = null;
+		if (!Active || bag.SelectedNativeSlot() is not { } current || !current.SameSlot(pending)
+			|| current.Context != pending.Context || current.Locked || !ReferenceEquals(current.Item, bag.pendingRightItem)) return;
+		MobileMouseButtons.RightClickInventorySlot(current.Items, current.Context, current.Index, current.Bounds.Center.ToVector2());
 	}
 
 	private static Rectangle ActionInset(Rectangle bounds, int x, int y, int w, int h) => new(
@@ -341,7 +397,7 @@ public partial class MobileInventorySystem
 		MobileItemDrawing.DrawSlot(Main.spriteBatch, ref item, 14, icon.TopLeft());
 		Text(rightClick ? T("OpenUse") : equip ? T("Equip") : T("Use"), ActionInset(r, 0, 42, 62, 20), rightClick ? .65f : .8f);
 		if (item.IsAir || !Click(r)) return;
-		if (rightClick) { MobileJoystickInput.UseRightClickItem(Main.LocalPlayer, selectedSlot); Recipe.FindRecipes(); }
+		if (rightClick) MobileMouseButtons.RightClickInventoryItem(Main.LocalPlayer, selectedSlot);
 		else if (equip) { ItemSlot.SwapEquip(Main.LocalPlayer.inventory, 0, selectedSlot); Recipe.FindRecipes(); }
 		else { Main.LocalPlayer.selectedItem = selectedSlot; pendingSelectedUse = true; }
 	}
@@ -405,23 +461,11 @@ public partial class MobileInventorySystem
         }
 
 		if (dragging && !(splitSource.HasValue && SplitPanel.Contains(dropPoint))) {
-			var source = dragSource.Value;
-			if (MobileCalamityUiSystem.TryUseMachineSlot(dropPosition, source.Item, dragAmount,
-				!source.Locked && ReferenceEquals(source.Items, Main.LocalPlayer.inventory))) {
-				dragSource = splitSource = null;
+			foreach (var target in dropAdapters) {
+				if (!target.Handle(dropPosition)) continue;
+				dragSource = null;
+				if (target.ClearSplit) splitSource = null;
 				dragging = false;
-				CloseRecipeDetails();
-				return;
-			}
-			if (TryTransferToBigBag(dropPosition) || TryTransferToMagicStorage(dropPosition)) {
-				dragSource = splitSource = null;
-				dragging = false;
-				CloseRecipeDetails();
-				return;
-			}
-			if (MobileExternalUiSystem.TryImproveSearch(dropPosition, source.Item)
-				|| MobileExternalUiSystem.TryQueryItem(dropPosition, source.Item)) {
-				dragSource = null; dragging = false;
 				CloseRecipeDetails();
 				return;
 			}

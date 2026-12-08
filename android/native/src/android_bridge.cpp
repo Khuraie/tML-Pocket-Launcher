@@ -1,5 +1,7 @@
 #include "android_bridge.hpp"
 #include "cpu_scheduling.hpp"
+#include "logger.hpp"
+#include <cstdlib>
 
 #include <algorithm>
 #include <atomic>
@@ -315,6 +317,29 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
     mobile_launcher::swappy_reset_for_activity();
 }
 
+#if defined(__aarch64__)
+extern "C" bool gpu_clock_pin_set(bool on);
+namespace {
+std::mutex gpu_clock_mutex;
+bool gpu_clock_enabled = false;
+bool gpu_clock_paused = false;
+bool gpu_clock_hot = false;
+bool gpu_clock_active = false;
+
+void sync_gpu_clock() { // caller holds gpu_clock_mutex
+    const bool wanted = gpu_clock_enabled && !gpu_clock_paused && !gpu_clock_hot;
+    if (wanted == gpu_clock_active) return;
+    if (gpu_clock_pin_set(wanted)) {
+        gpu_clock_active = wanted;
+        mobile_launcher::log_info(wanted ? "Adreno GPU high clock requested" : "Adreno GPU clock released");
+    } else {
+        gpu_clock_enabled = false;
+        mobile_launcher::log_warn("Adreno GPU clock constraint unavailable; using system governor");
+    }
+}
+}
+#endif
+
 extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeClearBridgeActivity(
     JNIEnv* env,
@@ -338,6 +363,14 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeClearBridgeActivity(
         g_world_editor_available.store(false);
         g_title_editor_available.store(false);
     }
+#if defined(__aarch64__)
+    {
+        std::lock_guard guard(gpu_clock_mutex);
+        gpu_clock_enabled = false;
+        sync_gpu_clock();
+    }
+#endif
+    mobile_launcher::pause_game_scheduling(true);
     mobile_launcher::adpf_shutdown();
     mobile_launcher::swappy_shutdown();
 }
@@ -347,6 +380,14 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeSetAdpfPaused(
     JNIEnv*,
     jclass,
     jboolean paused) {
+    mobile_launcher::pause_game_scheduling(paused == JNI_TRUE);
+#if defined(__aarch64__)
+    {
+        std::lock_guard guard(gpu_clock_mutex);
+        gpu_clock_paused = paused == JNI_TRUE;
+        sync_gpu_clock();
+    }
+#endif
     mobile_launcher::adpf_set_paused(paused == JNI_TRUE);
     if (paused == JNI_FALSE) {
         mobile_launcher::swappy_request_reset();
@@ -359,6 +400,13 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeUpdateThermalState(
     jclass,
     jint pressure_level,
     jfloat headroom) {
+#if defined(__aarch64__)
+    {
+        std::lock_guard guard(gpu_clock_mutex);
+        gpu_clock_hot = pressure_level >= mobile_launcher::kThermalPressureThrottling;
+        sync_gpu_clock();
+    }
+#endif
     mobile_launcher::adpf_update_thermal_state(
         static_cast<std::int32_t>(pressure_level),
         static_cast<float>(headroom));
@@ -550,6 +598,7 @@ extern "C" int tml_pocket_bridge_set_discord_presence(
 }
 
 extern "C" void tml_pocket_bridge_report_frame_rate(int fps) {
+    mobile_launcher::sample_game_frame_rate(fps);
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return;
     jvalue arguments[1]{};
@@ -645,6 +694,14 @@ extern "C" int tml_pocket_bridge_recent_process_pss_kib() {
 extern "C" int tml_pocket_bridge_hide_startup_status() {
     // Called synchronously by the game loop after its first presented frame.
     mobile_launcher::configure_game_thread_scheduling();
+#if defined(__aarch64__)
+    {
+        std::lock_guard guard(gpu_clock_mutex);
+        const char* setting = std::getenv("TML_GPU_HIGH_CLOCK");
+        gpu_clock_enabled = setting && std::strcmp(setting, "1") == 0;
+        sync_gpu_clock();
+    }
+#endif
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return -1;
     const int result = call_int(env, &BridgeMethods::hide_startup_status, "hideStartupStatus", "()I", nullptr);

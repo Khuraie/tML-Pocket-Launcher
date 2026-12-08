@@ -124,7 +124,8 @@ internal static class MobileControlArtwork
 	internal static string GetButtonBackground(MobileControlAction action) => action switch {
 		MobileControlAction.Jump or MobileControlAction.AimModeToggle or MobileControlAction.TargetLockToggle
 			or MobileControlAction.SmartCursor or MobileControlAction.ToggleGameControls or MobileControlAction.PerformanceDisplay or MobileControlAction.ShowKeyboard
-			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight => "PhoneTealCircle",
+			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight
+			or MobileControlAction.Dash => "PhoneTealCircle",
 		MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount => "PhoneGreenCircle",
 		MobileControlAction.Interact or MobileControlAction.UseItem or MobileControlAction.Heal
 			or MobileControlAction.Mana or MobileControlAction.Buff or MobileControlAction.Unbound
@@ -151,6 +152,8 @@ internal static class MobileControlArtwork
 		MobileControlAction.NextHotbarSlot => "MouseWheelDownGlyph",
 		MobileControlAction.MouseMiddle => "MouseMiddleGlyph",
 		MobileControlAction.MouseLeftAndRight => "MouseLeftAndRightGlyph",
+		MobileControlAction.Dash => !Main.gameMenu && Main.myPlayer >= 0 && Main.myPlayer < Main.maxPlayers
+			&& Main.LocalPlayer.direction < 0 ? "DashGlyphLeft" : "DashGlyph",
 		MobileControlAction.AutoSelect => "PhoneAutoSelectGlyph",
 		MobileControlAction.CycleUseProfile => "PhoneUseProfileGlyph",
 		MobileControlAction.Unbound => "PhoneUnboundGlyph",
@@ -170,6 +173,15 @@ internal static class MobileControlArtwork
 
 	internal static bool DrawActionIcon(SpriteBatch batch, MobileControlAction action, Vector2 center, float size, Color color)
 	{
+		if (action is MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp) {
+			var pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
+			int span = Math.Max(3, (int)MathF.Round(size * .68f));
+			int stroke = Math.Max(1, span / 5);
+			batch.Draw(pixel, new Rectangle((int)center.X - span / 2, (int)center.Y - stroke / 2, span, stroke), color);
+			if (action == MobileControlAction.MapAlphaUp)
+				batch.Draw(pixel, new Rectangle((int)center.X - stroke / 2, (int)center.Y - span / 2, stroke, span), color);
+			return true;
+		}
 		Item item = GetActionItem(action);
 		if (item is { IsAir: false }) {
 			MobileJoystickSystem.DrawButtonItemIcon(batch, item, center, size, color);

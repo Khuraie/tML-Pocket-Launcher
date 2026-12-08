@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { PatchEditor } from './patch-editor';
 import { Badge, Button, EmptyState, Icon, Switch, WorkspaceTabs } from '../../components/ui';
 import { useTranslation } from '../../i18n';
 import { useWorkspaceActions, tools } from '../home';
@@ -158,17 +160,40 @@ export function NativePatchesPage() {
   const run = (method: string, params: object) =>
     void nativeRequest(method, params).catch((error: Error) => notify(t(error.message)));
   const patches = nativeState?.patches || [];
-  const required = patches.filter((patch) => patch.required);
-  const optional = patches.filter((patch) => !patch.required);
+  const game = patches.filter((patch) => patch.scope !== 'mod');
+  const mod = patches.filter((patch) => patch.scope === 'mod');
+  const previews = new Map(mod.filter((patch) => patch.builtin && patch.workshopPreview)
+    .map((patch) => [patch.targetMod, patch.workshopPreview!]));
+  const targets = new Set(mod.map((patch) => patch.targetMod));
+  const iconKey = JSON.stringify([nativeState?.activeInstance, (nativeState?.mods || [])
+    .filter((item) => !item.error && targets.has(item.id)).map((item) => [item.id, item.version, item.size, item.changed])]);
+  const [art, setArt] = useState<{ key: string; icons: Record<string, string> }>({ key: '', icons: {} });
+  useEffect(() => {
+    if (state.patchTab !== 'optional') return;
+    let active = true;
+    const [, entries] = JSON.parse(iconKey) as [string, Array<[string, string, number, number]>];
+    const icons: Record<string, string> = {};
+    async function readIcons() {
+      for (let i = 0; active && i < entries.length; i += 24) {
+        const ids = entries.slice(i, i + 24).map(([id]) => id);
+        Object.assign(icons, await nativeRequest<Record<string, string>>('mods.icons', { ids }).catch(() => ({})));
+      }
+      if (active) setArt({ key: iconKey, icons });
+    }
+    void readIcons();
+    return () => { active = false; };
+  }, [iconKey, state.patchTab]);
   const list = (items: typeof patches) => (
     <section className="panel patch-list settings-glass-group">
       {items.map((patch) => {
         const name = patch.builtin ? t(patch.name) : patch.name;
         const description = patch.builtin ? t(patch.description) : patch.description;
+        const icon = patch.scope === 'mod' ? (art.key === iconKey && (art.icons[patch.targetMod || ''] || previews.get(patch.targetMod))) : '/tmodloader.png';
         return (
           <div className="patch-row" key={patch.id}>
             <span className="patch-icon">
-              <Icon name="patch" />
+              <span hidden={!!icon}><Icon name="mod" /></span>
+              {icon && <img src={icon} key={icon} width="40" height="40" alt="" onError={(event) => { event.currentTarget.hidden = true; event.currentTarget.previousElementSibling?.removeAttribute("hidden"); }} />}
             </span>
             <div className="row-main">
               <h3>
@@ -178,20 +203,36 @@ export function NativePatchesPage() {
                 {description ||
                   t('目标版本：{version}', { version: patch.targetVersion || t('全部') })}
               </p>
+              {patch.scope === 'mod' && <p>{patch.targetMod} {patch.targetModVersion} · {t(
+                nativeState?.mods.some((mod) => mod.id === patch.targetMod && mod.enabled &&
+                  (!patch.targetModVersion || patch.targetModVersion.split(' / ').includes(mod.version)))
+                  ? '目标模组已匹配' : '等待匹配的模组启用'
+              )}</p>}
+              {patch.codePatch && <p>{t('外部代码补丁')} · {patch.author || t('作者未声明')}</p>}
+              {patch.lastRun && <p>{t('上次运行')} · {patch.lastRun.state} {patch.lastRun.message}</p>}
+              {patch.configFile && <p>{patch.configFile}</p>}
               {patch.targetVersion && (
                 <p>{t('适配 tML {version}', { version: patch.targetVersion })}</p>
               )}
             </div>
+            <Button onClick={() => openDialog({
+              title: name, description, body: <PatchEditor patch={patch} instance={nativeState?.activeInstance || ''} />
+            })}>{t('设置')}</Button>
             {patch.required ? (
               <span className="lock-badge">
-                <Icon name="lock" /> {t('必需')}
+                <Icon name="lock" /> {t(patch.scope === 'mod' ? '自动适配' : '必需')}
               </span>
             ) : (
               <Switch
                 label={t('启用{name}', { name })}
                 checked={patch.enabled}
                 disabled={nativeState?.busy}
-                onChange={(enabled) => run('patches.toggle', { id: patch.id, enabled })}
+                onChange={(enabled) => {
+                  const toggle = () => run('patches.toggle', { id: patch.id, enabled, revision: patch.revision });
+                  if (!patch.codePatch || !enabled) return toggle();
+                  openDialog({ title: name, description: t('此补丁将在游戏进程内运行，可访问游戏文件和存档。确认信任此来源？'),
+                    actions: <><Button onClick={() => closeDialog()}>{t('取消')}</Button><Button onClick={() => { closeDialog(); toggle(); }}>{t('启用')}</Button></> });
+                }}
               />
             )}
             {!patch.builtin && (
@@ -199,7 +240,7 @@ export function NativePatchesPage() {
                 onClick={() =>
                   openDialog({
                     title: t('移除 {name}', { name }),
-                    description: t('删除此补丁的启动参数清单；游戏文件与存档保留。'),
+                    description: t(patch.codePatch ? '移除此实例的补丁功能？' : '删除此补丁的启动参数清单；游戏文件与存档保留。'),
                     actions: (
                       <>
                         <Button onClick={() => closeDialog()}>{t('取消')}</Button>
@@ -225,7 +266,7 @@ export function NativePatchesPage() {
       {!items.length && (
         <EmptyState
           symbol="patch"
-          title={t('正在读取补丁')}
+          title={t(patches.length ? '此分类暂无补丁' : '正在读取补丁')}
           description={t('内置适配随启动器更新。')}
         />
       )}
@@ -240,22 +281,22 @@ export function NativePatchesPage() {
       items={[
         {
           value: 'builtin',
-          label: t('必要适配'),
-          count: required.length,
+          label: t('游戏本体'),
+          count: game.length,
           content: (
             <>
-              {list(required)}
-              <p className="list-caption">{t('触摸、显示与平台兼容 · 随启动器维护')}</p>
+              {list(game)}
+              <p className="list-caption">{t('更改在下次启动生效')}</p>
             </>
           ),
         },
         {
           value: 'optional',
-          label: t('可选补丁'),
-          count: optional.length,
+          label: t('模组适配'),
+          count: mod.length,
           content: (
             <>
-              {list(optional)}
+              {list(mod)}
               <p className="list-caption">{t('更改在下次启动生效')}</p>
             </>
           ),

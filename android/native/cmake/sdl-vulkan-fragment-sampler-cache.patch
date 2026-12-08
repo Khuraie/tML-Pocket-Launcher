@@ -1,0 +1,166 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -1074,6 +1074,14 @@
+ 
+ typedef struct VulkanRenderer VulkanRenderer;
+ 
++typedef struct FragmentSamplerSet
++{
++    DescriptorSetLayout *layout;
++    VkImageView view;
++    VkSampler sampler;
++    VkDescriptorSet set;
++} FragmentSamplerSet;
++
+ typedef struct VulkanCommandBuffer
+ {
+     CommandBufferCommonHeader common;
+@@ -1116,6 +1124,10 @@
+     // Resource bind state
+ 
+     DescriptorSetCache *descriptorSetCache; // acquired when command buffer is acquired
++
++    FragmentSamplerSet fragmentSamplerSets[32];
++    Uint32 fragmentSamplerSetCount;
++    Uint32 nextFragmentSamplerSet;
+ 
+     bool needNewVertexResourceDescriptorSet;
+     bool needNewVertexUniformDescriptorSet;
+@@ -5798,27 +5810,23 @@
+     Uint32 imageInfoCount = 0;
+     Uint32 dynamicOffsetCount = 0;
+ 
+-    if (
+-        !commandBuffer->needVertexBufferBind &&
+-        !commandBuffer->needNewVertexResourceDescriptorSet &&
+-        !commandBuffer->needNewVertexUniformDescriptorSet &&
+-        !commandBuffer->needNewVertexUniformOffsets &&
+-        !commandBuffer->needNewFragmentResourceDescriptorSet &&
+-        !commandBuffer->needNewFragmentUniformDescriptorSet &&
+-        !commandBuffer->needNewFragmentUniformOffsets
+-    ) {
++    if (commandBuffer->needVertexBufferBind) {
++        if (commandBuffer->vertexBufferCount > 0) {
++            renderer->vkCmdBindVertexBuffers(
++                commandBuffer->commandBuffer, 0, commandBuffer->vertexBufferCount,
++                commandBuffer->vertexBuffers, commandBuffer->vertexBufferOffsets);
++        }
++        commandBuffer->needVertexBufferBind = false;
++    }
++
++    const bool otherSetsDirty =
++        commandBuffer->needNewVertexResourceDescriptorSet ||
++        commandBuffer->needNewVertexUniformDescriptorSet ||
++        commandBuffer->needNewVertexUniformOffsets ||
++        commandBuffer->needNewFragmentUniformDescriptorSet ||
++        commandBuffer->needNewFragmentUniformOffsets;
++    if (!otherSetsDirty && !commandBuffer->needNewFragmentResourceDescriptorSet) {
+         return;
+-    }
+-
+-    if (commandBuffer->needVertexBufferBind && commandBuffer->vertexBufferCount > 0) {
+-        renderer->vkCmdBindVertexBuffers(
+-            commandBuffer->commandBuffer,
+-            0,
+-            commandBuffer->vertexBufferCount,
+-            commandBuffer->vertexBuffers,
+-            commandBuffer->vertexBufferOffsets);
+-
+-        commandBuffer->needVertexBufferBind = false;
+     }
+ 
+     resourceLayout = commandBuffer->currentGraphicsPipeline->resourceLayout;
+@@ -5937,9 +5945,26 @@
+         commandBuffer->needNewVertexUniformDescriptorSet = false;
+     }
+ 
+-    for (Uint32 i = 0; i < resourceLayout->vertexUniformBufferCount; i += 1) {
+-        dynamicOffsets[dynamicOffsetCount] = commandBuffer->vertexUniformBuffers[i]->drawOffset;
+-        dynamicOffsetCount += 1;
++    FragmentSamplerSet *cacheSlot = NULL;
++    if (commandBuffer->needNewFragmentResourceDescriptorSet &&
++        resourceLayout->fragmentSamplerCount == 1 &&
++        resourceLayout->fragmentStorageTextureCount == 0 &&
++        resourceLayout->fragmentStorageBufferCount == 0) {
++        DescriptorSetLayout *layout = resourceLayout->descriptorSetLayouts[2];
++        VkImageView view = commandBuffer->fragmentSamplerTextureViewBindings[0];
++        VkSampler sampler = commandBuffer->fragmentSamplerBindings[0];
++        for (Uint32 i = 0; i < commandBuffer->fragmentSamplerSetCount; i++) {
++            const FragmentSamplerSet *entry = &commandBuffer->fragmentSamplerSets[i];
++            if (entry->view == view && entry->sampler == sampler && entry->layout == layout) {
++                commandBuffer->fragmentResourceDescriptorSet = entry->set;
++                commandBuffer->needNewFragmentResourceDescriptorSet = false;
++                break;
++            }
++        }
++
++        if (commandBuffer->needNewFragmentResourceDescriptorSet) {
++            cacheSlot = &commandBuffer->fragmentSamplerSets[commandBuffer->nextFragmentSamplerSet];
++        }
+     }
+ 
+     if (commandBuffer->needNewFragmentResourceDescriptorSet) {
+@@ -6019,6 +6044,18 @@
+             bufferInfoCount += 1;
+         }
+ 
++        if (cacheSlot && commandBuffer->fragmentResourceDescriptorSet != VK_NULL_HANDLE) {
++            // Evict only the lookup entry. Recorded draws still own the old pool slot.
++            cacheSlot->layout = descriptorSetLayout;
++            cacheSlot->view = commandBuffer->fragmentSamplerTextureViewBindings[0];
++            cacheSlot->sampler = commandBuffer->fragmentSamplerBindings[0];
++            cacheSlot->set = commandBuffer->fragmentResourceDescriptorSet;
++            const Uint32 capacity = SDL_arraysize(commandBuffer->fragmentSamplerSets);
++            commandBuffer->nextFragmentSamplerSet = (commandBuffer->nextFragmentSamplerSet + 1) % capacity;
++            if (commandBuffer->fragmentSamplerSetCount < capacity) {
++                commandBuffer->fragmentSamplerSetCount++;
++            }
++        }
+         commandBuffer->needNewFragmentResourceDescriptorSet = false;
+     }
+ 
+@@ -6056,17 +6093,27 @@
+         commandBuffer->needNewFragmentUniformDescriptorSet = false;
+     }
+ 
++    if (writeCount > 0) {
++        renderer->vkUpdateDescriptorSets(renderer->logicalDevice, writeCount, writeDescriptorSets, 0, NULL);
++    }
++
++    if (!otherSetsDirty) {
++        // Only the fragment resources changed. Set 2 has no dynamic offsets.
++        renderer->vkCmdBindDescriptorSets(
++            commandBuffer->commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
++            resourceLayout->pipelineLayout, 2, 1, &commandBuffer->fragmentResourceDescriptorSet, 0, NULL);
++        return;
++    }
++
++    for (Uint32 i = 0; i < resourceLayout->vertexUniformBufferCount; i += 1) {
++        dynamicOffsets[dynamicOffsetCount] = commandBuffer->vertexUniformBuffers[i]->drawOffset;
++        dynamicOffsetCount += 1;
++    }
++
+     for (Uint32 i = 0; i < resourceLayout->fragmentUniformBufferCount; i += 1) {
+         dynamicOffsets[dynamicOffsetCount] = commandBuffer->fragmentUniformBuffers[i]->drawOffset;
+         dynamicOffsetCount += 1;
+     }
+-
+-    renderer->vkUpdateDescriptorSets(
+-        renderer->logicalDevice,
+-        writeCount,
+-        writeDescriptorSets,
+-        0,
+-        NULL);
+ 
+     VkDescriptorSet sets[4];
+     sets[0] = commandBuffer->vertexResourceDescriptorSet;
+@@ -10238,6 +10285,9 @@
+     }
+ 
+     commandBuffer->descriptorSetCache = descriptorSetCache;
++    // Pool slots can be reused from here on. No cached set survives a recording.
++    commandBuffer->fragmentSamplerSetCount = 0;
++    commandBuffer->nextFragmentSamplerSet = 0;
+ 
+     // Reset state
+ 

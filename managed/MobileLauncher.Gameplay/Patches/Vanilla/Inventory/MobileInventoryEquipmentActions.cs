@@ -12,6 +12,7 @@ public partial class MobileInventorySystem
 
 	private void SelectEquipment(InventoryGestureSlot slot)
 	{
+		ClearOtherSlotSelections();
 		selectedEquipment = slot.Item.IsAir ? null : slot;
 		selectedEquipmentItem = slot.Item.IsAir ? null : slot.Item;
 	}

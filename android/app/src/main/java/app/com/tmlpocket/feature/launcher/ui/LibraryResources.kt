@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.feature.patches.PatchRepository
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -190,42 +191,77 @@ internal fun LibraryPacks(ui: LauncherUi) {
 @Composable
 internal fun LibraryPatches(ui: LauncherUi) {
     val patches = ui.state.optJSONArray("patches").objects()
-    val ready = !ui.state.optBoolean("busy")
-    val required = ui.requiredPatches
-    val visible = patches.filter { it.optBoolean("required") == required }
-    val requiredCount = patches.count { it.optBoolean("required") }
+    val mods = ui.state.optJSONArray("mods") ?: JSONArray()
+    val visible = patches.filter { it.optString("scope", "game") == ui.patchScope }.sortedWith(compareBy({ it.optString("scope") == "mod" && !PatchRepository.matchesMod(it, mods) }, { it.optString("targetMod") }))
+    val instance = ui.state.optString("activeInstance")
+    var selected by rememberSaveable(instance) { mutableStateOf<String?>(null) }
+    val selectedPatch = patches.firstOrNull { it.optString("id") == selected }
+    if (selectedPatch != null) key(instance, selected, selectedPatch.optString("revision")) {
+        PatchSettingsDialog(ui, selectedPatch) { selected = null }
+    }
+    val targets = patches.mapTo(mutableSetOf()) { it.optString("targetMod") }
+    val previews = patches.filter { it.optBoolean("builtin") && it.has("workshopPreview") }
+        .associate { it.getString("targetMod") to it.getString("workshopPreview") }
+    val iconKeys = mods.objects().filter { it.optString("id") in targets && it.libraryString("error").isEmpty() }
+        .map { Triple(it.getString("id"), it.optLong("changed"), it.optLong("size")) }
+    val icons = remember(instance, iconKeys) { mutableStateMapOf<String, String>() }
+    LaunchedEffect(instance, iconKeys, ui.patchScope) {
+        if (ui.patchScope == "mod") for (batch in iconKeys.filter { it.first !in icons }.chunked(24)) {
+            try {
+                val found = ui.request("mods.icons", params("ids" to JSONArray(batch.map { it.first }))) as JSONObject
+                batch.forEach { icons[it.first] = found.optString(it.first) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { batch.forEach { icons[it.first] = "" } }
+        }
+    }
+    val modCount = patches.count { it.optString("scope") == "mod" }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            LauncherTabs(listOf("required" to (ui.t("必要适配")+"  "+requiredCount),
-                "optional" to (ui.t("可选补丁")+"  "+(patches.size-requiredCount))),
-                if(required) "required" else "optional", { ui.requiredPatches=it=="required" })
-            if(ui.page!="settings") LibraryImportButton(ui,"patch","导入补丁") { ui.requiredPatches=false }
+            LauncherTabs(listOf("game" to (ui.t("游戏本体")+"  "+(patches.size-modCount)),
+                "mod" to (ui.t("模组适配")+"  "+modCount)),
+                ui.patchScope, { ui.patchScope=it })
+            if(ui.page!="settings") LibraryImportButton(ui,"patch","导入补丁")
         }
         LauncherPanel(Modifier.fillMaxWidth()) {
             if(visible.isEmpty()) Column(Modifier.padding(16.dp)) {
-                Text(ui.t("正在读取补丁"),style=MaterialTheme.typography.titleMedium)
+                Text(ui.t(if (patches.isEmpty()) "正在读取补丁" else "此分类暂无补丁"),style=MaterialTheme.typography.titleMedium)
                 Text(ui.t("内置适配随启动器更新。"),fontSize=12.sp)
             }
-            visible.forEach { patch ->
+            visible.groupBy { it.optString("targetMod") }.forEach { (modId, entries) ->
+            if (modId.isNotEmpty()) Text(modId, modifier=Modifier.padding(12.dp), style=MaterialTheme.typography.titleSmall)
+            entries.forEach { patch ->
                 val id=patch.getString("id")
                 val builtin=patch.optBoolean("builtin")
+                val code=patch.optBoolean("codePatch")
                 val name=patch.getString("name").let { if(builtin) ui.t(it) else it }
                 val target=patch.libraryString("targetVersion")
                 Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Icon(androidx.compose.ui.res.painterResource(app.com.tmlpocket.R.drawable.launcher_patch),null,Modifier.size(25.dp))
+                    PatchArtwork(modId, icons[modId], previews[modId]?.takeIf { modId in icons || iconKeys.none { key -> key.first == modId } })
                     Column(Modifier.weight(1f)) {
                         Text(name+"  "+patch.libraryString("version"),fontSize=13.sp,fontWeight=androidx.compose.ui.text.font.FontWeight.Bold)
                         Text(patch.libraryString("description").let { if(builtin) ui.t(it) else it },fontSize=11.sp)
+                        if (patch.optString("scope") == "mod") {
+                            val targetMod = listOf(patch.getString("targetMod"), patch.optString("targetModVersion")).filter { it.isNotEmpty() }.joinToString(" ")
+                            val matched = PatchRepository.matchesMod(patch, mods)
+                            Text("$targetMod · " + ui.t(if (matched) "目标模组已匹配" else "等待匹配的模组启用"), fontSize=11.sp)
+                        }
+                        if (code) {
+                            Text(ui.t("外部代码补丁") + " · " + patch.optString("author").ifBlank { ui.t("作者未声明") },fontSize=11.sp)
+                            patch.optJSONObject("lastRun")?.let { report ->
+                                Text(ui.t("上次运行") + " · " + report.optString("state") + " " + report.optString("message"),fontSize=11.sp)
+                            }
+                        }
+                        Text(ui.t(if (patch.optBoolean("required")) { if (modId.isEmpty()) "必需" else "自动适配" } else if (patch.optBoolean("enabled")) "已启用" else "已停用"), fontSize=11.sp)
+                        if (patch.has("configFile")) Text(patch.getString("configFile"), fontSize=11.sp)
                         if(target.isNotEmpty()) Text(ui.t("适配 tML {version}").replace("{version}",target),fontSize=11.sp)
                     }
-                    if(required) Text(ui.t("必需"),fontSize=11.sp) else LauncherSwitch(patch.optBoolean("enabled"),enabled=ready,onCheckedChange={
-                        ui.action("patches.toggle",params("id" to id,"enabled" to it))
-                    })
-                    if(!builtin) LibraryConfirm(ui,"移除",name,ui.t("删除此补丁的启动参数清单；游戏文件与存档保留。"),ready) { ui.action("patches.delete",params("id" to id)) }
+                    LibraryButton(ui.t("设置")) { selected = id }
+
                 }
             }
+            }
         }
-        Text(ui.t(if(required) "触摸、显示与平台兼容 · 随启动器维护" else "更改在下次启动生效"),fontSize=11.sp)
+        Text(ui.t("更改在下次启动生效"),fontSize=11.sp)
     }
 }
 

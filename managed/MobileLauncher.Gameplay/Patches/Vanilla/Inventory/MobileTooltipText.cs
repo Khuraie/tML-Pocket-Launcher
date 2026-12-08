@@ -9,6 +9,13 @@ namespace MobileJoystick;
 // and item tags remain valid on both sides of a line break.
 internal static class MobileTooltipText
 {
+	internal static float Height(string wrapped, float measuredHeight, int lineSpacing, float uiScale)
+	{
+		int rows = 1;
+		foreach (char c in wrapped) if (c == '\n') rows++;
+		return Math.Max(measuredHeight, rows * lineSpacing) * uiScale;
+	}
+
 	internal static string Wrap(string text, float width, Func<string, float> measure)
 	{
 		if (string.IsNullOrEmpty(text)) return text ?? "";
@@ -16,8 +23,7 @@ internal static class MobileTooltipText
 		var line = new StringBuilder();
 		float limit = Math.Max(1, width);
 		// Normalize before tokenizing: StringInfo treats CRLF as one text element.
-		foreach (string token in Tokens(text.Replace("\r\n", "\n", StringComparison.Ordinal))) {
-			if (token == "\r") continue;
+		foreach (string token in Tokens(text.ReplaceLineEndings("\n"))) {
 			if (token == "\n") {
 				result.Append(line).Append('\n');
 				line.Clear();

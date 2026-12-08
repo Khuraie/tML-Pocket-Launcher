@@ -1,0 +1,94 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -5085,7 +5085,7 @@
+     return true;
+ }
+ 
+-static char *VULKAN_INTERNAL_ResolvePipelineCachePath(void)
++static char *VULKAN_INTERNAL_ResolvePipelineCachePath(const VkPhysicalDeviceProperties *props)
+ {
+     const char *envPath = SDL_getenv("TML_VULKAN_PIPELINE_CACHE");
+     if (envPath != NULL) {
+@@ -5101,7 +5101,12 @@
+     const char *cacheDir = SDL_getenv("TML_ANDROID_CACHE");
+     if (cacheDir != NULL && cacheDir[0] != '\0') {
+         char *path = NULL;
+-        if (SDL_asprintf(&path, "%s/vk_pipeline_cache.bin", cacheDir) > 0) {
++        char uuid[VK_UUID_SIZE * 2 + 1];
++        for (Uint32 i = 0; i < VK_UUID_SIZE; i++) {
++            SDL_snprintf(uuid + 2 * i, 3, "%02x", (unsigned int)props->pipelineCacheUUID[i]);
++        }
++        if (SDL_asprintf(&path, "%s/vk_pipeline_%08x_%08x_%08x_%08x_%s.bin", cacheDir,
++                         props->vendorID, props->deviceID, props->driverVersion, props->apiVersion, uuid) > 0) {
+             return path;
+         }
+         SDL_free(path);
+@@ -5432,7 +5437,7 @@
+     size_t fileSize = 0;
+ 
+     renderer->pipelineCache = VK_NULL_HANDLE;
+-    renderer->pipelineCachePath = VULKAN_INTERNAL_ResolvePipelineCachePath();
++    renderer->pipelineCachePath = VULKAN_INTERNAL_ResolvePipelineCachePath(&renderer->physicalDeviceProperties.properties);
+     renderer->pipelineCacheThreadLock = SDL_CreateMutex();
+     renderer->pipelineCacheIoLock = SDL_CreateMutex();
+     renderer->pipelineCacheSaveThread = NULL;
+@@ -5450,11 +5455,21 @@
+ 
+     if (renderer->pipelineCachePath != NULL) {
+         SDL_PathInfo pathInfo;
+-        if (SDL_GetPathInfo(renderer->pipelineCachePath, &pathInfo) &&
++        char *legacyPath = NULL;
++        const char *readPath = renderer->pipelineCachePath;
++        bool haveFile = SDL_GetPathInfo(readPath, &pathInfo);
++        if (!haveFile && !SDL_getenv("TML_VULKAN_PIPELINE_CACHE")) {
++            // Retain the old shared file for the driver whose header matches it.
++            if (SDL_asprintf(&legacyPath, "%s/vk_pipeline_cache.bin", SDL_getenv("TML_ANDROID_CACHE")) > 0) {
++                readPath = legacyPath;
++                haveFile = SDL_GetPathInfo(readPath, &pathInfo);
++            }
++        }
++        if (haveFile &&
+             pathInfo.type == SDL_PATHTYPE_FILE &&
+             pathInfo.size > (Sint64)sizeof(VulkanPipelineCacheFileHeader) &&
+             pathInfo.size <= (Sint64)(sizeof(VulkanPipelineCacheFileHeader) + VULKAN_PIPELINE_CACHE_MAX_BYTES)) {
+-            fileData = SDL_LoadFile(renderer->pipelineCachePath, &fileSize);
++            fileData = SDL_LoadFile(readPath, &fileSize);
+             if (fileData != NULL) {
+                 const void *payload = NULL;
+                 size_t payloadSize = 0;
+@@ -5474,30 +5489,31 @@
+                         NULL,
+                         &renderer->pipelineCache);
+                     if (result == VK_SUCCESS && renderer->pipelineCache != VK_NULL_HANDLE) {
+-                        renderer->pipelineCacheLastSavedSize = payloadSize;
++                        renderer->pipelineCacheLastSavedSize = (readPath == renderer->pipelineCachePath) ? payloadSize : 0;
+                         renderer->pipelineCacheLastSavedCrc = payloadCrc;
+                         SDL_LogInfo(
+                             SDL_LOG_CATEGORY_GPU,
+                             "Loaded Vulkan pipeline cache (%u bytes) from %s",
+                             (unsigned int)payloadSize,
+-                            renderer->pipelineCachePath);
++                            readPath);
+                     } else {
+                         renderer->pipelineCache = VK_NULL_HANDLE;
+                         SDL_LogWarn(
+                             SDL_LOG_CATEGORY_GPU,
+                             "Driver rejected Vulkan pipeline cache at %s (%s); recreating empty cache",
+-                            renderer->pipelineCachePath,
++                            readPath,
+                             VkErrorMessages(result));
+                     }
+                 } else {
+                     SDL_LogWarn(
+                         SDL_LOG_CATEGORY_GPU,
+                         "Discarding incompatible or corrupt Vulkan pipeline cache at %s",
+-                        renderer->pipelineCachePath);
++                        readPath);
+                 }
+                 SDL_free(fileData);
+             }
+         }
++        SDL_free(legacyPath);
+     }
+ 
+     if (renderer->pipelineCache == VK_NULL_HANDLE) {

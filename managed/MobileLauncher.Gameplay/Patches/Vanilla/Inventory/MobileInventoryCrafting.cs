@@ -205,24 +205,22 @@ public partial class MobileInventorySystem
 
 	private void DrawCraftAction()
 	{
-		Rectangle r = layout.CraftAction;
-		bool enabled = Main.guideItem.IsAir && selectedRecipe >= 0 && Main.mouseItem.IsAir && Main.LocalPlayer.ItemSpace(Main.recipe[selectedRecipe].createItem).CanTakeItemToPersonalInventory;
+		var button = layout.CraftAction;
+		Rectangle r = button;
+		Recipe recipe = selectedRecipe >= 0 ? Main.recipe[selectedRecipe] : null;
+		Item output = recipe?.createItem;
+		bool enabled = output != null && Main.guideItem.IsAir && MobileInventoryNative.CanReceiveCraftOutput(output);
 		InventoryButtonSurface(r, "SlotPurple", enabled ? Color.White * .86f : Color.White * .3f, enabled);
-		DrawElement(layout.CraftAction, enabled ? Color.White : Color.White * .4f, "Craft");
-		if (selectedRecipe >= 0) {
-			Item output = Main.recipe[selectedRecipe].createItem;
-			Rectangle icon = ActionInset(r, 10, 4, 42, 42);
-			SetSlotScale(icon);
-			MobileItemDrawing.DrawSlot(Main.spriteBatch, ref output, ItemSlot.Context.ChatItem, icon.TopLeft(), enabled ? Color.White : Color.Gray);
-		}
-		Text(T("Craft"), ActionInset(r, 0, 42, 62, 20), .8f);
-		Tooltip(r, T("Craft"));
-		Item result = enabled && !craftingCategoryOpen ? Main.recipe[selectedRecipe].createItem : null;
+		if (editorRendering) editorElements?.Add(new(button.Id, r, "SlotPurple", button.Panel));
+		MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, output, r.Center.ToVector2(),
+			Math.Min(r.Width, r.Height) * .72f, enabled ? Color.White : Color.Gray);
+		if (Hover(r)) Main.LocalPlayer.mouseInterface = true;
+		Item result = enabled && !craftingCategoryOpen ? output : null;
 		if (!TakeTransactionPress(result, r, crafting: true)) return;
 		int available = Array.IndexOf(Main.availableRecipe, selectedRecipe, 0, Main.numAvailableRecipes);
 		if (available < 0) return;
 		Main.focusRecipe = available;
-		MobileInventoryNative.CraftIntoInventory(available, pointerPressed);
+		MobileInventoryNative.CraftSelectedRecipe(recipe);
 	}
 
 	private void OpenCraftingSearch()

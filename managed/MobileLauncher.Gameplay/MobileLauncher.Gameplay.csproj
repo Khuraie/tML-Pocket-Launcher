@@ -5,6 +5,8 @@
     <MonoMod_ReallySkipCheckTargetRuntime>true</MonoMod_ReallySkipCheckTargetRuntime>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../external/tML-Pocket-Patches/Runtime/BuiltinPatchSettings.cs" Link="Patches/BuiltinPatchSettings.cs" />
+    <Compile Include="../../external/tML-Pocket-Patches/Mods/*/Gameplay/**/*.cs" LinkBase="Mods" />
     <Reference Include="../../build/game-references/*.dll" Private="false" />
     <Reference Include="../../external/monomod/*.dll" Private="false" />
     <EmbeddedResource Include="Assets/inventory-materials.json;Assets/asset-aliases.json;Assets/TexturePacks/AndroidMobileControls.json;Localization/*.hjson">

@@ -189,7 +189,8 @@ private fun LibraryEditions(ui: LauncherUi) {
                     } else {
                         EditionAction(ui.t("转换资源"), if (available) R.drawable.library_unlock else R.drawable.library_lock,
                             if (available) color else paper, if (available) Color.White else ink, ready && available, progress = conversionProgress) {
-                            ui.action("terraria.mobile.convert", params("packageName" to detected?.getString("packageName")))
+                            if (ui.guidedSetupActive) ui.startGuidedPeConvert(detected)
+                            else ui.action("terraria.mobile.convert", params("packageName" to detected?.getString("packageName")))
                         }
                         val hint = if (inspectFailed) "安装包检查失败，请重新检测" else if (inspection == null) "正在检查本机安装包…" else if (available) "已检测到可转换的安装包"
                             else if (packages.isEmpty()) "安装手机版后可转换资源" else "当前安装包或转换配置不受支持"
@@ -229,7 +230,9 @@ private fun LibraryEditions(ui: LauncherUi) {
                         ConversionProgress(ui.t("转换资源"), conversionProgress, MaterialTheme.colorScheme.primary)
                     } else if (packages.isEmpty()) LibraryButton(ui.t("前往 Google Play")) { ui.action("terraria.mobile.openStore") }
                     else LibraryButton(ui.t("转换资源"), ready && available && selected?.optString("status") == "unity") {
-                        ui.action("terraria.mobile.convert", params("packageName" to selected?.optString("packageName")))
+                        dialog = ""
+                        if (ui.guidedSetupActive) ui.startGuidedPeConvert(selected)
+                        else ui.action("terraria.mobile.convert", params("packageName" to selected?.optString("packageName")))
                     }
                     if (converting) LibraryButton(ui.t("取消")) { ui.action("cancel") }
                 }
@@ -308,7 +311,10 @@ internal fun LibraryVersions(ui: LauncherUi) {
             LibraryCard(title, releaseLabel(ui, releaseInfo, title) + " · " + ui.t(if (available) "发行文件已校验" else "文件缺失或校验失败，请重新安装")) {
                 LibraryActions {
                     LibraryButton(ui.t(if (active) "已选为启动版本" else "设为启动版本"), ready && available && !active) {
-                        ui.action("versions.select", id)
+                        ui.run {
+                            ui.request("versions.select", id)
+                            if (ui.guidedSetupStage == GuidedSetupStage.ChooseTml) ui.onGuidedTmlReady()
+                        }
                     }
                     val warning = if (active) "仅删除此版本的发行文件，保留存档、模组和 Terraria 资源。卸载后自动选择其他可用版本；没有可用版本时需重新安装。"
                         else "仅删除此版本的发行文件，保留存档、模组和 Terraria 资源。当前启动版本不受影响。"
@@ -323,8 +329,15 @@ internal fun LibraryVersions(ui: LauncherUi) {
 
 @Composable
 internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back: () -> Unit) {
-    var expanded by rememberSaveable { mutableStateOf(onClose != null) }
-    var requested by rememberSaveable { mutableStateOf(onClose != null) }
+    val guidedChoose = ui.guidedSetupStage == GuidedSetupStage.ChooseTml
+    var expanded by rememberSaveable { mutableStateOf(onClose != null || guidedChoose) }
+    var requested by rememberSaveable { mutableStateOf(onClose != null || guidedChoose) }
+    LaunchedEffect(guidedChoose) {
+        if (guidedChoose) {
+            expanded = true
+            requested = true
+        }
+    }
     val prefs = LocalContext.current.getSharedPreferences("launcher-catalog", Context.MODE_PRIVATE)
     var source by rememberSaveable { mutableStateOf(prefs.getString("source", "auto") ?: "auto") }
     var resolved by remember(source) { mutableStateOf(source) }
@@ -419,7 +432,9 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
                 var importing by rememberSaveable { mutableStateOf(false) }
                 LibrarySurfaceButton(ui.t("导入 ZIP"), enabled = !ui.state.optBoolean("busy"), onClick = { importing = true }, compact = true,
                     modifier = Modifier.weight(1f).height(34.dp))
-                if (importing) LibraryImportPicker(ui, "tml", { importing = false }) {}
+                if (importing) LibraryImportPicker(ui, "tml", { importing = false }) {
+                    if (ui.guidedSetupStage == GuidedSetupStage.ChooseTml) ui.onGuidedTmlReady()
+                }
                 }
             }
         }
@@ -452,6 +467,9 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
                     }
                     LibraryCard(release.optString("name"), subtitle) {
                         LibraryConfirm(ui, "下载并安装", "tModLoader $tag", ui.t("{size}官方发行包。独立安装并设为当前版本；同版本重新安装只替换该版本文件。保留模组与存档。").replace("{size}", "")) {
+                            if (ui.guidedSetupStage == GuidedSetupStage.ChooseTml) {
+                                ui.guidedSetupStage = GuidedSetupStage.DownloadingTml
+                            }
                             downloads.enqueue("download", params("id" to id), "tModLoader $tag", provider)
                         }
                     }

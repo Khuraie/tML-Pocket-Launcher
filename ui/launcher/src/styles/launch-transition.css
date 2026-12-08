@@ -16,6 +16,22 @@
   outline: none;
   isolation: isolate;
 }
+[data-skin='liquid'] .game-launch-screen {
+  background: radial-gradient(ellipse at 50% 38%, #3d3358, transparent 58%), #0b0e17;
+}
+[data-skin='tml'] .game-launch-screen {
+  color: var(--text);
+  background: linear-gradient(155deg, var(--stage), var(--bg) 65%, var(--surface));
+}
+[data-skin='tml'] .game-launch-screen :is(.game-launch-center h2, .game-launch-status > span) {
+  color: var(--strong);
+}
+[data-skin='tml'] .game-launch-screen :is(.game-launch-center p, .game-launch-status > small, .game-launch-top, .game-launch-bottom) {
+  color: var(--muted);
+}
+[data-skin='tml'] .game-launch-screen :is(.game-launch-steps i.current, .game-launch-steps i.complete) {
+  background: var(--accent);
+}
 .game-launch-top {
   grid-area: top;
   display: flex;
@@ -46,6 +62,35 @@
   text-align: center;
   padding: 4px 0;
 }
+.game-launch-backdrop {
+  overflow: hidden;
+  pointer-events: none;
+}
+.game-launch-backdrop img, .game-launch-backdrop video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.game-launch-screen > .game-launch-backdrop {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+}
+.game-launch-screen > .game-launch-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #0a101855;
+}
+[data-skin='tml'][data-theme='light'] .game-launch-screen > .game-launch-backdrop::after {
+  background: #eef3fbc7;
+}
+.loading-animation-settings .game-launch-backdrop {
+  width: 84px;
+  height: 52px;
+  border-radius: 4px;
+}
 .game-launch-emblem {
   position: relative;
   width: clamp(64px, 25vh, 145px);
@@ -54,22 +99,10 @@
   place-items: center;
   flex-shrink: 0;
 }
-.game-launch-emblem img, .launch-campfire {
+.game-launch-emblem img, .game-launch-emblem video {
   width: 100%;
   height: 100%;
   object-fit: contain;
-}
-.launch-campfire {
-  image-rendering: pixelated;
-  height: auto;
-  aspect-ratio: 64 / 56;
-  background: url('/launch-campfire.png') 0 0 / 800% 100% no-repeat;
-}
-.launch-campfire[data-playing='true'] {
-  animation: campfire-frames 960ms steps(8, end) infinite;
-}
-@keyframes campfire-frames {
-  to { background-position: 114.285714% 0; }
 }
 .loading-animation-settings .game-launch-emblem {
   width: 64px;

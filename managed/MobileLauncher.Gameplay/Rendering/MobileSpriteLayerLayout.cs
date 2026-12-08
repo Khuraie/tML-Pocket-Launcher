@@ -340,7 +340,7 @@ internal static class MobileSpriteLayerLayout
 			LastVisible = -1;
 			if (Skipped || Ambiguous || measured.IsEmpty || measured.Width >= PlayerInput.RealScreenWidth - 2 && measured.Height >= PlayerInput.RealScreenHeight - 2) return;
 			foreach (var adapter in ExternalUiLayoutRegistry.Registered) {
-				if (adapter.ModName == owner && !PanelIds.Contains(adapter.Id) && !IsLayerAdapter(adapter.Id) && adapter.Visible && measured.Intersects(adapter.Bounds)) return;
+				if (adapter.ModName == owner && adapter.DrawPreview == null && !PanelIds.Contains(adapter.Id) && !IsLayerAdapter(adapter.Id) && adapter.Visible && measured.Intersects(adapter.Bounds)) return;
 			}
 			native = measured;
 			LastVisible = frame;

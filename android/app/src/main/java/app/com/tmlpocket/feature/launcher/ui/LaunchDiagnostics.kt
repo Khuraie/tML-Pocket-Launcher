@@ -55,13 +55,24 @@ internal fun LowRamDialog(ui: LauncherUi, warning: LowRamWarning) {
 private enum class Remedy(val label: String, val toast: String) {
     Memory("一键开启低内存优化（ASTC + 激进回收）", "已开启 ASTC 纹理压缩与激进内存回收"),
     Renderer("一键切换为 OpenGL ES 3", "已切换渲染器为 OpenGL ES 3"),
-    Mods("打开模组列表", "已跳转到模组列表")
+    Mods("打开模组列表", "已跳转到模组列表"),
+    ModLoadFastPath("一键关闭模组加速加载", "已关闭模组加速加载，重新启动游戏生效")
 }
 private data class Advice(val title: String, val message: String, val remedy: Remedy? = null)
 
 private fun diagnose(ui: LauncherUi, report: String): Advice? {
     fun match(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE).find(report)
     val prefs = ui.preferences
+    val fastModLoadEnabled = prefs.optBoolean("modLoadFastPath", true)
+    val directModLoadFastPathCrash =
+        match("""ModLoadFastPathPatch|ForceJitMethodFast|JitAllModsWorkStealingAsync|JitAssembliesWorkStealingAsync|ExecuteWorkStealingJitAsync|\[MobilePerfLoad\][^\r\n]*(?:Exception|failed|error)""") != null
+    if (directModLoadFastPathCrash && fastModLoadEnabled) {
+        return Advice(
+            "检测到模组加速加载异常",
+            ui.t("游戏在使用「模组加速加载」功能时发生崩溃。建议关闭「模组加速加载」后重新启动游戏（也可在 设置 → 性能与运行 中关闭）。"),
+            Remedy.ModLoadFastPath,
+        )
+    }
     val renderer = match("""渲染器:\s*([^\s；;]+)""")?.groupValues?.get(1) ?: prefs.optString("rendererPlugin", "native")
     fun memory(type: String) = match("""进程 $type:\s*(\d+)\s*MiB""")?.groupValues?.get(1)?.toLongOrNull() ?: 0
     val peak = maxOf(memory("RSS"), memory("PSS"))
@@ -94,8 +105,21 @@ private fun diagnose(ui: LauncherUi, report: String): Advice? {
     if (missing != null || match("MissingModException") != null)
         return Advice("检测到缺少模组前置依赖", if (missing == null) ui.t("某个已启用模组缺少前置依赖，请前往模组页检查依赖或关闭最近启用的模组。")
             else ui.t("缺少前置模组 {modName}，请前往模组页下载依赖或关闭相关模组。").replace("{modName}", missing), Remedy.Mods)
-    return if (match("此 tModLoader 版本未经适配|tModLoader.*not supported") != null) Advice("检测到不受支持的 tModLoader 版本",
-        ui.t("请在「游戏」页切换到稳定版（Stable）已适配的 tModLoader 版本后重试。")) else null
+    if (match("此 tModLoader 版本未经适配|tModLoader.*not supported") != null)
+        return Advice("检测到不受支持的 tModLoader 版本",
+            ui.t("请在「游戏」页切换到稳定版（Stable）已适配的 tModLoader 版本后重试。"))
+    val crashedDuringModLoad =
+        match("""最后阶段:\s*Loading mods\.\.\.""") != null ||
+            (match("""\[MobilePerfLoad\]\s*(?:ModLoader\.Load|ModContent\.Load|Phase Load)""") != null &&
+                match("""\[MobilePerfLoad\]\s*ModLoader\.Load #\d+ finished""") == null)
+    if (fastModLoadEnabled && crashedDuringModLoad) {
+        return Advice(
+            "检测到模组加载阶段异常退出",
+            ui.t("游戏在模组加载阶段异常退出，可能与「模组加速加载」有关。建议先关闭「模组加速加载」后重试（也可在 设置 → 性能与运行 中关闭）。"),
+            Remedy.ModLoadFastPath,
+        )
+    }
+    return null
 }
 
 @Composable
@@ -125,6 +149,7 @@ internal fun CrashReportDialog(ui: LauncherUi, crash: GameCrashReports.Report) {
                                         Remedy.Memory -> ui.enableLowMemory()
                                         Remedy.Renderer -> ui.request("settings.save", params("preferences" to params("rendererPlugin" to "native")))
                                         Remedy.Mods -> { ui.request("crashReport.dismiss", session); ui.navigate("mods") }
+                                        Remedy.ModLoadFastPath -> ui.request("settings.save", params("preferences" to params("modLoadFastPath" to false)))
                                     }
                                     applied = true
                                     ui.notify(remedy.toast)
