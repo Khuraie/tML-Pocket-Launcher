@@ -424,11 +424,6 @@ index f030b02..6487738 100644
 +    void *fileData = NULL;
 +    size_t fileSize = 0;
 +
-+    if (SDL_GetHint("TML_VULKAN_FORCE_LOADOP_LOAD") == NULL) {
-+        SDL_SetHint("TML_VULKAN_FORCE_LOADOP_LOAD",
-+            VULKAN_INTERNAL_IsAdreno8xx(renderer->physicalDeviceProperties.properties.deviceName) ? "1" : "0");
-+    }
-+
 +    renderer->pipelineCache = VK_NULL_HANDLE;
 +    renderer->pipelineCachePath = VULKAN_INTERNAL_ResolvePipelineCachePath();
 +    renderer->pipelineCacheThreadLock = SDL_CreateMutex();
@@ -442,6 +437,11 @@ index f030b02..6487738 100644
 +    renderer->pipelineCacheLastSavedCrc = 0;
 +    renderer->pipelineCacheShutdown = false;
 +    renderer->pipelineCacheWatchRegistered = false;
++
++    if (SDL_GetHint("TML_VULKAN_FORCE_LOADOP_LOAD") == NULL) {
++        SDL_SetHint("TML_VULKAN_FORCE_LOADOP_LOAD",
++            VULKAN_INTERNAL_IsAdreno8xx(renderer->physicalDeviceProperties.properties.deviceName) ? "1" : "0");
++    }
 +
 +    SDL_zero(cacheCreateInfo);
 +    cacheCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
