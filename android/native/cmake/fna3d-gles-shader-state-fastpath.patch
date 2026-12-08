@@ -1,0 +1,44 @@
+diff --git a/MojoShader/mojoshader_opengl.c b/MojoShader/mojoshader_opengl.c
+--- a/MojoShader/mojoshader_opengl.c
++++ b/MojoShader/mojoshader_opengl.c
+@@ -2723,6 +2723,13 @@ void MOJOSHADER_glBindShaders(MOJOSHADER_glShader *v, MOJOSHADER_glShader *p)
+         return;
+     } // if
+ 
++    if (ctx->bound_program != NULL &&
++        ctx->bound_program->vertex == v &&
++        ctx->bound_program->fragment == p)
++    {
++        return;
++    } // if
++
+     // !!! FIXME: eventually support GL_EXT_separate_shader_objects.
+     if (ctx->linker_cache == NULL)
+     {
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -6192,10 +6192,19 @@ static void OPENGL_ApplyEffect(
+ 			{
+ 				OPENGL_INTERNAL_CaptureEffectParamSnapshot(renderer, effectData);
+ 			}
+-			renderer->effectApplied = 1;
+-			MOJOSHADER_effectCommitChanges(
+-				renderer->currentEffect
+-			);
++			{
++				void *prevVert = effectData->current_vert;
++				void *prevPixl = effectData->current_pixl;
++				MOJOSHADER_effectCommitChanges(
++					renderer->currentEffect
++				);
++				/* Uniform-only commits keep the bound GLSL program intact; only
++				 * revalidate vertex attributes if a preshader swapped shaders. */
++				if (effectData->current_vert != prevVert || effectData->current_pixl != prevPixl)
++				{
++					renderer->effectApplied = 1;
++				}
++			}
+ 			return;
+ 		}
+ 		renderer->effectApplied = 1;
