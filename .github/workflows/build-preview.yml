@@ -95,8 +95,8 @@ jobs:
             echo "${AVAIL}" | grep -E 'android-37|cmake;|ndk;30\.' || true
             exit 1
           fi
-          yes | "${SDKMANAGER}" --channel=3 "${PKGS[@]}"
-          yes | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+          (yes || true) | "${SDKMANAGER}" --channel=3 "${PKGS[@]}"
+          (yes || true) | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
 
       - name: Cache tModLoader compile references
         id: cache-tml
