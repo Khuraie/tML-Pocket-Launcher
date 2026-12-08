@@ -177,9 +177,11 @@ object GameRuntime {
         setEnvironment("FNA3D_FORCE_DRIVER", "OpenGL")
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
-        setEnvironment("TML_GLES_DISCARD_TARGETS", if (preferences.optBoolean("glesDiscardTargets")) "1" else "0")
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
         val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose)
+        val glesDiscardTargets = supportsAstc && preferences.optBoolean("glesDiscardTargets", true)
+        setEnvironment("TML_GLES_DISCARD_TARGETS", if (glesDiscardTargets) "1" else "0")
+        setEnvironment("TML_GLES_DISCARD_DEPTH", if (supportsAstc) "1" else "0")
         val textureMemorySaving = supportsAstc && preferences.optBoolean("textureMemorySaving")
         setEnvironment("TML_TEXTURE_MEMORY_SAVING", if (textureMemorySaving) "1" else "0")
         setEnvironment("TML_ASTC_ORIGINALS_ON_DISK", if (textureMemorySaving && preferences.optBoolean("textureOriginalsOnDisk", true)) "1" else "0")

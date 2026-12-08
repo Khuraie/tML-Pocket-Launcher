@@ -1,0 +1,121 @@
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+index 33e041f..3491922 100644
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -298,6 +298,8 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
+ 	uint8_t loggedAstcUpload;
+ 	uint8_t discardTargetOnBind;
+ 	uint8_t loggedTargetDiscard;
++	uint8_t discardTransientDepth;
++	uint8_t boundTargetPreservesContents;
+ 	GLuint resolveFramebufferRead;
+ 	GLuint resolveFramebufferDraw;
+ 	GLuint currentAttachments[MAX_RENDERTARGET_BINDINGS];
+@@ -1810,6 +1812,23 @@ static void OPENGL_SwapBuffers(
+ 	}
+ 	else
+ 	{
++		/* Discard transient depth/stencil on the window backbuffer before swap so TBDR GPUs skip DRAM store. */
++		if (renderer->discardTransientDepth &&
++			!renderer->renderTargetBound &&
++			renderer->currentDrawFramebuffer == renderer->realBackbufferFBO)
++		{
++			if (renderer->realBackbufferFBO == 0)
++			{
++				const GLenum discard[2] = { GL_DEPTH, GL_STENCIL };
++				renderer->glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, discard);
++			}
++			else
++			{
++				const GLenum discard[2] = { GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
++				renderer->glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, discard);
++			}
++		}
++
+ 		/* Nothing left to do, just swap! */
+ 		if (renderer->perfDiagnosticsEnabled)
+ 		{
+@@ -3156,6 +3175,21 @@ static void OPENGL_INTERNAL_DiscardTarget(OpenGLRenderer *renderer, GLuint depth
+ 	}
+ }
+ 
++static void OPENGL_INTERNAL_DiscardOutgoingDepth(OpenGLRenderer *renderer)
++{
++	if (renderer->discardTransientDepth &&
++		renderer->renderTargetBound &&
++		renderer->boundColorFramebuffer == 0 &&
++		renderer->currentDrawFramebuffer == renderer->targetFramebuffer &&
++		renderer->currentRenderbuffer != 0 &&
++		!renderer->boundTargetPreservesContents)
++	{
++		GLenum discard[2] = { GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
++		GLsizei count = renderer->currentDepthStencilFormat == FNA3D_DEPTHFORMAT_D24S8 ? 2 : 1;
++		renderer->glInvalidateFramebuffer(GL_FRAMEBUFFER, count, discard);
++	}
++}
++
+ static void OPENGL_SetRenderTargets(
+ 	FNA3D_Renderer *driverData,
+ 	FNA3D_RenderTargetBinding *renderTargets,
+@@ -3177,6 +3211,8 @@ static void OPENGL_SetRenderTargets(
+ 		renderer->perfTotalSetRenderTargetCalls += 1;
+ 	}
+ 
++	OPENGL_INTERNAL_DiscardOutgoingDepth(renderer);
++
+ 	renderer->boundColorFramebuffer = 0;
+ 	/* Bind the right framebuffer, if needed */
+ 	if (numRenderTargets <= 0)
+@@ -3188,6 +3224,7 @@ static void OPENGL_SetRenderTargets(
+ 				renderer->realBackbufferFBO
+ 		);
+ 		renderer->renderTargetBound = 0;
++		renderer->boundTargetPreservesContents = 0;
+ 		ApplySRGBFlag(renderer, renderer->backbuffer->isSrgb);
+ 		return;
+ 	}
+@@ -3202,6 +3239,7 @@ static void OPENGL_SetRenderTargets(
+ 		if (OPENGL_INTERNAL_BindColorFramebuffer(renderer, color))
+ 		{
+ 			renderer->boundColorFramebuffer = color->colorFramebuffer;
++			renderer->boundTargetPreservesContents = preserveTargetContents ? 1 : 0;
+ 			ApplySRGBFlag(renderer, color->format == FNA3D_SURFACEFORMAT_COLORSRGB_EXT);
+ 			if (!preserveTargetContents)
+ 			{
+@@ -3383,6 +3421,8 @@ static void OPENGL_SetRenderTargets(
+ 		renderer->currentRenderbuffer = handle;
+ 	}
+ 
++	renderer->boundTargetPreservesContents = preserveTargetContents ? 1 : 0;
++
+ 	/* The managed API supplies only the first target's usage. */
+ 	if (numRenderTargets == 1 && !preserveTargetContents)
+ 	{
+@@ -7078,6 +7118,10 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 		renderer->supports_ARB_invalidate_subdata &&
+ 		SDL_GetHintBoolean("TML_GLES_DISCARD_TARGETS", 0);
+ 	renderer->loggedTargetDiscard = 0;
++	renderer->discardTransientDepth = renderer->useES3 &&
++		renderer->supports_ARB_invalidate_subdata &&
++		SDL_GetHintBoolean("TML_GLES_DISCARD_DEPTH", 1);
++	renderer->boundTargetPreservesContents = 0;
+ 
+ 	/* Runtime diagnostics for FPS overlay */
+ 	{
+diff --git a/src/FNA3D_Driver_OpenGL.h b/src/FNA3D_Driver_OpenGL.h
+index dce2619..8979e2f 100644
+--- a/src/FNA3D_Driver_OpenGL.h
++++ b/src/FNA3D_Driver_OpenGL.h
+@@ -163,6 +163,12 @@ typedef unsigned char	GLboolean;
+ #define GL_DEPTH_ATTACHMENT				0x8D00
+ #define GL_STENCIL_ATTACHMENT				0x8D20
+ #define GL_DEPTH_STENCIL_ATTACHMENT			0x821A
++#ifndef GL_DEPTH
++#define GL_DEPTH					0x1801
++#endif
++#ifndef GL_STENCIL
++#define GL_STENCIL					0x1802
++#endif
+ 
+ /* Texture Formats */
+ #define GL_RED  					0x1903

@@ -30,6 +30,7 @@ internal static class MobileSpriteLayerLayout
 	private static bool unavailable, discover, hasLayouts;
 	private static int frame;
 	[ThreadStatic] private static LayerState active;
+	internal static bool HasActiveLayer;
 
 	internal static bool IsLayerAdapter(string id) => id?.Contains(LayerKey, StringComparison.Ordinal) == true;
 
@@ -112,6 +113,7 @@ internal static class MobileSpriteLayerLayout
 	{
 		LayerState previous = active;
 		active = null;
+		HasActiveLayer = false;
 		if ((!discover && !hasLayouts) || !layer.Active || layer.ScaleType == InterfaceScaleType.Game || Main.gameMenu
 			|| MobileJoystickConfig.Instance?.EnableMobileControls != true) return new Scope(previous, null);
 		string owner = MobileMenuSystem.GetLayerModName(layer);
@@ -130,6 +132,7 @@ internal static class MobileSpriteLayerLayout
 		if (state.Ambiguous) return new Scope(previous, null);
 		state.Start(layout, layer.ScaleType);
 		active = state;
+		HasActiveLayer = true;
 		return new Scope(previous, state);
 	}
 
@@ -138,7 +141,7 @@ internal static class MobileSpriteLayerLayout
 		private readonly LayerState previous, current;
 		internal Scope(LayerState previous, LayerState current) { this.previous = previous; this.current = current; }
 		internal void Complete() => current?.Finish();
-		public void Dispose() { current?.RestorePointer(); active = previous; }
+		public void Dispose() { current?.RestorePointer(); active = previous; HasActiveLayer = previous != null; }
 	}
 
 	internal static void PreferElementAdapter() => active?.Skip();
@@ -234,6 +237,7 @@ internal static class MobileSpriteLayerLayout
 		uploadHook = null;
 		unavailable = discover = hasLayouts = false;
 		active = null;
+		HasActiveLayer = false;
 		stateBindings.Clear();
 		layers.Clear();
 	}

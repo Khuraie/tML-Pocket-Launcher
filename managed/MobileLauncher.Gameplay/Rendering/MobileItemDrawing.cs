@@ -17,6 +17,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 	[ThreadStatic] private static Pass current;
 	[ThreadStatic] private static bool passIntercepted;
 	[ThreadStatic] private static RenderTargetBinding[] targetBuffer;
+	private static bool itemPassActive;
 	private readonly Pass previous;
 	private readonly bool previousIntercepted;
 	private readonly SpriteBatch batch;
@@ -59,7 +60,11 @@ internal readonly struct MobileItemDrawing : IDisposable
 	private static void BeginItemPass(Begin next, SpriteBatch batch, SpriteSortMode sort, BlendState blend,
 		SamplerState sampler, DepthStencilState depth, RasterizerState rasterizer, Effect effect, Matrix transform)
 	{
-		if (current.Batch == batch) {
+		if (!itemPassActive && !LegacyUiTransform.HasSlidingClip && !MobileSpriteLayerLayout.HasActiveLayer) {
+			next(batch, sort, blend, sampler, depth, rasterizer, effect, transform);
+			return;
+		}
+		if (itemPassActive && current.Batch == batch) {
 			passIntercepted = true;
 			if (current.TargetCount <= 1) {
 				var device = batch.GraphicsDevice;
@@ -78,8 +83,8 @@ internal readonly struct MobileItemDrawing : IDisposable
 				}
 			}
 		}
-		LegacyUiTransform.KeepSlidingClip(batch, ref rasterizer);
-		MobileSpriteLayerLayout.BatchBeginning(batch, sort, rasterizer, effect);
+		if (LegacyUiTransform.HasSlidingClip) LegacyUiTransform.KeepSlidingClip(batch, ref rasterizer);
+		if (MobileSpriteLayerLayout.HasActiveLayer) MobileSpriteLayerLayout.BatchBeginning(batch, sort, rasterizer, effect);
 		next(batch, sort, blend, sampler, depth, rasterizer, effect, transform);
 	}
 
@@ -113,6 +118,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 		savedTarget = Target(device, savedTargetCount);
 		current = new Pass(batch, transform, previous.Batch == batch ? previous.Desktop : savedUiMatrix,
 			rasterizer, clip, savedTarget, savedTargetCount);
+		itemPassActive = true;
 		UiMatrix(null) = transform;
 	}
 
@@ -120,6 +126,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 	{
 		bool intercepted = passIntercepted;
 		current = previous;
+		itemPassActive = previous.Batch != null;
 		passIntercepted = previousIntercepted || intercepted;
 		Main.screenWidth = savedScreenWidth;
 		Main.screenHeight = savedScreenHeight;

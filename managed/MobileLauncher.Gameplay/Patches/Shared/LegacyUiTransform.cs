@@ -11,13 +11,14 @@ internal readonly record struct LegacyUiTransform(float Scale, Vector2 Offset, b
 	private static RasterizerState slidingClip;
 	private static SpriteBatch clippedBatch;
 	private static Rectangle activeClip;
+	internal static bool HasSlidingClip => clippedBatch != null;
 	internal static Rectangle IntersectClip(SpriteBatch batch, Rectangle clip) => batch == clippedBatch ? Rectangle.Intersect(clip, activeClip) : clip;
 	internal static void KeepSlidingClip(SpriteBatch batch, ref RasterizerState rasterizer)
 	{
 		if (batch != clippedBatch || batch.GraphicsDevice.GetRenderTargetsNoAllocEXT(null) != 0) return;
 		if (rasterizer?.ScissorTestEnable != true) rasterizer = slidingClip;
 	}
-	internal static void Unload() { slidingClip?.Dispose(); slidingClip = null; }
+	internal static void Unload() { clippedBatch = null; slidingClip?.Dispose(); slidingClip = null; }
 	internal static LegacyUiTransform Identity => new(1f, Vector2.Zero);
 	internal Rectangle Clip(Rectangle screen, float uiScale)
 	{
@@ -45,12 +46,16 @@ internal readonly record struct LegacyUiTransform(float Scale, Vector2 Offset, b
 	internal readonly struct DrawScope : IDisposable
 	{
 		private readonly SpriteBatch batch;
+		private readonly SpriteBatch previousClippedBatch;
+		private readonly Rectangle previousActiveClip;
 		private readonly Matrix original, originalUi;
 		private readonly RasterizerState originalRaster;
 		private readonly Rectangle originalClip;
 		internal DrawScope(LegacyUiTransform transform, SpriteBatch batch)
 		{
 			this.batch = batch;
+			previousClippedBatch = clippedBatch;
+			previousActiveClip = activeClip;
 			original = MobileItemDrawing.Transform(batch);
 			originalUi = Main.UIScaleMatrix;
 			Matrix local = Matrix.CreateScale(transform.Scale, transform.Scale, 1f) * Matrix.CreateTranslation(transform.Offset.X, transform.Offset.Y, 0f);
@@ -71,7 +76,8 @@ internal readonly record struct LegacyUiTransform(float Scale, Vector2 Offset, b
 		}
 		public void Dispose()
 		{
-			clippedBatch = null;
+			clippedBatch = previousClippedBatch;
+			activeClip = previousActiveClip;
 			MobileItemDrawing.UiMatrix(null) = originalUi;
 			MobileItemDrawing.RestartWithTransform(batch, original, originalRaster, originalClip);
 		}

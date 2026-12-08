@@ -74,6 +74,9 @@ class LauncherSettings(private val context: Context) {
                 if (!result.has("managedMemoryMode")) {
                     result.put("managedMemoryMode", legacyManagedMemoryMode(result))
                 }
+                if (!result.has("glesDiscardTargets")) {
+                    result.put("glesDiscardTargets", true)
+                }
             }
 
     fun localizedContext(preferences: JSONObject = read()): Context {
