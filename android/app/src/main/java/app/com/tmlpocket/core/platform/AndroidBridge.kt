@@ -10,7 +10,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.os.PerformanceHintManager
@@ -20,6 +19,8 @@ import android.util.Log
 import android.view.KeyEvent
 import app.com.tmlpocket.feature.game.DiscordPresence
 import app.com.tmlpocket.feature.game.GameHostActivity
+import java.io.File
+import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
@@ -54,7 +55,12 @@ object AndroidBridge {
     @Volatile private var processPssKiB = 0
     @Volatile private var memorySamplePending = false
     private var nextMemorySampleAt = 0L
-    private val memoryWorker = Executors.newSingleThreadExecutor()
+    private val memoryWorker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "tml-mem-probe").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
 
     @JvmStatic fun startDedicatedServer(arguments: String): Int {
         val activity = activityReference?.get() ?: return -1
@@ -75,6 +81,27 @@ object AndroidBridge {
 
     @JvmStatic external fun isInventoryOpen(): Boolean
 
+    private fun readProcessRssKiB(): Int {
+        // Read VmRSS from /proc/self/status instead of Debug.getMemoryInfo (/proc/self/smaps)
+        // to avoid periodic kernel mmap_lock stalls on modded tML's large VMA table.
+        File("/proc/self/status").bufferedReader().use { reader ->
+            while (true) {
+                val line = reader.readLine() ?: return 0
+                if (line.startsWith("VmRSS:")) {
+                    var i = 6
+                    val len = line.length
+                    while (i < len && !line[i].isDigit()) i++
+                    var value = 0
+                    while (i < len && line[i].isDigit()) {
+                        value = value * 10 + (line[i] - '0')
+                        i++
+                    }
+                    return value
+                }
+            }
+        }
+    }
+
     @JvmStatic
     @Synchronized
     fun recentProcessPssKiB(): Int {
@@ -84,12 +111,13 @@ object AndroidBridge {
             memorySamplePending = true
             memoryWorker.execute {
                 try {
-                    val memory = Debug.MemoryInfo()
-                    Debug.getMemoryInfo(memory)
-                    processPssKiB = memory.totalPss
+                    processPssKiB = readProcessRssKiB()
+                } catch (error: IOException) {
+                    processPssKiB = 0
+                    android.util.Log.w(STATUS_TAG, "Could not sample game process RSS", error)
                 } catch (error: RuntimeException) {
                     processPssKiB = 0
-                    android.util.Log.w(STATUS_TAG, "Could not sample game process PSS", error)
+                    android.util.Log.w(STATUS_TAG, "Could not sample game process RSS", error)
                 } finally {
                     memorySamplePending = false
                 }

@@ -51,6 +51,8 @@ std::atomic<int> g_gl_consecutive_failures{0};
 std::atomic<bool> g_gl_bypassed{false};
 bool g_gl_unavailable = false;
 ANativeWindow* g_gl_window = nullptr;
+std::atomic<bool> g_gl_ready_fast{false};
+std::atomic<ANativeWindow*> g_gl_window_fast{nullptr};
 std::uint64_t g_gl_refresh_ns = 0;
 std::vector<std::uint64_t> g_gl_supported_refresh_ns;
 std::uint64_t g_gl_applied_swap_ns = 0;
@@ -86,6 +88,8 @@ bool is_vk_enabled_by_env() {
 
 void update_any_active_locked() {
     const bool gl_effective = g_gl_active && !g_gl_swap_failed && !g_gl_bypassed.load(std::memory_order_relaxed);
+    g_gl_window_fast.store(g_gl_window, std::memory_order_release);
+    g_gl_ready_fast.store(g_gl_active && !g_gl_swap_failed, std::memory_order_release);
     g_any_swappy_active.store(
         !g_shutting_down.load(std::memory_order_acquire) && (g_vk_active || gl_effective),
         std::memory_order_release);
@@ -173,7 +177,7 @@ bool ensure_gl_initialized_locked(ANativeWindow* native_window) {
 
     // Keep hardware VSync/presentation pacing without auto-halving 60 -> 30 FPS on transient spikes.
     SwappyGL_setAutoSwapInterval(false);
-    SwappyGL_setAutoPipelineMode(true);
+    SwappyGL_setAutoPipelineMode(false);
     SwappyGL_setMaxAutoSwapIntervalNS(kSwappyMaxAutoSwapIntervalNs);
     if (native_window != nullptr) {
         SwappyGL_setWindow(native_window);
@@ -354,7 +358,7 @@ extern "C" int tml_swappy_vk_init_swapchain(
 
     // Keep hardware VSync/presentation pacing without auto-halving 60 -> 30 FPS on transient spikes.
     SwappyVk_setAutoSwapInterval(false);
-    SwappyVk_setAutoPipelineMode(true);
+    SwappyVk_setAutoPipelineMode(false);
     SwappyVk_setMaxAutoSwapIntervalNS(mobile_launcher::kSwappyMaxAutoSwapIntervalNs);
     if (native_window != nullptr) {
         SwappyVk_setWindow(vk_device, vk_swapchain, static_cast<ANativeWindow*>(native_window));
@@ -485,7 +489,13 @@ extern "C" int tml_swappy_gl_swap(void* egl_display, void* egl_surface, void* na
         return 0;
     }
 
-    {
+    const bool fast_ready =
+        mobile_launcher::g_gl_ready_fast.load(std::memory_order_acquire) &&
+        (native_window == nullptr ||
+            native_window == mobile_launcher::g_gl_window_fast.load(std::memory_order_acquire)) &&
+        !mobile_launcher::g_gl_interval_dirty.load(std::memory_order_acquire) &&
+        !mobile_launcher::g_gl_reset_requested.load(std::memory_order_acquire);
+    if (!fast_ready) {
         std::lock_guard lock(mobile_launcher::g_swappy_mutex);
         if (!mobile_launcher::ensure_gl_initialized_locked(static_cast<ANativeWindow*>(native_window))) {
             return 0;

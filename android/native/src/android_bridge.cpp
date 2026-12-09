@@ -60,10 +60,12 @@ jobject g_activity = nullptr;
 jclass g_bridge_class = nullptr;
 BridgeMethods g_bridge_methods{};
 std::deque<QueuedAndroidEvent> g_queued_events;
+std::atomic<std::size_t> g_queued_event_count{0};
 // Only game-thread polling removes commands. Activity destruction discards pending gestures.
 constexpr std::size_t kMaxEditorCommands = 128;
 constexpr int kMaxEditorCommandBytes = 4095;
 std::deque<std::string> g_editor_commands;
+std::atomic<std::size_t> g_editor_command_count{0};
 std::atomic_bool g_touch_mouse_enabled{false};
 // World-scoped state published by the managed game thread, not Activity state.
 std::atomic_bool g_inventory_open{false};
@@ -289,6 +291,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
         if (local_class != nullptr) {
             g_bridge_class = static_cast<jclass>(env->NewGlobalRef(local_class));
             g_bridge_methods.open_url = resolve_static_method(env, local_class, "openUrl", "(Ljava/lang/String;)I");
+            g_bridge_methods.open_workshop = resolve_static_method(env, local_class, "openWorkshop", "()I");
             g_bridge_methods.get_clipboard_text = resolve_static_method(env, local_class, "getClipboardText", "()Ljava/lang/String;");
             g_bridge_methods.set_clipboard_text = resolve_static_method(env, local_class, "setClipboardText", "(Ljava/lang/String;)I");
             g_bridge_methods.set_orientation = resolve_static_method(env, local_class, "setOrientation", "(I)I");
@@ -356,7 +359,9 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeClearBridgeActivity(
         }
         g_bridge_methods = BridgeMethods{};
         g_queued_events.clear();
+        g_queued_event_count.store(0, std::memory_order_release);
         g_editor_commands.clear();
+        g_editor_command_count.store(0, std::memory_order_release);
         g_back_requested.store(false);
         g_keyboard_requested.store(false);
         g_editor_request.store(0);
@@ -464,17 +469,24 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativePostAndroidEvent(
         .text = nullptr
     };
     g_queued_events.push_back(QueuedAndroidEvent{event, std::move(text_value)});
+    g_queued_event_count.store(g_queued_events.size(), std::memory_order_release);
 }
 
 extern "C" int tml_pocket_bridge_start_dedicated_server(const char* arguments) {
+    if (!arguments) return -1;
     auto* env = mobile_launcher_get_env();
-    if (!env || !arguments) return -1;
+    if (!env) return -1;
     auto text = env->NewStringUTF(arguments);
-    if (!text) return -1;
+    if (!text) {
+        clear_exception(env);
+        mobile_launcher_detach_current_thread();
+        return -1;
+    }
     jvalue arg{};
     arg.l = text;
     int pid = call_int(env, nullptr, "startDedicatedServer", "(Ljava/lang/String;)I", &arg);
     env->DeleteLocalRef(text);
+    mobile_launcher_detach_current_thread();
     return pid;
 }
 
@@ -750,11 +762,16 @@ extern "C" int tml_pocket_bridge_begin_text_prompt(
 
 extern "C" int tml_pocket_bridge_poll_event(TmlPocketAndroidEvent* event) {
     if (event == nullptr) return 0;
+    if (g_queued_event_count.load(std::memory_order_acquire) == 0) return 0;
     std::lock_guard lock(g_bridge_mutex);
-    if (g_queued_events.empty()) return 0;
+    if (g_queued_events.empty()) {
+        g_queued_event_count.store(0, std::memory_order_release);
+        return 0;
+    }
 
     auto queued = std::move(g_queued_events.front());
     g_queued_events.pop_front();
+    g_queued_event_count.store(g_queued_events.size(), std::memory_order_release);
     g_last_event_text = std::move(queued.text);
     *event = queued.event;
     event->text = g_last_event_text.empty() ? nullptr : g_last_event_text.c_str();
@@ -777,18 +794,24 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativePostEditorCommand(
     std::lock_guard lock(g_bridge_mutex);
     if (g_activity == nullptr || g_editor_commands.size() >= kMaxEditorCommands) return JNI_FALSE;
     g_editor_commands.push_back(std::move(text));
+    g_editor_command_count.store(g_editor_commands.size(), std::memory_order_release);
     return JNI_TRUE;
 }
 
 extern "C" int tml_pocket_bridge_poll_editor_command(char* buffer, int capacity) {
     if (buffer == nullptr || capacity <= 0) return 0;
+    if (g_editor_command_count.load(std::memory_order_acquire) == 0) return 0;
     std::lock_guard lock(g_bridge_mutex);
-    if (g_editor_commands.empty()) return 0;
+    if (g_editor_commands.empty()) {
+        g_editor_command_count.store(0, std::memory_order_release);
+        return 0;
+    }
     const auto& command = g_editor_commands.front();
     if (command.size() >= static_cast<std::size_t>(capacity)) return 0;
     const auto size = static_cast<int>(command.size());
     std::memcpy(buffer, command.c_str(), size + 1);
     g_editor_commands.pop_front();
+    g_editor_command_count.store(g_editor_commands.size(), std::memory_order_release);
     return size;
 }
 

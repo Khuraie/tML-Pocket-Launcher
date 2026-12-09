@@ -76,6 +76,7 @@ std::int32_t read_profile_target_scale_pct() {
 
 AdpfState g_state;
 std::atomic<bool> g_paused{false};
+std::atomic<bool> g_unavailable{false};
 std::atomic<std::int32_t> g_thermal_pressure{kThermalPressureNormal};
 std::atomic<float> g_thermal_headroom{std::numeric_limits<float>::quiet_NaN()};
 
@@ -126,6 +127,7 @@ void ensure_initialized_locked() {
 
     if (is_disabled_by_env()) {
         g_state.backend = AdpfBackend::Unavailable;
+        g_unavailable.store(true, std::memory_order_release);
         log_info("ADPF: disabled via TML_PERF_ADPF=0");
         return;
     }
@@ -133,6 +135,7 @@ void ensure_initialized_locked() {
     const int api_level = android_get_device_api_level();
     if (api_level < 31) {
         g_state.backend = AdpfBackend::Unavailable;
+        g_unavailable.store(true, std::memory_order_release);
         log_info_fmt("ADPF: unavailable on API %d (< 31); using clean no-op", api_level);
         return;
     }
@@ -194,7 +197,8 @@ void adpf_set_paused(bool paused) {
 }
 
 void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t actual_duration_nanos) {
-    if (g_paused.load(std::memory_order_relaxed)) {
+    if (g_paused.load(std::memory_order_relaxed) ||
+        g_unavailable.load(std::memory_order_acquire)) {
         return;
     }
     if (!adpf_is_valid_actual_duration_nanos(actual_duration_nanos)) {
@@ -229,6 +233,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
                         tid,
                         static_cast<long long>(clamped_target));
                     g_state.backend = AdpfBackend::Unavailable;
+                    g_unavailable.store(true, std::memory_order_release);
                     return;
                 }
                 g_state.session_tid = tid;
@@ -253,6 +258,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
                     if (g_state.session == nullptr) {
                         log_warn_fmt("ADPF: failed to recreate session for tid=%d; disabling", tid);
                         g_state.backend = AdpfBackend::Unavailable;
+                        g_unavailable.store(true, std::memory_order_release);
                         return;
                     }
                     g_state.session_tid = tid;
@@ -290,6 +296,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
             std::lock_guard lock(g_state.mutex);
             if (g_state.backend == AdpfBackend::JavaFallback) {
                 g_state.backend = AdpfBackend::Unavailable;
+                g_unavailable.store(true, std::memory_order_release);
                 log_info("ADPF: Java PerformanceHintManager unsupported on this device; disabling");
             }
         }
@@ -323,6 +330,7 @@ void adpf_shutdown() {
 
     std::lock_guard lock(g_state.mutex);
     close_ndk_session_locked();
+    g_unavailable.store(false, std::memory_order_release);
     if (g_state.backend != AdpfBackend::Uninitialized) {
         g_state.backend = AdpfBackend::Uninitialized;
     }

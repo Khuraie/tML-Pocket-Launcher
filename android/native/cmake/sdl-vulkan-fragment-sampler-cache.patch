@@ -1,32 +1,126 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 84170b7..a93d4a8 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
-@@ -1074,6 +1074,14 @@
+@@ -1074,6 +1074,28 @@ typedef struct VulkanCommandPool VulkanCommandPool;
  
  typedef struct VulkanRenderer VulkanRenderer;
  
++#define VULKAN_FRAGMENT_SAMPLER_CACHE_BUCKETS 128u
++#define VULKAN_FRAGMENT_SAMPLER_CACHE_WAYS 2u
++#define VULKAN_TRACKED_RESOURCE_HASH_SIZE 1024u
++#define VULKAN_TRACKED_RESOURCE_MAX_PROBES 8u
++
 +typedef struct FragmentSamplerSet
 +{
 +    DescriptorSetLayout *layout;
-+    VkImageView view;
-+    VkSampler sampler;
++    VkImageView view0;
++    VkSampler sampler0;
++    VkImageView view1;
++    VkSampler sampler1;
 +    VkDescriptorSet set;
++    Uint32 gen;
 +} FragmentSamplerSet;
++
++typedef struct TrackedResourceHashEntry
++{
++    const void *ptr;
++    Uint32 gen;
++} TrackedResourceHashEntry;
 +
  typedef struct VulkanCommandBuffer
  {
      CommandBufferCommonHeader common;
-@@ -1116,6 +1124,10 @@
-     // Resource bind state
+@@ -1117,6 +1139,13 @@ typedef struct VulkanCommandBuffer
  
      DescriptorSetCache *descriptorSetCache; // acquired when command buffer is acquired
-+
-+    FragmentSamplerSet fragmentSamplerSets[32];
-+    Uint32 fragmentSamplerSetCount;
-+    Uint32 nextFragmentSamplerSet;
  
++    FragmentSamplerSet fragmentSamplerSets[VULKAN_FRAGMENT_SAMPLER_CACHE_BUCKETS * VULKAN_FRAGMENT_SAMPLER_CACHE_WAYS];
++    Uint32 fragmentSamplerCacheGen;
++    Uint32 fragmentSamplerCacheVictim;
++    TrackedResourceHashEntry trackedResourceHash[VULKAN_TRACKED_RESOURCE_HASH_SIZE];
++    Uint32 trackedResourceGen;
++    bool trackedResourceHashOverflow;
++
      bool needNewVertexResourceDescriptorSet;
      bool needNewVertexUniformDescriptorSet;
-@@ -5798,27 +5810,23 @@
+     bool needNewVertexUniformOffsets;
+@@ -2532,21 +2561,59 @@ static Uint8 VULKAN_INTERNAL_BindMemoryForBuffer(
+     commandBuffer->array[commandBuffer->count] = resource;          \
+     commandBuffer->count += 1;
+ 
+-#define TRACK_RESOURCE(resource, type, array, count, capacity)  \
+-    for (Sint32 i = commandBuffer->count - 1; i >= 0; i -= 1) { \
+-        if (commandBuffer->array[i] == resource) {              \
+-            return;                                             \
+-        }                                                       \
+-    }                                                           \
+-                                                                \
+-    if (commandBuffer->count == commandBuffer->capacity) {      \
+-        commandBuffer->capacity += 1;                           \
+-        commandBuffer->array = SDL_realloc(                     \
+-            commandBuffer->array,                               \
+-            commandBuffer->capacity * sizeof(type));            \
+-    }                                                           \
+-    commandBuffer->array[commandBuffer->count] = resource;      \
+-    commandBuffer->count += 1;                                  \
++#define TRACK_RESOURCE(resource, type, array, count, capacity)                       \
++    {                                                                                \
++        const Uint32 _gen = commandBuffer->trackedResourceGen;                       \
++        if (_gen != 0) {                                                             \
++            Uint64 _h = (Uint64)(uintptr_t)(resource);                               \
++            _h ^= _h >> 16;                                                          \
++            _h *= 0x45d9f3bULL;                                                      \
++            _h ^= _h >> 16;                                                          \
++            Uint32 _idx = (Uint32)_h & (VULKAN_TRACKED_RESOURCE_HASH_SIZE - 1u);     \
++            bool _inserted = false;                                                  \
++            for (Uint32 _p = 0; _p < VULKAN_TRACKED_RESOURCE_MAX_PROBES; _p += 1) {  \
++                TrackedResourceHashEntry *_e =                                       \
++                    &commandBuffer->trackedResourceHash[(_idx + _p) &                \
++                    (VULKAN_TRACKED_RESOURCE_HASH_SIZE - 1u)];                       \
++                if (_e->gen == _gen) {                                               \
++                    if (_e->ptr == (const void *)(resource)) {                       \
++                        return;                                                      \
++                    }                                                                \
++                } else {                                                             \
++                    if (!commandBuffer->trackedResourceHashOverflow) {               \
++                        _e->ptr = (const void *)(resource);                          \
++                        _e->gen = _gen;                                              \
++                        _inserted = true;                                            \
++                    }                                                                \
++                    break;                                                           \
++                }                                                                    \
++            }                                                                        \
++            if (!_inserted) {                                                        \
++                for (Sint32 _i = commandBuffer->count - 1; _i >= 0; _i -= 1) {       \
++                    if (commandBuffer->array[_i] == (resource)) {                    \
++                        return;                                                      \
++                    }                                                                \
++                }                                                                    \
++                commandBuffer->trackedResourceHashOverflow = true;                   \
++            }                                                                        \
++        } else {                                                                     \
++            for (Sint32 _i = commandBuffer->count - 1; _i >= 0; _i -= 1) {           \
++                if (commandBuffer->array[_i] == (resource)) {                        \
++                    return;                                                          \
++                }                                                                    \
++            }                                                                        \
++        }                                                                            \
++    }                                                                                \
++                                                                                     \
++    if (commandBuffer->count == commandBuffer->capacity) {                           \
++        commandBuffer->capacity =                                                    \
++            commandBuffer->capacity ? (commandBuffer->capacity * 2) : 16;            \
++        commandBuffer->array = SDL_realloc(                                          \
++            commandBuffer->array,                                                    \
++            commandBuffer->capacity * sizeof(type));                                 \
++    }                                                                                \
++    commandBuffer->array[commandBuffer->count] = resource;                           \
++    commandBuffer->count += 1;                                                       \
+     SDL_AtomicIncRef(&resource->referenceCount);
+ 
+ static void VULKAN_INTERNAL_TrackBuffer(
+@@ -5791,27 +5858,23 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
      Uint32 imageInfoCount = 0;
      Uint32 dynamicOffsetCount = 0;
  
@@ -39,6 +133,7 @@
 -        !commandBuffer->needNewFragmentUniformDescriptorSet &&
 -        !commandBuffer->needNewFragmentUniformOffsets
 -    ) {
+-        return;
 +    if (commandBuffer->needVertexBufferBind) {
 +        if (commandBuffer->vertexBufferCount > 0) {
 +            renderer->vkCmdBindVertexBuffers(
@@ -46,18 +141,8 @@
 +                commandBuffer->vertexBuffers, commandBuffer->vertexBufferOffsets);
 +        }
 +        commandBuffer->needVertexBufferBind = false;
-+    }
-+
-+    const bool otherSetsDirty =
-+        commandBuffer->needNewVertexResourceDescriptorSet ||
-+        commandBuffer->needNewVertexUniformDescriptorSet ||
-+        commandBuffer->needNewVertexUniformOffsets ||
-+        commandBuffer->needNewFragmentUniformDescriptorSet ||
-+        commandBuffer->needNewFragmentUniformOffsets;
-+    if (!otherSetsDirty && !commandBuffer->needNewFragmentResourceDescriptorSet) {
-         return;
--    }
--
+     }
+ 
 -    if (commandBuffer->needVertexBufferBind && commandBuffer->vertexBufferCount > 0) {
 -        renderer->vkCmdBindVertexBuffers(
 -            commandBuffer->commandBuffer,
@@ -67,10 +152,18 @@
 -            commandBuffer->vertexBufferOffsets);
 -
 -        commandBuffer->needVertexBufferBind = false;
++    const bool otherSetsDirty =
++        commandBuffer->needNewVertexResourceDescriptorSet ||
++        commandBuffer->needNewVertexUniformDescriptorSet ||
++        commandBuffer->needNewVertexUniformOffsets ||
++        commandBuffer->needNewFragmentUniformDescriptorSet ||
++        commandBuffer->needNewFragmentUniformOffsets;
++    if (!otherSetsDirty && !commandBuffer->needNewFragmentResourceDescriptorSet) {
++        return;
      }
  
      resourceLayout = commandBuffer->currentGraphicsPipeline->resourceLayout;
-@@ -5937,9 +5945,26 @@
+@@ -5930,9 +5993,65 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
          commandBuffer->needNewVertexUniformDescriptorSet = false;
      }
  
@@ -78,48 +171,85 @@
 -        dynamicOffsets[dynamicOffsetCount] = commandBuffer->vertexUniformBuffers[i]->drawOffset;
 -        dynamicOffsetCount += 1;
 +    FragmentSamplerSet *cacheSlot = NULL;
++    VkImageView cachedView0 = VK_NULL_HANDLE;
++    VkSampler cachedSampler0 = VK_NULL_HANDLE;
++    VkImageView cachedView1 = VK_NULL_HANDLE;
++    VkSampler cachedSampler1 = VK_NULL_HANDLE;
 +    if (commandBuffer->needNewFragmentResourceDescriptorSet &&
-+        resourceLayout->fragmentSamplerCount == 1 &&
++        resourceLayout->fragmentSamplerCount >= 1 &&
++        resourceLayout->fragmentSamplerCount <= 2 &&
 +        resourceLayout->fragmentStorageTextureCount == 0 &&
 +        resourceLayout->fragmentStorageBufferCount == 0) {
 +        DescriptorSetLayout *layout = resourceLayout->descriptorSetLayouts[2];
-+        VkImageView view = commandBuffer->fragmentSamplerTextureViewBindings[0];
-+        VkSampler sampler = commandBuffer->fragmentSamplerBindings[0];
-+        for (Uint32 i = 0; i < commandBuffer->fragmentSamplerSetCount; i++) {
-+            const FragmentSamplerSet *entry = &commandBuffer->fragmentSamplerSets[i];
-+            if (entry->view == view && entry->sampler == sampler && entry->layout == layout) {
-+                commandBuffer->fragmentResourceDescriptorSet = entry->set;
-+                commandBuffer->needNewFragmentResourceDescriptorSet = false;
-+                break;
++        cachedView0 = commandBuffer->fragmentSamplerTextureViewBindings[0];
++        cachedSampler0 = commandBuffer->fragmentSamplerBindings[0];
++        if (resourceLayout->fragmentSamplerCount == 2) {
++            cachedView1 = commandBuffer->fragmentSamplerTextureViewBindings[1];
++            cachedSampler1 = commandBuffer->fragmentSamplerBindings[1];
++        }
++        Uint64 h = (Uint64)(uintptr_t)layout;
++        Uint64 raw = 0;
++        SDL_memcpy(&raw, &cachedView0, sizeof(cachedView0));
++        h ^= raw * 0x9e3779b97f4a7c15ULL;
++        raw = 0;
++        SDL_memcpy(&raw, &cachedSampler0, sizeof(cachedSampler0));
++        h ^= raw * 0xbf58476d1ce4e5b9ULL;
++        if (resourceLayout->fragmentSamplerCount == 2) {
++            raw = 0;
++            SDL_memcpy(&raw, &cachedView1, sizeof(cachedView1));
++            h ^= raw * 0x94d049bb133111ebULL;
++            raw = 0;
++            SDL_memcpy(&raw, &cachedSampler1, sizeof(cachedSampler1));
++            h ^= raw * 0x517cc1b727220a95ULL;
++        }
++        h ^= h >> 33;
++        h *= 0xff51afd7ed558ccdULL;
++        h ^= h >> 33;
++        const Uint32 base = ((Uint32)h & (VULKAN_FRAGMENT_SAMPLER_CACHE_BUCKETS - 1u)) * VULKAN_FRAGMENT_SAMPLER_CACHE_WAYS;
++        const Uint32 gen = commandBuffer->fragmentSamplerCacheGen;
++        FragmentSamplerSet *emptySlot = NULL;
++        for (Uint32 w = 0; w < VULKAN_FRAGMENT_SAMPLER_CACHE_WAYS; w += 1) {
++            FragmentSamplerSet *entry = &commandBuffer->fragmentSamplerSets[base + w];
++            if (entry->gen == gen) {
++                if (entry->view0 == cachedView0 &&
++                    entry->sampler0 == cachedSampler0 &&
++                    entry->view1 == cachedView1 &&
++                    entry->sampler1 == cachedSampler1 &&
++                    entry->layout == layout) {
++                    commandBuffer->fragmentResourceDescriptorSet = entry->set;
++                    commandBuffer->needNewFragmentResourceDescriptorSet = false;
++                    break;
++                }
++            } else if (emptySlot == NULL) {
++                emptySlot = entry;
 +            }
 +        }
 +
 +        if (commandBuffer->needNewFragmentResourceDescriptorSet) {
-+            cacheSlot = &commandBuffer->fragmentSamplerSets[commandBuffer->nextFragmentSamplerSet];
++            cacheSlot = emptySlot != NULL ? emptySlot
++                : &commandBuffer->fragmentSamplerSets[base + (commandBuffer->fragmentSamplerCacheVictim++ & 1u)];
 +        }
      }
  
      if (commandBuffer->needNewFragmentResourceDescriptorSet) {
-@@ -6019,6 +6044,18 @@
+@@ -6012,6 +6131,16 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
              bufferInfoCount += 1;
          }
  
 +        if (cacheSlot && commandBuffer->fragmentResourceDescriptorSet != VK_NULL_HANDLE) {
 +            // Evict only the lookup entry. Recorded draws still own the old pool slot.
 +            cacheSlot->layout = descriptorSetLayout;
-+            cacheSlot->view = commandBuffer->fragmentSamplerTextureViewBindings[0];
-+            cacheSlot->sampler = commandBuffer->fragmentSamplerBindings[0];
++            cacheSlot->view0 = cachedView0;
++            cacheSlot->sampler0 = cachedSampler0;
++            cacheSlot->view1 = cachedView1;
++            cacheSlot->sampler1 = cachedSampler1;
 +            cacheSlot->set = commandBuffer->fragmentResourceDescriptorSet;
-+            const Uint32 capacity = SDL_arraysize(commandBuffer->fragmentSamplerSets);
-+            commandBuffer->nextFragmentSamplerSet = (commandBuffer->nextFragmentSamplerSet + 1) % capacity;
-+            if (commandBuffer->fragmentSamplerSetCount < capacity) {
-+                commandBuffer->fragmentSamplerSetCount++;
-+            }
++            cacheSlot->gen = commandBuffer->fragmentSamplerCacheGen;
 +        }
          commandBuffer->needNewFragmentResourceDescriptorSet = false;
      }
  
-@@ -6056,17 +6093,27 @@
+@@ -6049,18 +6178,28 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
          commandBuffer->needNewFragmentUniformDescriptorSet = false;
      }
  
@@ -144,23 +274,76 @@
          dynamicOffsets[dynamicOffsetCount] = commandBuffer->fragmentUniformBuffers[i]->drawOffset;
          dynamicOffsetCount += 1;
      }
--
+ 
 -    renderer->vkUpdateDescriptorSets(
 -        renderer->logicalDevice,
 -        writeCount,
 -        writeDescriptorSets,
 -        0,
 -        NULL);
- 
+-
      VkDescriptorSet sets[4];
      sets[0] = commandBuffer->vertexResourceDescriptorSet;
-@@ -10238,6 +10285,9 @@
+     sets[1] = commandBuffer->vertexUniformDescriptorSet;
+@@ -8691,6 +8830,11 @@ static void VULKAN_BindGraphicsPipeline(
+     VulkanCommandBuffer *vulkanCommandBuffer = (VulkanCommandBuffer *)commandBuffer;
+     VulkanRenderer *renderer = vulkanCommandBuffer->renderer;
+     VulkanGraphicsPipeline *pipeline = (VulkanGraphicsPipeline *)graphicsPipeline;
++    VulkanGraphicsPipeline *previousPipeline = vulkanCommandBuffer->currentGraphicsPipeline;
++
++    if (previousPipeline == pipeline) {
++        return;
++    }
+ 
+     renderer->vkCmdBindPipeline(
+         vulkanCommandBuffer->commandBuffer,
+@@ -8701,6 +8845,12 @@ static void VULKAN_BindGraphicsPipeline(
+ 
+     VULKAN_INTERNAL_TrackGraphicsPipeline(vulkanCommandBuffer, pipeline);
+ 
++    // Identical pipeline layouts keep all currently bound descriptor sets valid (Vulkan 14.2.2).
++    if (previousPipeline != NULL &&
++        previousPipeline->resourceLayout == pipeline->resourceLayout) {
++        return;
++    }
++
+     // Acquire uniform buffers if necessary
+     for (Uint32 i = 0; i < pipeline->resourceLayout->vertexUniformBufferCount; i += 1) {
+         if (vulkanCommandBuffer->vertexUniformBuffers[i] == NULL) {
+@@ -10024,7 +10174,7 @@ static bool VULKAN_INTERNAL_AllocateCommandBuffer(
+ 
+     CHECK_VULKAN_ERROR_AND_RETURN(vulkanResult, vkAllocateCommandBuffers, false);
+ 
+-    commandBuffer = SDL_malloc(sizeof(VulkanCommandBuffer));
++    commandBuffer = SDL_calloc(1, sizeof(VulkanCommandBuffer));
+     commandBuffer->renderer = renderer;
+     commandBuffer->commandPool = vulkanCommandPool;
+     commandBuffer->commandBuffer = commandBufferHandle;
+@@ -10231,6 +10381,18 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
      }
  
      commandBuffer->descriptorSetCache = descriptorSetCache;
 +    // Pool slots can be reused from here on. No cached set survives a recording.
-+    commandBuffer->fragmentSamplerSetCount = 0;
-+    commandBuffer->nextFragmentSamplerSet = 0;
++    commandBuffer->fragmentSamplerCacheGen += 1;
++    if (commandBuffer->fragmentSamplerCacheGen == 0) {
++        SDL_zeroa(commandBuffer->fragmentSamplerSets);
++        commandBuffer->fragmentSamplerCacheGen = 1;
++    }
++    commandBuffer->trackedResourceGen += 1;
++    if (commandBuffer->trackedResourceGen == 0) {
++        SDL_zeroa(commandBuffer->trackedResourceHash);
++        commandBuffer->trackedResourceGen = 1;
++    }
++    commandBuffer->trackedResourceHashOverflow = false;
  
      // Reset state
+ 
+@@ -10304,7 +10466,7 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+      */
+     result = renderer->vkResetCommandBuffer(
+         commandBuffer->commandBuffer,
+-        VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
++        0);
+ 
+     CHECK_VULKAN_ERROR_AND_RETURN(result, vkResetCommandBuffer, NULL);
  

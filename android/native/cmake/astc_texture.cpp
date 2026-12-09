@@ -17,6 +17,9 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
+#ifdef __ANDROID__
+#include <sys/resource.h>
+#endif
 
 struct TmlAstcSpool
 {
@@ -250,6 +253,10 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
         for (unsigned int tid = 1u; tid < multiThreads; ++tid)
         {
             encoder->workers.emplace_back([encoder, tid]() {
+#ifdef __ANDROID__
+                // Background ASTC workers should not preempt the game render thread.
+                setpriority(PRIO_PROCESS, 0, 10);
+#endif
                 uint64_t seenGen = 0;
                 while (true)
                 {
@@ -419,16 +426,6 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
         return nullptr;
     }
 
-    auto *shrunk = static_cast<uint8_t *>(std::realloc(original->zipped, original->compressedSize));
-    if (shrunk) original->zipped = shrunk;
-    else
-    {
-        TmlAstc_FreeBlocks(*blocks);
-        *blocks = nullptr;
-        TmlAstc_FreeOriginal(original);
-        return nullptr;
-    }
-
     {
         std::lock_guard<std::mutex> lock(encoder->mutex);
         void *planes[] = { const_cast<void *>(rgba) };
@@ -499,6 +496,11 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
         TmlAstc_FreeOriginal(original);
         return nullptr;
     }
+    if (original->compressedSize < maxCompressed)
+    {
+        auto *shrunk = static_cast<uint8_t *>(std::realloc(original->zipped, original->compressedSize));
+        if (shrunk) original->zipped = shrunk;
+    }
     return original;
 }
 
@@ -517,6 +519,7 @@ void TmlAstc_FreeBlocks(uint8_t *blocks)
 int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int height,
     void *destination, size_t destinationSize)
 {
+    if (!original || !destination) return 0;
     if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > original->width || y > original->height ||
         width > original->width - x || height > original->height - y ||
         static_cast<size_t>(width) * height > destinationSize / 4) return 0;

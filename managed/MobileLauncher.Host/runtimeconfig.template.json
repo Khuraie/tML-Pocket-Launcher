@@ -1,6 +1,5 @@
 {
   "configProperties": {
-    "DEFAULT_STACK_SIZE": "800000",
-    "System.GC.ConserveMemory": 9
+    "DEFAULT_STACK_SIZE": "800000"
   }
 }
