@@ -1249,26 +1249,14 @@ index 0dca232..3e2df20 100644
  
  	textureRegion.texture = texture;
  	textureRegion.layer = layer;
-@@ -4487,10 +4617,19 @@ static void SDLGPU_AddDisposeVertexBuffer(
- ) {
- 	SDLGPU_Renderer *renderer = (SDLGPU_Renderer*) driverData;
- 	SDLGPU_BufferHandle *bufferHandle = (SDLGPU_BufferHandle*) buffer;
-+	uint32_t i;
- 	if (bufferHandle == NULL)
- 	{
- 		return;
+@@ -4468,6 +4598,7 @@ static void SDLGPU_INTERNAL_FreeBufferHandle(
+ 			if (renderer->vertexBindings[i].vertexBuffer == (FNA3D_Buffer*) bufferHandle)
+ 			{
+ 				renderer->vertexBindings[i].vertexBuffer = NULL;
++				renderer->lastBindingsValid = 0;
+ 			}
+ 		}
  	}
-+	for (i = 0; i < renderer->numVertexBindings; i += 1)
-+	{
-+		if (renderer->vertexBindings[i].vertexBuffer == buffer)
-+		{
-+			renderer->lastBindingsValid = 0;
-+			break;
-+		}
-+	}
- 	bufferHandle->isIndexBuffer = 0;
- 	SDLGPU_INTERNAL_QueueBufferDisposal(renderer, bufferHandle);
- }
 @@ -4533,7 +4672,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
  	bool usingTemporaryTransferBuffer = false;
  	uint8_t *dst;

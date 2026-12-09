@@ -90,7 +90,7 @@ index 54e0695..95c173b 100644
  	FNA3D_VertexBufferBinding vertexBindings[MAX_BOUND_VERTEX_BUFFERS];
  	FNA3D_VertexElement vertexElements[MAX_BOUND_VERTEX_BUFFERS][MAX_VERTEX_ATTRIBUTES];
  	SDL_GPUBufferBinding vertexBufferBindings[MAX_BOUND_VERTEX_BUFFERS];
-@@ -580,12 +604,15 @@ typedef struct SDLGPU_Renderer
+@@ -580,12 +604,17 @@ typedef struct SDLGPU_Renderer
  
  	/* Index buffer state shadowing */
  	SDL_GPUBufferBinding indexBufferBinding;
@@ -98,10 +98,12 @@ index 54e0695..95c173b 100644
  
  	/* Sampler bind settings */
  	SDL_GPUTextureSamplerBinding vertexTextureSamplerBindings[MAX_VERTEXTEXTURE_SAMPLERS];
++	SDLGPU_TextureHandle *boundVertexTextureHandles[MAX_VERTEXTEXTURE_SAMPLERS];
 +	uint32_t boundVertexSamplerSlots;
  	uint8_t needVertexSamplerBind;
  
  	SDL_GPUTextureSamplerBinding fragmentTextureSamplerBindings[MAX_TEXTURE_SAMPLERS];
++	SDLGPU_TextureHandle *boundFragmentTextureHandles[MAX_TEXTURE_SAMPLERS];
 +	uint32_t boundFragmentSamplerSlots;
  	uint8_t needFragmentSamplerBind;
  
@@ -1122,7 +1124,7 @@ index 54e0695..95c173b 100644
  }
  
  static SDL_GPUSampler* SDLGPU_INTERNAL_FetchSamplerState(
-@@ -1955,52 +2513,35 @@ static void SDLGPU_VerifyVertexSampler(
+@@ -1955,52 +2513,36 @@ static void SDLGPU_VerifyVertexSampler(
  	SDLGPU_TextureHandle *textureHandle = (SDLGPU_TextureHandle*) texture;
  	SDL_GPUSampler *gpuSampler;
  	MOJOSHADER_sdlShaderData *vertShader, *blah;
@@ -1145,6 +1147,7 @@ index 54e0695..95c173b 100644
 +		SDL_GPUTexture *dummyTexture;
 +		MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &vertShader, &blah);
 +		dummyTexture = SDLGPU_INTERNAL_GetDummyTextureForShaderSlot(renderer, vertShader, index);
++		renderer->boundVertexTextureHandles[index] = NULL;
  
 -				if (samplerType == MOJOSHADER_SAMPLER_2D)
 -				{
@@ -1192,7 +1195,7 @@ index 54e0695..95c173b 100644
  	}
  
  	gpuSampler = SDLGPU_INTERNAL_FetchSamplerState(
-@@ -2025,51 +2566,35 @@ static void SDLGPU_VerifySampler(
+@@ -2025,51 +2566,36 @@ static void SDLGPU_VerifySampler(
  	SDLGPU_TextureHandle *textureHandle = (SDLGPU_TextureHandle*) texture;
  	SDL_GPUSampler *gpuSampler;
  	MOJOSHADER_sdlShaderData *blah, *fragShader;
@@ -1208,6 +1211,7 @@ index 54e0695..95c173b 100644
 +		SDL_GPUTexture *dummyTexture;
 +		MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &blah, &fragShader);
 +		dummyTexture = SDLGPU_INTERNAL_GetDummyTextureForShaderSlot(renderer, fragShader, index);
++		renderer->boundFragmentTextureHandles[index] = NULL;
  
 -		if (fragShader)
 -		{
@@ -1445,13 +1449,32 @@ index 54e0695..95c173b 100644
  }
  
  /* Actually bind all deferred state before drawing! */
-@@ -2444,13 +3033,36 @@ static void SDLGPU_INTERNAL_BindDeferredState(
+@@ -2444,13 +3033,55 @@ static void SDLGPU_INTERNAL_BindDeferredState(
  	SDL_GPUBuffer *indexBuffer, /* can be NULL */
  	SDL_GPUIndexElementSize indexElementSize
  ) {
 +	if (SDL_GetAtomicInt(&renderer->pendingTextureCycleRebind))
 +	{
++		uint32_t slot;
 +		SDL_SetAtomicInt(&renderer->pendingTextureCycleRebind, 0);
++		for (slot = 0; slot < MAX_VERTEXTEXTURE_SAMPLERS; slot += 1)
++		{
++			SDLGPU_TextureHandle *owner = renderer->boundVertexTextureHandles[slot];
++			if (owner != NULL)
++			{
++				renderer->vertexTextureSamplerBindings[slot].texture =
++					__atomic_load_n(&owner->texture, __ATOMIC_ACQUIRE);
++			}
++		}
++		for (slot = 0; slot < MAX_TEXTURE_SAMPLERS; slot += 1)
++		{
++			SDLGPU_TextureHandle *owner = renderer->boundFragmentTextureHandles[slot];
++			if (owner != NULL)
++			{
++				renderer->fragmentTextureSamplerBindings[slot].texture =
++					__atomic_load_n(&owner->texture, __ATOMIC_ACQUIRE);
++			}
++		}
 +		renderer->needVertexSamplerBind = 1;
 +		renderer->needFragmentSamplerBind = 1;
 +	}
@@ -1589,14 +1612,15 @@ index 54e0695..95c173b 100644
  	SDL_DrawGPUPrimitives(
  		renderer->renderPass,
  		PrimitiveVerts(primitiveType, primitiveCount),
-@@ -2614,6 +3252,41 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+@@ -2614,6 +3252,43 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
  			}
  		}
  	}
 +	for (i = 0; i < MAX_VERTEXTEXTURE_SAMPLERS; i += 1)
 +	{
-+		if (renderer->vertexTextureSamplerBindings[i].texture == handle->texture)
++		if (renderer->boundVertexTextureHandles[i] == handle || renderer->vertexTextureSamplerBindings[i].texture == handle->texture)
 +		{
++			renderer->boundVertexTextureHandles[i] = NULL;
 +			renderer->vertexTextureSamplerBindings[i].texture = renderer->dummyTexture2D;
 +			renderer->vertexTextureSamplerBindings[i].sampler = renderer->dummySampler;
 +			renderer->needVertexSamplerBind = 1;
@@ -1604,8 +1628,9 @@ index 54e0695..95c173b 100644
 +	}
 +	for (i = 0; i < MAX_TEXTURE_SAMPLERS; i += 1)
 +	{
-+		if (renderer->fragmentTextureSamplerBindings[i].texture == handle->texture)
++		if (renderer->boundFragmentTextureHandles[i] == handle || renderer->fragmentTextureSamplerBindings[i].texture == handle->texture)
 +		{
++			renderer->boundFragmentTextureHandles[i] = NULL;
 +			renderer->fragmentTextureSamplerBindings[i].texture = renderer->dummyTexture2D;
 +			renderer->fragmentTextureSamplerBindings[i].sampler = renderer->dummySampler;
 +			renderer->needFragmentSamplerBind = 1;
