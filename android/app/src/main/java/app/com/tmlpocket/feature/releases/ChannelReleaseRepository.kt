@@ -251,4 +251,73 @@ internal object ChannelReleaseRepository {
             connection.disconnect()
         }
     }
+
+    fun downloadApkToCacheFile(
+        context: Context,
+        apkUrl: String,
+        fileName: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): File {
+        val dir = File(context.cacheDir, "apk-updates").apply { mkdirs() }
+        // Clean stale cached APKs so cache doesn't grow unbounded
+        dir.listFiles()?.forEach { old -> runCatching { old.delete() } }
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "update.apk" }
+        val target = File(dir, safeName)
+        val tmp = File(dir, "$safeName.tmp")
+        var currentUrl = apkUrl
+        var redirects = 0
+        var connection: HttpURLConnection
+        while (true) {
+            connection = URL(currentUrl).openConnection() as HttpURLConnection
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", "tML-Pocket-Launcher/${BuildConfig.VERSION_NAME}")
+            val code = connection.responseCode
+            if (code in 301..308 && redirects < 5) {
+                val loc = connection.getHeaderField("Location") ?: throw IOException("Redirect without Location")
+                connection.disconnect()
+                currentUrl = loc
+                redirects++
+                continue
+            }
+            if (code != 200) {
+                connection.disconnect()
+                throw IOException("Download HTTP $code")
+            }
+            break
+        }
+        try {
+            val total = connection.contentLengthLong
+            tmp.outputStream().use { output ->
+                connection.inputStream.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    var copied = 0L
+                    var lastReport = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                        copied += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport >= 120L || (total > 0 && copied >= total)) {
+                            lastReport = now
+                            onProgress(copied, total)
+                        }
+                    }
+                    onProgress(copied, if (total > 0) total else copied)
+                }
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            return target
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        } finally {
+            connection.disconnect()
+        }
+    }
 }
