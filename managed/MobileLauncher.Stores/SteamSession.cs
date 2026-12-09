@@ -39,6 +39,7 @@ internal sealed class SteamSession : IAuthenticator, IDisposable
         lock (sync)
         {
             var result = new JsonObject { ["phase"] = phase, ["message"] = message, ["account"] = account, ["owned"] = owned };
+            result["steamId"] = connection?.Client?.SteamID?.ConvertToUInt64().ToString() ?? "";
             result["canReconnect"] = refreshToken.Length > 0 && phase is "error" or "disconnected";
             result["diagnostics"] = string.Join('\n', diagnostics);
             if (credentials && refreshToken.Length > 0) result["credentials"] = new JsonObject { ["username"] = account, ["refreshToken"] = refreshToken };
@@ -279,6 +280,30 @@ internal sealed class SteamSession : IAuthenticator, IDisposable
             if (!hasGame) throw new InvalidOperationException("当前 Steam 账户未拥有 Terraria，无法运行 Steam 资源；请切换到拥有游戏的账户");
             return true;
         }
+    }
+
+    internal async Task<T> WithAuthenticatedConnectionAsync<T>(
+        Func<ISteamConnection, string, CancellationToken, Task<T>> operation,
+        CancellationToken ct)
+    {
+        ISteamConnection current;
+        string token;
+        int attempt;
+        lock (sync)
+        {
+            if (phase != "ready" || connection is not { IsConnected: true } || refreshToken.Length == 0)
+                throw new InvalidOperationException("此操作需要登录 Steam 账户，请先登录或恢复 Steam 连接");
+            current = connection;
+            token = refreshToken;
+            attempt = generation;
+        }
+        var result = await operation(current, token, ct);
+        lock (sync)
+        {
+            if (attempt != generation || connection != current || phase != "ready" || !current.IsConnected)
+                throw new InvalidOperationException("Steam 会话已改变，请重试");
+        }
+        return result;
     }
 
     internal async Task<T> WithWorkshopConnectionAsync<T>(

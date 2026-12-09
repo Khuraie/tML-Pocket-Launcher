@@ -110,7 +110,7 @@ internal object StoreRuntime {
             })
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             val partial = java.io.ByteArrayOutputStream()
-            val responseLimit = if (method == "tml.resources") 2_000_000 else 100_000
+            val responseLimit = 2_000_000
             val deadline =
                 SystemClock.elapsedRealtime() +
                     if (method.endsWith("download") || method == "gog.import") 7_500_000
