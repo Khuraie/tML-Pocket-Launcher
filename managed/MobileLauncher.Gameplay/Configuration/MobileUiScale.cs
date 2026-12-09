@@ -65,7 +65,19 @@ internal static class MobileUiScale
 	internal static void ClearLayers() { baseLayers.Clear(); modLayers.Clear(); }
 	internal static bool UsesModScale(GameInterfaceLayer layer) => layer.Active && layer.ScaleType != InterfaceScaleType.Game && modLayers.Contains(layer);
 
-	internal static float ModLayerScale => Math.Min(2f, Main.instance.UIScaleMax) * MobileJoystickConfig.Instance.ModUiScale;
+	// Cap UI scale to the active backbuffer so mods hooking Main.UIScaleMax (e.g. BetterZoom -> 4.0)
+	// cannot blow up Vanilla/Mod UI to 200% on low resolutions.
+	private static float ScreenMaxScale()
+	{
+		int width = PlayerInput.RealScreenWidth > 0 ? PlayerInput.RealScreenWidth : Main.screenWidth;
+		int height = PlayerInput.RealScreenHeight > 0 ? PlayerInput.RealScreenHeight : Main.screenHeight;
+		float byScreen = width > 0 && height > 0
+			? Math.Clamp(Math.Min(width / 900f, height / 600f), Minimum, 2f)
+			: 2f;
+		return Math.Min(byScreen, Math.Min(2f, Main.instance.UIScaleMax));
+	}
+
+	internal static float ModLayerScale => ScreenMaxScale() * MobileJoystickConfig.Instance.ModUiScale;
 
 	// Keep the mod's viewport, hit testing and draw matrix in the same coordinate system.
 	internal readonly struct ModScope : IDisposable
@@ -102,7 +114,7 @@ internal static class MobileUiScale
 	{
 		if (modContext) { orig(); return; }
 		if (!Main.gameMenu && MobileJoystickConfig.Instance?.EnableMobileControls == true) {
-			float maximum = Math.Min(2f, Main.instance.UIScaleMax);
+			float maximum = ScreenMaxScale();
 			float effective = maximum * SliderValue;
 			if (Main.UIScale != effective) {
 				MobileItemDrawing.UiScaleUsed(null) = effective;
