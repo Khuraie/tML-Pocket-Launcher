@@ -334,12 +334,32 @@ internal class LauncherController(private val context: Context) {
                 "workshop.comments.post",
                 "workshop.vote",
                 "steam.cloud.list",
+                "mods.configs.schema",
                 "store.gog.installers",
             )) {
             if (!closed) workshopReadWorker.execute {
                 val result = runCatching {
-                    if (name == "releases") readReleaseCatalog(params, client, releases) { closed }
-                    else stores.request(name.removePrefix("store."), params, { closed })
+                    when (name) {
+                        "releases" -> readReleaseCatalog(params, client, releases) { closed }
+                        "mods.configs.schema" -> {
+                            val modId = params.getString("modId")
+                            val tmodFile = mods.findModFile(modId)
+                            val cfgDir = File(gameStorage.userData(), "ModConfigs")
+                            if (tmodFile != null && tmodFile.isFile) {
+                                stores.request(
+                                    "mods.configSchema",
+                                    JSONObject()
+                                        .put("tmodPath", tmodFile.absolutePath)
+                                        .put("modConfigsDir", cfgDir.absolutePath)
+                                        .put("language", currentPreferences().optString("language")),
+                                    { closed },
+                                )
+                            } else {
+                                JSONObject().put("modName", modId).put("configs", JSONArray())
+                            }
+                        }
+                        else -> stores.request(name.removePrefix("store."), params, { closed })
+                    }
                 }
                 main.post { if (!closed) reply(result) }
             }

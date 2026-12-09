@@ -3245,5 +3245,19 @@
   "已加入更新队列": "Queued update",
   "筛选": "Filters",
   "重置": "Reset",
-  "订阅": "subs"
+  "订阅": "subs",
+  "读取模组配置失败": "Failed to read mod config schema",
+  "正在解析模组配置结构…": "Inspecting mod config schema…",
+  "此模组未提供可编辑的 ModConfig": "This mod does not declare any ModConfig",
+  "「{mod}」未在程序集或 ModConfigs 目录中声明配置项。": "\"{mod}\" has no ModConfig classes in its assembly or saved JSON files.",
+  "服务端": "Server",
+  "客户端": "Client",
+  "默认配置（保存后生成）": "Defaults (file created on save)",
+  "此配置类没有公开可编辑字段，可切换到 Raw JSON 查看。": "No public editable fields found in this config class; switch to Raw JSON to view.",
+  "配置已是最新状态": "All changes saved",
+  "将恢复「{file}」的所有选项为默认值。": "Reset all options in \"{file}\" back to their defaults?",
+  "需重载": "Reload",
+  "全开": "All on",
+  "全关": "All off",
+  "最近": "Recent"
 }

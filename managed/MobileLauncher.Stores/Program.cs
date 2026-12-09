@@ -55,7 +55,7 @@ async Task HandleAsync(Socket socket)
             }
             var isTransfer = method is "steam.download" or "workshop.download" or "gog.download" or "gog.import";
             // Each transfer owns a socket, cancellation source and staging directory.
-            if (!isTransfer && method is not ("steam.verify" or "steam.cloud.list" or "steam.cloud.download" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "workshop.comments.post" or "workshop.vote" or "gog.installers"))
+            if (!isTransfer && method is not ("steam.verify" or "steam.cloud.list" or "steam.cloud.download" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "workshop.comments.post" or "workshop.vote" or "mods.configSchema" or "gog.installers"))
             {
                 await gate.WaitAsync();
                 entered = true;
@@ -66,6 +66,12 @@ async Task HandleAsync(Socket socket)
             switch (method)
             {
                 case "tml.resources": result = TmlResources.Read(data["assembly"]!.GetValue<string>()); break;
+                case "mods.configSchema":
+                    result = TmodConfigInspector.InspectMod(
+                        data["tmodPath"]!.GetValue<string>(),
+                        data["modConfigsDir"]!.GetValue<string>(),
+                        data["language"]?.GetValue<string>());
+                    break;
                 case "status": result = new { steam = steam.Snapshot(true), gog = gog.Snapshot(true) }; break;
                 case "steam.login": steam.Begin(data); result = steam.Snapshot(); break;
                 case "steam.guard": steam.SubmitCode(data["code"]!.GetValue<string>()); result = steam.Snapshot(); break;

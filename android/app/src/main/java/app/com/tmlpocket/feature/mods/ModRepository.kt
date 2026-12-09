@@ -99,6 +99,15 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
         return scanned
     }
 
+    @Synchronized fun findModFile(id: String): File? {
+        if (indexedDirectoryTime == null || indexedDirectoryTime != directoryTime()) scan()
+        byName[id]?.firstOrNull { it.isFile }?.let { return it }
+        byName.entries.firstOrNull { it.key.equals(id, ignoreCase = true) }?.value?.firstOrNull { it.isFile }?.let { return it }
+        return root.listFiles()?.firstOrNull {
+            it.isFile && it.extension.equals("tmod", ignoreCase = true) && it.nameWithoutExtension.equals(id, ignoreCase = true)
+        }
+    }
+
     @Synchronized fun icons(ids: List<String>): JSONObject {
         require(ids.size in 1..30) { "一次最多读取 30 个模组图标" }
         val result = JSONObject()
