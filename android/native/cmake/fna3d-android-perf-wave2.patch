@@ -1287,7 +1287,26 @@ index 0dca232..3e2df20 100644
  		) {
  			if (renderer->bufferUploadCycleCount < MAX_UPLOAD_CYCLE_COUNT)
  			{
-@@ -5255,7 +5394,13 @@ static void SDLGPU_SetEffectTechnique(
+@@ -5231,10 +5370,17 @@ static void SDLGPU_INTERNAL_FreeEffectHandle(
+ 				!obj->shader.is_preshader &&
+ 				obj->shader.shader != NULL
+ 			) {
++				const MOJOSHADER_sdlShaderData *shaderData =
++					(const MOJOSHADER_sdlShaderData*) obj->shader.shader;
++				if (shaderData == renderer->lastBindingsVertexShader)
++				{
++					renderer->lastBindingsValid = 0;
++					renderer->lastBindingsVertexShader = NULL;
++				}
+ 				SDLGPU_INTERNAL_EvictShaderPipelines(
+ 					renderer,
+-					(const MOJOSHADER_sdlShaderData*) obj->shader.shader
++					shaderData
+ 				);
+ 			}
+ 		}
+ 		MOJOSHADER_deleteEffect(effectData);
+@@ -5255,7 +5401,13 @@ static void SDLGPU_SetEffectTechnique(
  	FNA3D_Effect *effect,
  	MOJOSHADER_effectTechnique *technique
  ) {
@@ -1301,7 +1320,7 @@ index 0dca232..3e2df20 100644
  	MOJOSHADER_effectSetTechnique(gpuEffect->effect, technique);
  }
  
-@@ -5299,6 +5444,10 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
+@@ -5299,6 +5451,10 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
  		{
  			continue;
  		}
@@ -1312,7 +1331,7 @@ index 0dca232..3e2df20 100644
  		bytes = val->value_count * 4u;
  		if (bytes > 0 && val->values == NULL)
  		{
-@@ -5326,6 +5475,10 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
+@@ -5326,6 +5482,10 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
  		{
  			continue;
  		}
@@ -1323,7 +1342,7 @@ index 0dca232..3e2df20 100644
  		bytes = val->value_count * 4u;
  		if (bytes > 0 && val->values == NULL)
  		{
-@@ -5803,6 +5956,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
+@@ -5803,6 +5963,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
  		);
  	}
  
@@ -1331,7 +1350,7 @@ index 0dca232..3e2df20 100644
  	SDLGPU_INTERNAL_UnmapBufferUploadBuffer(renderer);
  	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->textureUploadBuffer);
  	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->bufferUploadBuffer);
-@@ -6007,7 +6161,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -6007,7 +6168,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	}
  
  	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -1340,7 +1359,7 @@ index 0dca232..3e2df20 100644
  	transferBufferCreateInfo.props = 0;
  	renderer->textureUploadBufferOffset = 0;
  	renderer->textureUploadBuffer = SDL_CreateGPUTransferBuffer(
-@@ -6022,7 +6176,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -6022,7 +6183,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	}
  
  	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;

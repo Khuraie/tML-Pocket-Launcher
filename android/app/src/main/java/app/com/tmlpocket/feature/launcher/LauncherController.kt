@@ -1168,6 +1168,7 @@ internal class LauncherController(private val context: Context) {
                         "texture" -> app.com.tmlpocket.feature.mods.DownloadedTextures(gameStorage.userData()).importZip(file)
                         "vulkan-driver" -> {
                             val imported = ImportedVulkanDrivers(context).install(file, cancelled)
+                            TurnipDriver.clearCrashFallback(context, imported.id)
                             preferencesVersion.incrementAndGet()
                             try {
                                 settings.save(JSONObject().put("vulkanDriver", imported.id)).also { cachedPreferences = it }
