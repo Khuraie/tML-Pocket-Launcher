@@ -3,6 +3,8 @@ package app.com.tmlpocket.feature.patches
 import app.com.tmlpocket.feature.mods.ModRepository
 import app.com.tmlpocket.feature.mods.ModRepository.Companion.strings
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import org.json.JSONArray
 import org.json.JSONObject
 import app.com.tmlpocket.feature.installation.GameStorage
@@ -18,6 +20,17 @@ class PatchRepository(private val context: android.content.Context) {
         files.flatMap { file ->
             val entries = context.assets.open(file).bufferedReader().use { JSONArray(it.readText()) }
             List(entries.length()) { entries.getJSONObject(it) }
+        } + context.assets.list("patches/BossEffects").orEmpty().sorted().map { folder ->
+            val assets = "patches/BossEffects/$folder"
+            val pack = context.assets.open("$assets/manifest.json").bufferedReader().use { JSONObject(it.readText()) }
+            val feature = pack.getJSONArray("patches").getJSONObject(0)
+            val versions = feature.getJSONArray("targetModVersions")
+            val packageId = pack.getString("id")
+            pack.put("id", "$packageId." + feature.getString("id"))
+                .put("required", false).put("defaultEnabled", false)
+                .put("settings", feature.getJSONArray("settings")).put("entryPoint", feature.getString("entryPoint"))
+                .put("targetModVersions", versions).put("targetModVersion", versions.strings().joinToString(" / "))
+                .put("assetDirectory", assets).put("importId", "code:$packageId:" + feature.getString("id"))
         }
     }
 
@@ -40,7 +53,32 @@ class PatchRepository(private val context: android.content.Context) {
 
     fun enabledBuiltinIds(): List<String> {
         val state = builtinState()
-        return builtins.filter { !it.getBoolean("required") && !it.has("gameplaySystem") && enabled(it, state) }.map { it.getString("id") }
+        return builtins.filter { !it.getBoolean("required") && !it.has("gameplaySystem") && !it.has("assetDirectory") && enabled(it, state) }.map { it.getString("id") }
+    }
+
+    fun codePlan(version: String): String {
+        val state = builtinState()
+        val options = builtinOptions()
+        val instance = instanceDirectory
+        val bundled = builtins.filter { it.has("assetDirectory") && enabled(it, state) }.map { patch ->
+            val id = patch.getString("id")
+            val root = File(instance, "bundled/$id")
+            check(root.isDirectory || root.mkdirs())
+            val dll = patch.getString("assembly")
+            val temp = File.createTempFile("patch-", ".tmp", root)
+            try {
+                context.assets.open(patch.getString("assetDirectory") + "/" + dll).use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output) }
+                }
+                Files.move(temp.toPath(), File(root, dll).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temp.delete()
+            }
+            JSONObject(patch.toString()).put("root", root.absolutePath).put("sources", JSONArray())
+                .put("targetVersion", "").put("values", options.getJSONObject(id))
+                .put("statusFile", File(root, "status.json").absolutePath)
+        }
+        return CodePatchStore(instance).plan(version, bundled)
     }
 
     private val optionFile get() = File(instanceDirectory, ".patch-options")

@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher
 
+import app.com.tmlpocket.feature.renderers.ImportedVulkanDrivers
 import android.content.Context
 import app.com.tmlpocket.core.runtime.DotnetRuntime
 import android.content.res.Configuration
@@ -11,6 +12,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+
+internal val JSONObject.launcherThemeStyle: String
+    get() = when (val style = optString("themeStyle")) {
+        "default", "liquid" -> style
+        else -> "tml"
+    }
 
 class LauncherSettings(private val context: Context) {
     private val storage = context.getSharedPreferences("launcher-settings", Context.MODE_PRIVATE)
@@ -30,24 +37,7 @@ class LauncherSettings(private val context: Context) {
         runCatching { JSONObject(storage.getString("preferences", "{}") ?: "{}") }
             .getOrDefault(JSONObject())
             .also { result ->
-                if (result.optString("themeStyle") == "steam") result.put("themeStyle", "tml")
-                if (!storage.getBoolean(LIQUID_GLASS_DEFAULT_MIGRATION_KEY, false)) {
-                    result.put("themeStyle", "liquid")
-                    if (!result.has("liquidVariant") || result.optString("liquidVariant").isBlank()) {
-                        result.put("liquidVariant", "clear")
-                    }
-                    result.put("liquidLensing", true)
-                    result.put("liquidTint", "")
-                    val persisted = JSONObject(result.toString())
-                    for (key in INSTANCE_FIELDS) persisted.remove(key)
-                    storage.edit()
-                        .putString("preferences", persisted.toString())
-                        .putBoolean(LIQUID_GLASS_DEFAULT_MIGRATION_KEY, true)
-                        .commit()
-                }
-                if (!result.has("themeStyle") || result.optString("themeStyle").isBlank()) {
-                    result.put("themeStyle", "liquid")
-                }
+                result.put("themeStyle", result.launcherThemeStyle)
                 if (!result.has("liquidVariant") || result.optString("liquidVariant").isBlank()) {
                     result.put("liquidVariant", "clear")
                 }
@@ -56,12 +46,23 @@ class LauncherSettings(private val context: Context) {
                 if (!result.has("modLoadFastPath")) {
                     result.put("modLoadFastPath", true)
                 }
+                val fasterModLoading = result.optBoolean("modLoadFastPath", true)
+                result.put("fastModLoad", fasterModLoading)
                 result.remove("threadStackMiB")
                 result.remove("renderScale")
                 result.remove("controlTextureSource")
-                val preferences = runCatching { GameStorage(context).instances().preferences() }.getOrNull()
+                val preferences = runCatching { GameStorage(context).instances().preferences(withControlTextureSource = true) }.getOrNull()
                 if (preferences != null) {
                     for (key in INSTANCE_FIELDS) if (preferences.has(key)) result.put(key, preferences.get(key))
+                }
+                result.put("fastModLoad", result.optBoolean("modLoadFastPath", true))
+                if (RESOLUTION_FIELDS.none(result::has)) {
+                    result.put("customResolutionEnabled", true)
+                    result.put("customResolutionWidth", DEFAULT_CUSTOM_RESOLUTION_WIDTH)
+                    result.put("customResolutionHeight", DEFAULT_CUSTOM_RESOLUTION_HEIGHT)
+                }
+                if (!result.has("glesDiscardTargets")) {
+                    result.put("glesDiscardTargets", true)
                 }
                 if (result.opt("gameFrameRateCap") !in FRAME_RATE_CAPS) {
                     result.put("gameFrameRateCap", PatchRepository(context).legacyFrameRateCap())
@@ -133,7 +134,7 @@ class LauncherSettings(private val context: Context) {
                 "glass" -> require(value is Number && value.toInt() in 25..50)
                 "touchOpacity" -> require(value is Number && value.toInt() in 20..100)
                 "fna3dSdl" -> require(value == "sdl3" || value == "sdl2")
-                "vulkanDriver" -> require(value is String && app.com.tmlpocket.feature.renderers.TurnipDriver.isValidSetting(value))
+                "vulkanDriver" -> require(value == "system" || value == "turnip" || (value is String && ImportedVulkanDrivers(context).find(value) != null)) { "所选驱动未安装" }
                 "rendererPlugin" -> require(value is String && RendererSelection.isValidIdentity(value))
                 "renderResolutionPercent" -> require(value is Number && value.toInt() in MIN_RENDER_RESOLUTION_PERCENT..MAX_RENDER_RESOLUTION_PERCENT)
                 "customResolutionWidth" -> require(value is Number && value.toInt() in MIN_CUSTOM_RESOLUTION_WIDTH..MAX_CUSTOM_RESOLUTION_WIDTH)
@@ -182,13 +183,13 @@ class LauncherSettings(private val context: Context) {
                 result.put("cpuScheduling", if (normalized == "high" || normalized == "max") "performance" else "system")
             } else if (key == "cpuScheduling" && !patch.has("performanceProfile")) {
                 result.put("performanceProfile", if (normalized == "performance") "high" else "balanced")
+            } else if (key == "modLoadFastPath") {
+                result.put("fastModLoad", normalized)
+            } else if (key == "fastModLoad" && !patch.has("modLoadFastPath")) {
+                result.put("modLoadFastPath", normalized)
             }
         }
-        val resolutionTouched = patch.has("customResolutionEnabled") ||
-            patch.has("customResolutionWidth") ||
-            patch.has("customResolutionHeight") ||
-            patch.has("fixed1080p") ||
-            patch.has("renderResolutionPercent")
+        val resolutionTouched = RESOLUTION_FIELDS.any(patch::has)
         if (resolutionTouched) {
             if (patch.has("customResolutionEnabled") && result.optBoolean("customResolutionEnabled")) {
                 result.put("fixed1080p", false)
@@ -207,13 +208,17 @@ class LauncherSettings(private val context: Context) {
                 }
             }
         }
-        if (INSTANCE_FIELDS.any { patch.has(it) }) {
+        if (patch.has("controlTextureSource")) {
+            GameStorage(context).instances().saveControlTextureSource(result.getString("controlTextureSource"))
+            if (patch.length() == 1) return result
+        }
+        if (INSTANCE_FIELDS.any { it != "controlTextureSource" && patch.has(it) }) {
             val instances = GameStorage(context).instances()
             val scoped = instances.preferences()
             if ((patch.has("textureMemorySaving") || patch.has("rendererPlugin")) && !scoped.has("managedMemoryMode")) {
                 scoped.put("managedMemoryMode", result.getString("managedMemoryMode"))
             }
-            for (key in INSTANCE_FIELDS) if (patch.has(key)) scoped.put(key, result.get(key))
+            for (key in INSTANCE_FIELDS) if (key != "controlTextureSource" && patch.has(key)) scoped.put(key, result.get(key))
             if (resolutionTouched) {
                 scoped.put("fixed1080p", result.optBoolean("fixed1080p"))
                 scoped.put("customResolutionEnabled", result.optBoolean("customResolutionEnabled"))
@@ -226,23 +231,23 @@ class LauncherSettings(private val context: Context) {
             } else if (patch.has("cpuScheduling")) {
                 scoped.put("performanceProfile", result.getString("performanceProfile"))
             }
+            if (patch.has("modLoadFastPath") || patch.has("fastModLoad")) {
+                val fasterModLoading = result.optBoolean("modLoadFastPath", true)
+                scoped.put("modLoadFastPath", fasterModLoading)
+                scoped.put("fastModLoad", fasterModLoading)
+            }
             instances.savePreferences(scoped)
         }
         val global = runCatching { JSONObject(storage.getString("preferences", "{}") ?: "{}") }.getOrDefault(JSONObject())
         for (key in patch.keys()) if (key !in INSTANCE_FIELDS) global.put(key, result.get(key))
-        if (resolutionTouched) {
-            global.remove("fixed1080p")
-            global.remove("renderResolutionPercent")
-            global.remove("customResolutionEnabled")
-            global.remove("customResolutionWidth")
-            global.remove("customResolutionHeight")
-        }
+        if (resolutionTouched) RESOLUTION_FIELDS.forEach { global.remove(it) }
         storage.edit().putString("preferences", global.toString()).commit()
         return result
     }
 
     companion object {
-        private const val LIQUID_GLASS_DEFAULT_MIGRATION_KEY = "liquidglass-default-v2-migrated"
+        internal const val DEFAULT_CUSTOM_RESOLUTION_WIDTH = 1600
+        internal const val DEFAULT_CUSTOM_RESOLUTION_HEIGHT = 720
         const val MIN_CUSTOM_RESOLUTION_WIDTH = 640
         const val MAX_CUSTOM_RESOLUTION_WIDTH = 3840
         const val MIN_CUSTOM_RESOLUTION_HEIGHT = 480
@@ -262,9 +267,11 @@ class LauncherSettings(private val context: Context) {
                 preferences.optString("rendererPlugin", "native") in setOf("native", "vulkan"))
                 "aggressive" else "default"
 
-        val INSTANCE_FIELDS = setOf(
-            "fna3dSdl", "rendererPlugin", "vulkanDriver", "renderResolutionPercent", "fixed1080p",
-            "customResolutionEnabled", "customResolutionWidth", "customResolutionHeight",
+        private val RESOLUTION_FIELDS = setOf(
+            "renderResolutionPercent", "fixed1080p", "customResolutionEnabled", "customResolutionWidth", "customResolutionHeight",
+        )
+        val INSTANCE_FIELDS = RESOLUTION_FIELDS + setOf(
+            "fna3dSdl", "rendererPlugin", "vulkanDriver",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",

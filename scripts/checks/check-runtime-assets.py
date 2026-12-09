@@ -25,9 +25,9 @@ def exports(data, symbol):
 
 def check(path):
     with zipfile.ZipFile(path) as apk:
-        bridge = b'Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeSetTouchMouseEnabled'
+        bridge = b'Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity'
         if not exports(apk.read('lib/arm64-v8a/libmain.so'), bridge):
-            raise ValueError('Rebuild libmain.so: missing touch mouse JNI export')
+            raise ValueError('Rebuild libmain.so: missing activity registration JNI export')
         drawings = json.loads(apk.read('assets/launcher/touch-drawings.json'))
         if not drawings.get('MobileControls/JoystickPad'):
             raise ValueError('Default joystick drawing is missing')

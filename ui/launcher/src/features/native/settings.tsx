@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, SettingRow, Switch } from '../../components/ui';
 import { Select } from '../../components/form-controls';
 import { MemoryAllocationSetting } from './memory-allocation';
+import { useNativeFileBrowser } from './files';
 import { useGameActions } from '../game-actions';
 import { nativeRequest } from '../../native/bridge';
 import type { NativePreferences } from '../../native/models';
@@ -310,7 +311,11 @@ export function NativeRuntimeSettings() {
   );
 }
 
+const defaultResolutionWidth = 1600;
+const defaultResolutionHeight = 720;
+
 export function NativeRenderingSettings() {
+  const { browse } = useNativeFileBrowser();
   const { t } = useTranslation();
   const { nativeState, notify } = useGameActions();
   const rendererOptions = nativeState?.renderers?.length
@@ -347,13 +352,13 @@ export function NativeRenderingSettings() {
     preferences.customResolutionWidth >= 640 &&
     preferences.customResolutionWidth <= 3840
       ? preferences.customResolutionWidth
-      : 1920;
+      : defaultResolutionWidth;
   const savedCustomHeight =
     preferences?.customResolutionHeight &&
     preferences.customResolutionHeight >= 480 &&
     preferences.customResolutionHeight <= 2160
       ? preferences.customResolutionHeight
-      : 1080;
+      : defaultResolutionHeight;
   const [editingCustomResolution, setEditingCustomResolution] = useState(false);
   const [customWidthInput, setCustomWidthInput] = useState(String(savedCustomWidth));
   const [customHeightInput, setCustomHeightInput] = useState(String(savedCustomHeight));
@@ -361,7 +366,6 @@ export function NativeRenderingSettings() {
     setCustomWidthInput(String(savedCustomWidth));
     setCustomHeightInput(String(savedCustomHeight));
   }, [savedCustomWidth, savedCustomHeight]);
-  const showCustomInputs = Boolean(preferences?.customResolutionEnabled) || editingCustomResolution;
   const parsedCustomWidth = Number.parseInt(customWidthInput.trim(), 10);
   const parsedCustomHeight = Number.parseInt(customHeightInput.trim(), 10);
   const customResolutionValid =
@@ -380,11 +384,16 @@ export function NativeRenderingSettings() {
     [1600, 900],
     [1920, 1080],
   ];
-  const resolutionValue = showCustomInputs
+  const usesDefaultResolution =
+    preferences?.customResolutionWidth === defaultResolutionWidth &&
+    preferences.customResolutionHeight === defaultResolutionHeight;
+  const resolutionValue = editingCustomResolution
     ? 'custom'
-    : preferences?.fixed1080p
-      ? 'fixed'
-      : String(preferences?.renderResolutionPercent ?? 100);
+    : preferences?.customResolutionEnabled
+      ? usesDefaultResolution ? '1600x720' : 'custom'
+      : preferences?.fixed1080p
+        ? 'fixed'
+        : String(preferences?.renderResolutionPercent ?? 100);
   const save = (patch: Partial<NativePreferences>) =>
     void nativeRequest('settings.save', { preferences: patch }).catch((error: Error) => notify(t(error.message)));
   return (
@@ -422,6 +431,16 @@ export function NativeRenderingSettings() {
                 .catch((error: Error) => notify(t(error.message)))} />
           </SettingRow>
         )}
+        {(rendererSelection === 'vulkan' || rendererOptions.some(r => r.identity === rendererSelection && r.backend === 'dxvk')) && nativeState?.customVulkanSupported && (
+          <SettingRow title={t('Vulkan 驱动')} description={t('选择 ZIP 根目录含 meta.json 的 AdrenoTools 驱动包。导入后在上方选择驱动，下次启动游戏时生效。')}>
+            <Select label={t('Vulkan 驱动')} value={preferences?.vulkanDriver ?? 'system'}
+              options={[[ 'system', t('系统驱动（默认）') ], [ 'turnip', t('Turnip（实验性，仅兼容 Adreno）') ],
+                ...(nativeState.customVulkanDrivers ?? []).map(d => [d.id, d.name] as const)]}
+              onChange={(vulkanDriver) => save({ vulkanDriver })} />
+            <Button onClick={() => browse({ kind: 'vulkan-driver', choose: files => nativeRequest('import', { kind: 'vulkan-driver', files }),
+              complete: () => notify(t('文件已导入并校验。')) })}>{t('导入驱动 ZIP')}</Button>
+          </SettingRow>
+        )}
         {preferences?.vulkanDriver === 'turnip' && (rendererSelection === 'vulkan' ||
           rendererOptions.some(r => r.identity === rendererSelection && r.backend === 'dxvk')) && (
           <SettingRow title={t('Turnip 系统内存渲染（实验）')}>
@@ -456,6 +475,7 @@ export function NativeRenderingSettings() {
             options={[
               ['100', t('原始分辨率（关闭）')],
               ['fixed', '2400 × 1080'],
+              ['1600x720', `${defaultResolutionWidth} × ${defaultResolutionHeight}`],
               ['75', '75%'],
               ['60', t('60%（受游戏最低分辨率限制）')],
               ['custom', t('自定义分辨率')],
@@ -468,6 +488,14 @@ export function NativeRenderingSettings() {
                 return;
               }
               setEditingCustomResolution(false);
+              if (value === '1600x720') {
+                save({
+                  customResolutionEnabled: true,
+                  customResolutionWidth: defaultResolutionWidth,
+                  customResolutionHeight: defaultResolutionHeight,
+                });
+                return;
+              }
               save(
                 value === 'fixed'
                   ? { fixed1080p: true, customResolutionEnabled: false }
@@ -476,7 +504,7 @@ export function NativeRenderingSettings() {
             }}
           />
         </SettingRow>
-        {showCustomInputs && (
+        {resolutionValue === 'custom' && (
           <SettingRow
             title={t('自定义分辨率')}
             description={t('宽度 640–3840，高度 480–2160（横屏，宽度 ≥ 高度）。下次启动生效。')}

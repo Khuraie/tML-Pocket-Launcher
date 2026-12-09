@@ -59,7 +59,6 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
     private var tucked by mutableStateOf(true)
     private var menuOpen by mutableStateOf(false)
     private var sharing by mutableStateOf(false)
-    private var simulateMouse by mutableStateOf(preferences.getBoolean("simulateMouse", false))
     private var showFps by mutableStateOf(preferences.getBoolean("fps", false))
     private var hideFpsInInventory by mutableStateOf(preferences.getBoolean("hideFpsInInventory", false))
     private var visibleToUser by mutableStateOf(false)
@@ -111,7 +110,6 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
     init {
-        activity.setTouchMouseEnabled(simulateMouse)
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         visibility = GONE
         control.setContent {
@@ -261,25 +259,6 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
                         }
                         MenuAction(R.string.game_tools_edit_title) {
                             editLayout(GameLayoutEditor.TITLE)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(role = Role.Switch) {
-                                    simulateMouse = !simulateMouse
-                                    activity.setTouchMouseEnabled(simulateMouse)
-                                    preferences
-                                        .edit()
-                                        .putBoolean("simulateMouse", simulateMouse)
-                                        .apply()
-                                }
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                strings.getString(R.string.game_tools_simulate_mouse),
-                                Modifier.weight(1f),
-                            )
-                            Switch(simulateMouse, onCheckedChange = null)
                         }
                         Row(
                             Modifier.fillMaxWidth()

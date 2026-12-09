@@ -49,7 +49,7 @@ public partial class MobileInventorySystem
 			rightPage = 0;
 		}
 		guideSession = guide;
-		if (!HasEditorContainer && rightPage == 2) rightPage = 1;
+		if (rightPage == 2 && !TryGetOpenContainer(out _)) rightPage = 1;
 		if (splitSource is { } source && (!ReferenceEquals(source.Item, splitItem) || source.Item.stack != splitStack
 			|| source.Item.type != splitType || source.Item.prefix != splitPrefix)) splitSource = null;
 	}
@@ -108,8 +108,6 @@ public partial class MobileInventorySystem
 		}
 	}
 
-	private static bool HasEditorContainer => Main.LocalPlayer.chest is >= -5 and <= -2
-		|| (uint)Main.LocalPlayer.chest < Main.chest.Length && Main.chest[Main.LocalPlayer.chest] != null;
 	private bool CanOpenEditorSplit => (uint)selectedSlot < 50 && Main.LocalPlayer.inventory[selectedSlot].stack > 1;
 
 	internal static (MobileInterfaceRegion Region, bool Categories) CurrentEditorPage {
@@ -125,7 +123,7 @@ public partial class MobileInventorySystem
 			if (view.leftPage == 2) return (MobileInterfaceRegion.Pvp, false);
 			return (view.rightPage switch {
 				0 => MobileInterfaceRegion.Crafting, 1 => MobileInterfaceRegion.Equipment,
-				2 when HasEditorContainer => MobileInterfaceRegion.Container, _ => MobileInterfaceRegion.InventoryItems
+				2 when TryGetOpenContainer(out _) => MobileInterfaceRegion.Container, _ => MobileInterfaceRegion.InventoryItems
 			}, false);
 		}
 	}
@@ -135,7 +133,7 @@ public partial class MobileInventorySystem
 		var view = Editor;
 		bool normal = !MobileShop && !Main.InReforgeMenu && !view.guideSession;
 		return region switch {
-			MobileInterfaceRegion.Container => normal && HasEditorContainer,
+			MobileInterfaceRegion.Container => normal && TryGetOpenContainer(out _),
 			MobileInterfaceRegion.Shop => MobileShop,
 			MobileInterfaceRegion.Reforge => Main.InReforgeMenu && !MobileShop,
 			MobileInterfaceRegion.Crafting => normal || view.guideSession,

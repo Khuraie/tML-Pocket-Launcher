@@ -40,4 +40,5 @@ data class InstalledGame(
     val terrariaSource: TerrariaSource = TerrariaSource.STEAM,
     val requiresSteamVerification: Boolean = terrariaSource == TerrariaSource.STEAM,
     val legacySteamTransaction: String? = null,
+    val mobileApk: String? = null,
 )

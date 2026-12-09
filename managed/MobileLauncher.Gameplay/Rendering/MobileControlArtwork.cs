@@ -124,6 +124,7 @@ internal static class MobileControlArtwork
 	internal static string GetButtonBackground(MobileControlAction action) => action switch {
 		MobileControlAction.Jump or MobileControlAction.AimModeToggle or MobileControlAction.TargetLockToggle
 			or MobileControlAction.SmartCursor or MobileControlAction.ToggleGameControls or MobileControlAction.PerformanceDisplay or MobileControlAction.ShowKeyboard
+			or MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel
 			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight
 			or MobileControlAction.Dash => "PhoneTealCircle",
 		MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount => "PhoneGreenCircle",
@@ -151,6 +152,8 @@ internal static class MobileControlArtwork
 		MobileControlAction.PreviousHotbarSlot => "MouseWheelUpGlyph",
 		MobileControlAction.NextHotbarSlot => "MouseWheelDownGlyph",
 		MobileControlAction.MouseMiddle => "MouseMiddleGlyph",
+		MobileControlAction.KeyboardPanel => "KeyboardGlyph",
+		MobileControlAction.MousePanel => "MouseMiddleGlyph",
 		MobileControlAction.MouseLeftAndRight => "MouseLeftAndRightGlyph",
 		MobileControlAction.Dash => !Main.gameMenu && Main.myPlayer >= 0 && Main.myPlayer < Main.maxPlayers
 			&& Main.LocalPlayer.direction < 0 ? "DashGlyphLeft" : "DashGlyph",

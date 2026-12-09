@@ -9,6 +9,19 @@ const english: Record<string, string> = {
   '检查完成：{updates} 个可更新，{unknown} 个无法确认。': 'Check complete. Updates available: {updates}. Unverified: {unknown}.',
   '有 {updates} 个模组可更新，可在「已安装」中查看。': 'Updates available for {updates} mods. See Installed Mods.',
   // Games and Terraria assets
+  '首次启动游戏时初始化资源': 'Assets are initialized when you first launch the game',
+  '首次使用时自动准备资源': 'Assets are prepared automatically on first use',
+  'Android 版资源已就绪': 'Android edition assets are ready',
+  '正在准备 Android 版资源…': 'Preparing Android edition assets…',
+  '使用 Android 版': 'Use Android edition',
+  '请选择受支持的 Android 版 Terraria': 'Select a supported Android edition of Terraria.',
+  'Android 版已更新，请在游戏页重新选择该版本': 'The Android edition was updated. Select it again on the Games page.',
+  '请在游戏页重新选择 Android 版以刷新资源': 'Select the Android edition again on the Games page to refresh its assets.',
+  '资源准备已取消': 'Asset preparation canceled.',
+  '准备期间 Android 版已更新，请重试': 'The Android edition was updated during setup. Try again.',
+  '正在校验 Android 版资源…': 'Verifying Android edition assets…',
+  '正在准备音乐（{current}/{total}）…': 'Preparing music ({current}/{total})…',
+  '正在准备字体和音效（{current}/{total}）…': 'Preparing fonts and sound effects ({current}/{total})…',
   游戏资源分类: 'Game library tabs',
   'Terraria 游戏管理': 'Manage Terraria',
   '切换 Terraria 版本': 'Switch Terraria edition',
@@ -88,8 +101,8 @@ const english: Record<string, string> = {
   'Terraria PE · 启动前检查游戏是否已安装':
     'Terraria PE · Checks that the game is installed before launch',
   '正在检查 Terraria PE 是否已安装…': 'Checking whether Terraria PE is installed…',
-  '本机未检测到 Google Play 版 Terraria PE。':
-    'No Google Play edition of Terraria PE was found on this device.',
+  '本机未检测到支持的 Terraria 手机版。':
+    'No supported Terraria mobile edition was found on this device.',
   '请重新检测 Terraria PE 安装包。': 'Check the installed Terraria PE apps again.',
   重新检测: 'Check again',
   '前往 Google Play': 'Open Google Play',

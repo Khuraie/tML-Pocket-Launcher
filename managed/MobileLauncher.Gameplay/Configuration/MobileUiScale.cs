@@ -5,12 +5,14 @@ using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using Terraria;
 using Terraria.GameInput;
+using Terraria.UI;
+using System.Collections.Generic;
 
 namespace MobileJoystick;
 
 internal static class MobileUiScale
 {
-	internal const float Minimum = .5f, Maximum = 1f, Default = 1f;
+	internal const float Minimum = .5f, Maximum = 1f, Default = .9f;
 	internal static float Preference(float value) => float.IsFinite(value) ? Math.Clamp(value, Minimum, Maximum) : Default;
 	internal static float SliderValue => Preference(Main.UIScaleWanted);
 	// At 100% the phone HUD uses its existing artwork and spacing calibration.
@@ -42,9 +44,63 @@ internal static class MobileUiScale
 
 	// Mod toolbars share Terraria's coordinate system for drawing, clipping and pointer input.
 	private static bool usingGameplayScale;
+	private static bool modContext;
+	private static readonly HashSet<GameInterfaceLayer> baseLayers = new();
+	private static readonly HashSet<GameInterfaceLayer> modLayers = new();
+
+	internal static void RememberBaseLayers(List<GameInterfaceLayer> layers)
+	{
+		baseLayers.Clear();
+		baseLayers.UnionWith(layers);
+	}
+
+	internal static void IdentifyModLayers(List<GameInterfaceLayer> layers)
+	{
+		modLayers.Clear();
+		foreach (var layer in layers)
+			if (!baseLayers.Contains(layer)) modLayers.Add(layer);
+		baseLayers.Clear();
+	}
+
+	internal static void ClearLayers() { baseLayers.Clear(); modLayers.Clear(); }
+	internal static bool UsesModScale(GameInterfaceLayer layer) => layer.Active && layer.ScaleType != InterfaceScaleType.Game && modLayers.Contains(layer);
+
+	internal static float ModLayerScale => Math.Min(2f, Main.instance.UIScaleMax) * MobileJoystickConfig.Instance.ModUiScale;
+
+	// Keep the mod's viewport, hit testing and draw matrix in the same coordinate system.
+	internal readonly struct ModScope : IDisposable
+	{
+		private readonly bool active, previous;
+		private readonly float scale;
+		private readonly Matrix matrix;
+		private readonly int width, height, x, y, lastX, lastY;
+		internal ModScope(bool enable, bool setInput = true, bool fullScreenPage = false)
+		{
+			active = enable && !modContext && (!Main.gameMenu || fullScreenPage) && MobileJoystickConfig.Instance?.EnableMobileControls == true;
+			if (!active) return;
+			previous = modContext;
+			scale = Main.UIScale; matrix = Main.UIScaleMatrix;
+			width = Main.screenWidth; height = Main.screenHeight;
+			x = Main.mouseX; y = Main.mouseY; lastX = Main.lastMouseX; lastY = Main.lastMouseY;
+			modContext = true;
+			float effective = ModLayerScale;
+			MobileItemDrawing.UiScaleUsed(null) = effective;
+			MobileItemDrawing.UiMatrix(null) = Matrix.CreateScale(effective, effective, 1f);
+			if (setInput) PlayerInput.SetZoom_UI();
+		}
+		public void Dispose()
+		{
+			if (!active) return;
+			modContext = previous;
+			MobileItemDrawing.UiScaleUsed(null) = scale; MobileItemDrawing.UiMatrix(null) = matrix;
+			Main.screenWidth = width; Main.screenHeight = height;
+			Main.mouseX = x; Main.mouseY = y; Main.lastMouseX = lastX; Main.lastMouseY = lastY;
+		}
+	}
 
 	internal static void SetZoomUI(On_PlayerInput.orig_SetZoom_UI orig)
 	{
+		if (modContext) { orig(); return; }
 		if (!Main.gameMenu && MobileJoystickConfig.Instance?.EnableMobileControls == true) {
 			float maximum = Math.Min(2f, Main.instance.UIScaleMax);
 			float effective = maximum * SliderValue;

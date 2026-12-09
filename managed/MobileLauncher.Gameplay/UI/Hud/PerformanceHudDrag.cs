@@ -7,6 +7,7 @@ namespace MobileJoystick;
 internal sealed class PerformanceHudDrag
 {
     private Rectangle bounds;
+    private bool circular;
     private Vector2 viewport, grabOffset;
     private Rectangle safeArea;
     private Vector2? anchor;
@@ -36,7 +37,9 @@ internal sealed class PerformanceHudDrag
     internal bool Hit(Vector2 normalized)
     {
         var p = normalized * viewport;
-        return bounds.Contains((int)p.X, (int)p.Y);
+        if (!bounds.Contains((int)p.X, (int)p.Y)) return false;
+        float radius = bounds.Width * .5f;
+        return !circular || Vector2.DistanceSquared(p, new Vector2(bounds.Center.X, bounds.Center.Y)) <= radius * radius;
     }
 
     internal bool Consume(int id, TouchLocationState state, Vector2 normalized, bool visible)
@@ -61,4 +64,6 @@ internal sealed class PerformanceHudDrag
     }
 
     internal void End() => Finger = null;
+    internal void SetDisplayedBounds(Rectangle displayed, bool circle) { bounds = displayed; circular = circle; }
+    internal void ResetAnchor() { End(); anchor = null; }
 }

@@ -15,7 +15,8 @@ using Regions = std::unordered_map<uint32_t, std::vector<Region>>;
 Regions readAtlasRegions(const UnityResources &unity);
 Image loadAtlas(const UnityResources &unity, const std::string &path);
 Image unpackSprite(const Image &atlas, const Region &region);
-Bytes texturePayload(Image image);
+enum class TextureFormat { Xnb, RawImage };
+Bytes texturePayload(Image image, TextureFormat format = TextureFormat::Xnb);
 Bytes fontPayload(const UnityResources &unity, const std::string &path);
 void writeXnb(const fs::path &path, std::span<const std::string_view> readers, View payload, bool compress = true);
 }

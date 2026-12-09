@@ -1,4 +1,19 @@
 const settings: Record<string, string> = {
+  '选择 ZIP 根目录含 meta.json 的 AdrenoTools 驱动包。导入后在上方选择驱动，下次启动游戏时生效。': 'Import an AdrenoTools ZIP with meta.json at its root, then select the driver in the list. It takes effect the next time you launch the game.',
+  'Vulkan 驱动': 'Vulkan driver',
+  '系统驱动（默认）': 'System driver (default)',
+  'Turnip（实验性，仅兼容 Adreno）': 'Turnip (experimental, Adreno only)',
+  'Vulkan 驱动 · ZIP': 'Vulkan driver · ZIP',
+  '自定义 Vulkan 驱动': 'Custom Vulkan drivers',
+  '导入驱动 ZIP': 'Import driver ZIP',
+  '驱动包过大或为空': 'Driver package is empty or exceeds 256 MiB',
+  '无效的 Vulkan 驱动包': 'Invalid Vulkan driver package',
+  '驱动必须是 ARM64 共享库': 'The driver must contain ARM64 shared libraries',
+  '驱动 ZIP 根目录需要 meta.json': 'The driver ZIP must contain meta.json at its root',
+  '驱动需要更高的 Android 版本': 'This driver requires a newer Android version',
+  '找不到驱动清单指定的入口库': 'The library named in the driver manifest is missing or invalid',
+  '无法保存驱动包': 'Could not save the driver package',
+  '所选驱动未安装': 'The selected driver is not installed',
   '启动时记录平台与目录信息': 'Log platform and paths at startup',
   '帧统计采样周期（毫秒）': 'Frame statistics sampling interval (ms)',
   '控制台读取按键时返回': 'Simulated console key',
@@ -35,6 +50,7 @@ const settings: Record<string, string> = {
   '虚无化身粒子索引缓存': 'Wrath of the Gods particle index cache',
   '复用 Wrath of the Gods 快速粒子绘制的三角形索引，减少每帧的 CPU 重复计算。': 'Reuses triangle indices when drawing fast particles in Wrath of the Gods to reduce repeated CPU work per frame.',
   '.NET 11 运行时': '.NET 11 runtime',
+  '.NET 11 运行时尚未安装': '.NET 11 runtime is not installed',
   '下载运行时': 'Download runtime',
   '正在下载 .NET 11 运行时': 'Downloading .NET 11 runtime',
   '正在安装 .NET 11 运行时': 'Installing .NET 11 runtime',
@@ -451,8 +467,8 @@ const settings: Record<string, string> = {
   'OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件':
     'OpenGL ES 3, SDL GPU Vulkan, or MobileGlues renderer plugins',
   'ASTC 纹理压缩以减少显存和内存占用': 'ASTC texture compression to reduce GPU and RAM usage',
-  '独立调节渲染分辨率（原始、2400×1080、75%、60%、自定义）':
-    'Independently adjust render resolution (Original, 2400×1080, 75%, 60%, Custom)',
+  '独立调节渲染分辨率（原始、2400×1080、1600×720、75%、60%、自定义）':
+    'Independently adjust render resolution (Original, 2400×1080, 1600×720, 75%, 60%, Custom)',
   请求屏幕支持的最高刷新率: 'Request the highest display refresh rate supported',
   将纹理备份写入磁盘缓存以节省常驻内存: 'Store texture backups on disk to reduce resident RAM',
   '管理必要适配、120 FPS 渲染、性能优化套件与导入补丁':

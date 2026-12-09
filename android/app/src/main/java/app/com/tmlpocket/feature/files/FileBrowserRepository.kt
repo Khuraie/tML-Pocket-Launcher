@@ -166,8 +166,8 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
                 "terraria-steam",
                 "texture",
                 "backup-import",
+                "vulkan-driver",
                 "backup-export",
-                "turnip-driver",
                 "tml" -> setOf("zip")
                 "control-layout-folder" -> emptySet()
                 "control-layout" -> setOf("zip", "ralpack", "json")

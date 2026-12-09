@@ -5,6 +5,7 @@ import android.os.Build;
 import android.text.Editable;
 import android.view.*;
 import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 
 public class SDLInputConnection extends BaseInputConnection
@@ -43,6 +44,21 @@ public class SDLInputConnection extends BaseInputConnection
         }
 
         return super.sendKeyEvent(event);
+    }
+
+    @Override
+    public boolean performEditorAction(int actionCode) {
+        if (actionCode != EditorInfo.IME_ACTION_DONE || SDLActivity.mSingleton == null) {
+            return super.performEditorAction(actionCode);
+        }
+        // Some keyboards send Done without an Enter key event. Finish the IME
+        // composition before the game sees Enter and commits its current field.
+        finishComposingText();
+        updateText();
+        SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ENTER);
+        SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ENTER);
+        SDLActivity.mSingleton.onGameEditorDone();
+        return true;
     }
 
     @Override

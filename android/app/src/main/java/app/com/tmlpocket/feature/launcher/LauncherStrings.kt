@@ -22,7 +22,7 @@ internal class LauncherStrings(private val resources: Resources) {
         val progressMessages = setOf(
             "{source} 请求失败（HTTP {code}），请重试", "正在从 {source} 下载 {release}…",
             "正在下载工坊内容 · {size}", "正在下载 {release} · {size}", "正在读取文件 {current} / {total}…",
-            "正在转换音乐（{current}/{total}）…", "正在转换贴图、字体和音效（{current}/{total}）…"
+            "正在准备字体和音效（{current}/{total}）…", "正在准备音乐（{current}/{total}）…", "正在转换音乐（{current}/{total}）…", "正在转换贴图、字体和音效（{current}/{total}）…"
         )
         english.keys().asSequence().filter { "{detail}" in it || it in progressMessages }
             .map { MessageTemplate(it, fields) }.sortedByDescending { it.prefix.length }.toList()

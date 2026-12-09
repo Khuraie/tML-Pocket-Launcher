@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -34,7 +35,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import app.com.tmlpocket.feature.renderers.TurnipDriver
 import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
@@ -100,6 +100,7 @@ internal fun Choice(ui: LauncherUi, label: String, value: String, choices: Map<S
 }
 
 private val settingDescriptions = mapOf(
+    "自定义 Vulkan 驱动" to "选择 ZIP 根目录含 meta.json 的 AdrenoTools 驱动包。导入后在上方选择驱动，下次启动游戏时生效。",
     "界面动效" to "减少动态效果，保留操作反馈。",
     "启动前校验" to "检查实际资源、模组依赖和补丁目标版本。",
     ".NET 运行时" to "按实例保存，重启游戏后生效。",
@@ -108,18 +109,18 @@ private val settingDescriptions = mapOf(
     "启动参数" to "每行一个参数，在下一次启动生效。",
     "FNA3D" to "按实例保存，重启游戏后生效。",
     "GLES 离屏渲染优化（实验）" to "允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。",
-    "自定义 Vulkan 驱动" to "导入 AdrenoTools 驱动包（含 meta.json 与 ARM64 .so）。若首帧前崩溃，下次启动将自动回退到系统驱动。",
     "获取 AdrenoTools 驱动" to "从开源社区发布页下载适用于 Adreno GPU 的 Turnip 驱动 ZIP 包。",
     "节省纹理内存（实验）" to "支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。",
     "Vulkan 性能日志" to "每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。",
-    "内部渲染分辨率" to "降低分辨率可减轻绘制负担，画面会变软，视野也可能缩小。下次启动生效。",
+    "渲染模式" to RENDERER_GUIDE,
+    "内部渲染分辨率" to RESOLUTION_GUIDE,
     "游戏帧率上限" to "按实例保存，重启游戏后生效。",
     "解锁高刷新率" to "请求屏幕支持的最高刷新率",
     ".NET 内存回收" to "提高内存回收频率，减少游戏和模组的内存占用。回收更频繁时可能出现短暂停顿。",
     ".NET 堆内存上限" to "限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。",
     "ADPF 性能提示" to "向系统电源管理器报告帧耗时与游戏状态。部分新机型若出现帧率随时间衰减，可关闭此项以恢复系统默认调度。下次启动生效。",
     "Swappy 帧步调控制" to "使用 Android Game SDK 控制垂直同步与呈现节奏。若帧率异常偏低或卡顿，可关闭此项以直出渲染。下次启动生效。",
-    "快速加载模组（实验）" to "启动时跳过全量模组预编译（JITModsAsync），改为游玩时按需编译，可显著缩短大型模组包的加载时间并降低启动发热。首次触发部分模组特效可能有短暂微卡顿；排查模组崩溃时请关闭。下次启动生效。",
+    "模组加速加载" to "加速模组预编译与资源加载，缩短启动时间并降低加载发热。排查模组崩溃时可关闭。下次启动生效。",
     "Discord 游戏状态" to "游玩时通过本机 Discord 应用显示正在游玩的模组状态。下次启动游戏时生效。",
     "纹理备份存到磁盘（实验）" to "将原版及模组纹理的无损备份写入临时缓存，减少常驻内存。读取原像素时会产生额外磁盘访问。",
     "文本输入" to "游戏内使用 Android 系统键盘。",
@@ -180,7 +181,7 @@ private fun AppearanceSettings(ui: LauncherUi) {
         SettingsHeading(ui.t("界面外观"))
         Choice(ui, "界面语言", p.optString("language","system"), mapOf("system" to "跟随系统", "zh-CN" to "简体中文", "en" to "English", "ru" to "Русский", "es" to "Español", "pt" to "Português")) { ui.save("language",it) }
         ThemeModeRow(ui)
-        Choice(ui, "主题样式", p.optString("themeStyle","liquid"), mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.optString("themeStyle","liquid") == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
+        Choice(ui, "主题样式", p.launcherThemeStyle, mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.launcherThemeStyle == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
         AnimationSettings(ui)
@@ -654,11 +655,11 @@ private fun recommendRamSettings(
         !is64Bit || (totalRamMiB in 1..4608) ->
             if (heavyModCount > 0 || enabledMods >= 8) "aggressive" else "balanced"
         totalRamMiB in 4609..6656 -> when {
-            heavyModCount >= 2 || enabledMods >= 15 -> "aggressive"
-            heavyModCount >= 1 || enabledMods >= 8 -> "balanced"
+            heavyModCount >= 3 || enabledMods >= 20 -> "aggressive"
+            heavyModCount >= 2 || enabledMods >= 12 -> "balanced"
             else -> "default"
         }
-        else -> if (heavyModCount >= 3 || enabledMods >= 25) "balanced" else "default"
+        else -> if (enabledMods >= 40) "balanced" else "default"
     }
     val heapLimitMiB = if (is64Bit && totalRamMiB > 6656 && (heavyModCount >= 3 || enabledMods >= 25)) {
         val target = (((totalRamMiB * 65L) / 100L) / 1024L * 1024L).toInt()
@@ -723,12 +724,14 @@ private fun RuntimeSettings(ui: LauncherUi) {
     var editArgs by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("unknown") }
     LaunchedEffect(ui.state) { status = runCatching { ui.request("system.childProcessLimit").toString() }.getOrDefault("unknown") }
-    EngineEffectsSettings(ui)
-    Spacer(Modifier.height(12.dp))
     PerformanceSettings(ui)
+    Spacer(Modifier.height(12.dp))
+    EngineEffectsSettings(ui)
     Spacer(Modifier.height(12.dp))
     SettingsPanel {
         SettingsHeading(ui.t("游戏与运行"))
+        Text(ui.t(MEMORY_GUIDE), Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SettingsRow(ui, "设备与内存信息", deviceSummary) {
             LauncherButton(onClick = {
                 val mobilePerfOn = ui.state.optJSONArray("patches").objects()
@@ -744,11 +747,13 @@ private fun RuntimeSettings(ui: LauncherUi) {
                 val fpsCap = p.optInt("gameFrameRateCap", 60)
                 val fpsCapText = if (fpsCap == 0) "unlimited" else "${fpsCap} FPS"
                 val rendererName = p.optString("rendererPlugin", "native")
-                val vkDriverSuffix = if (rendererName == "vulkan") " (${p.optString("vulkanDriver", "system")})" else ""
+                val driverId = p.optString("vulkanDriver", "system")
+                val driverName = ui.state.optJSONArray("customVulkanDrivers").objects().find { it.optString("id") == driverId }?.optString("name") ?: driverId
+                val vkDriverSuffix = if (rendererName == "vulkan") " ($driverName)" else ""
                 val report = buildString {
                     appendLine("Device: $deviceLine")
                     if (totalRamMiB > 0) appendLine("RAM: ${formatMiB(totalRamMiB)} total (${formatMiB(availRamMiB)} free)")
-                    appendLine("Profile: ${p.optString("performanceProfile", "balanced")} | FPS Cap: $fpsCapText | ADPF: ${if (p.optBoolean("adpfEnabled", true)) "on" else "off"} | Swappy: ${if (p.optBoolean("swappyEnabled", true)) "on" else "off"} | FastLoad: ${if (p.optBoolean("fastModLoad", false)) "on" else "off"}")
+                    appendLine("Profile: ${p.optString("performanceProfile", "balanced")} | FPS Cap: $fpsCapText | ADPF: ${if (p.optBoolean("adpfEnabled", true)) "on" else "off"} | Swappy: ${if (p.optBoolean("swappyEnabled", true)) "on" else "off"} | FastLoad: ${if (p.optBoolean("modLoadFastPath", true)) "on" else "off"}")
                     appendLine("Renderer: $rendererName$vkDriverSuffix [sdl3] | Res: $resText | ASTC: ${if (p.optBoolean("textureMemorySaving", false)) "on" else "off"} | HighHz: ${if (p.optBoolean("highRefreshRate", false)) "on" else "off"}")
                     appendLine("Game Effects: ${if (mobilePerfOn) "on ($effectsTier)" else "off"} (recommended: $recTier)")
                     appendLine("GC mode: $currentMemoryMode | Heap limit: ${if (savedHeapMiB > 0) "${savedHeapMiB} MiB" else "auto (${autoHeapMiB} MiB)"}")
@@ -809,7 +814,6 @@ private fun RuntimeSettings(ui: LauncherUi) {
         SettingToggle(ui,"adpfEnabled","ADPF 性能提示",true)
         SettingToggle(ui,"swappyEnabled","Swappy 帧步调控制",true)
         SettingToggle(ui,"modLoadFastPath","模组加速加载",true)
-        SettingToggle(ui,"fastModLoad","快速加载模组（实验）",false)
         SettingsRow(ui,"启动前校验") { SettingsBadge(ui.t("始终启用")) }
         if (supported.length() == 1) SettingsRow(ui,".NET 运行时") { Text(".NET " + supported.getString(0)) }
         else if (supported.length() > 1) {
@@ -866,11 +870,17 @@ private fun RendererSettings(ui: LauncherUi) {
     val renderer = p.optString("rendererPlugin","native").takeIf { it in renderers } ?: "native"
     val isAngle = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "angle" }
     val customEnabled = p.optBoolean("customResolutionEnabled")
-    val savedCustomW = p.optInt("customResolutionWidth", 1920)
-        .takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH } ?: 1920
-    val savedCustomH = p.optInt("customResolutionHeight", 1080)
-        .takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT } ?: 1080
+    val savedCustomW = p.optInt("customResolutionWidth")
+        .takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH }
+        ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH
+    val savedCustomH = p.optInt("customResolutionHeight")
+        .takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT }
+        ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
+    val defaultWidth = LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH
+    val defaultHeight = LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
     val resolutionMode = when {
+        customEnabled && p.optInt("customResolutionWidth") == defaultWidth &&
+            p.optInt("customResolutionHeight") == defaultHeight -> "1600x720"
         customEnabled -> "custom"
         p.optBoolean("fixed1080p") -> "fixed"
         else -> p.optString("renderResolutionPercent", "100")
@@ -885,26 +895,16 @@ private fun RendererSettings(ui: LauncherUi) {
         if (renderer in setOf("native","vulkan") || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
         if (renderer == "vulkan" || dxvk) {
-            val compatible by produceState(false) {
-                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TurnipDriver.compatible }
-            }
-            val customDrivers = ui.state.optJSONArray("customVulkanDrivers").objects()
+            val compatible = ui.state.optBoolean("customVulkanSupported")
             val drivers = linkedMapOf("system" to "系统驱动（默认）")
             if (compatible) {
                 drivers["turnip"] = "Turnip 26.3.1（内置，仅 Adreno）"
-                for (drv in customDrivers) {
-                    val key = drv.optString("key")
-                    val name = drv.optString("name").ifBlank { key }
-                    val ver = drv.optString("version")
-                    if (key.isNotBlank()) {
-                        drivers[key] = if (ver.isNotBlank()) "$name ($ver)" else name
-                    }
+                ui.state.optJSONArray("customVulkanDrivers").objects().forEach {
+                    drivers[it.getString("id")] = it.getString("name")
                 }
             }
-            val currentContext = LocalContext.current
             val selectedDriver = p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system"
             Choice(ui, "Vulkan 驱动", selectedDriver, drivers) {
-                TurnipDriver.clearCrashFallback(currentContext, it)
                 ui.save("vulkanDriver", it)
             }
             if (compatible && selectedDriver != "system")
@@ -912,8 +912,8 @@ private fun RendererSettings(ui: LauncherUi) {
             if (compatible) {
                 SettingsRow(ui, "自定义 Vulkan 驱动") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        LibraryImportButton(ui, "turnip-driver", "导入驱动 ZIP")
-                        if (selectedDriver.startsWith(TurnipDriver.CUSTOM_PREFIX)) {
+                        LibraryImportButton(ui, "vulkan-driver", "导入驱动 ZIP")
+                        if (selectedDriver != "system" && selectedDriver != "turnip") {
                             SettingAction(ui, "删除") {
                                 ui.run {
                                     ui.request("turnip.delete", params("key" to selectedDriver))
@@ -941,19 +941,33 @@ private fun RendererSettings(ui: LauncherUi) {
                 LauncherButton(onClick = { ui.action("renderDiagnostics.share") }) { Text(ui.t("导出报告")) }
             }
         }
-        Choice(ui,"内部渲染分辨率",resolutionMode,
-            linkedMapOf("100" to "原始分辨率（关闭）","fixed" to "2400 × 1080","75" to "75%","60" to "60%（受游戏最低分辨率限制）","custom" to "自定义分辨率")) {
-            if (it == "custom") {
-                draftWidth = savedCustomW.toString()
-                draftHeight = savedCustomH.toString()
-                editCustomResolution = true
-            } else {
-                val patch = params("fixed1080p" to (it == "fixed"), "customResolutionEnabled" to false)
-                if (it != "fixed") patch.put("renderResolutionPercent", it.toInt())
-                ui.action("settings.save", params("preferences" to patch))
+        Choice(ui, "内部渲染分辨率", resolutionMode, linkedMapOf(
+            "100" to "原始分辨率（关闭）",
+            "fixed" to "2400 × 1080",
+            "1600x720" to "$defaultWidth × $defaultHeight",
+            "75" to "75%",
+            "60" to "60%（受游戏最低分辨率限制）",
+            "custom" to "自定义分辨率",
+        )) {
+            when (it) {
+                "custom" -> {
+                    draftWidth = savedCustomW.toString()
+                    draftHeight = savedCustomH.toString()
+                    editCustomResolution = true
+                }
+                "1600x720" -> ui.action("settings.save", params("preferences" to params(
+                    "customResolutionEnabled" to true,
+                    "customResolutionWidth" to defaultWidth,
+                    "customResolutionHeight" to defaultHeight,
+                )))
+                else -> {
+                    val patch = params("fixed1080p" to (it == "fixed"), "customResolutionEnabled" to false)
+                    if (it != "fixed") patch.put("renderResolutionPercent", it.toInt())
+                    ui.action("settings.save", params("preferences" to patch))
+                }
             }
         }
-        if (customEnabled) {
+        if (resolutionMode == "custom") {
             SettingsRow(ui, "自定义分辨率", "${savedCustomW} × ${savedCustomH}") {
                 LauncherButton(onClick = {
                     draftWidth = savedCustomW.toString()
@@ -1178,7 +1192,7 @@ private fun AboutSection(ui: LauncherUi) {
     }
     if(sheet=="诊断日志") SettingsSheet(ui,sheet,"读取本机最近的运行日志。",{ sheet="" }) { DiagnosticLogs(ui) }
     if(sheet=="开源与许可") LauncherAlertDialog({ sheet="" },title={ Text(ui.t(sheet)) },text={ Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        listOf("Animate UI: MIT + Commons Clause。","Inspira UI: MIT。","SteamKit2: LGPL-2.1-only。未修改的独立程序集，源码来自 SteamRE/SteamKit。",
+        listOf("SteamKit2: LGPL-2.1-only。未修改的独立程序集，源码来自 SteamRE/SteamKit。",
             "RotatingartLauncher 触摸、显示、帧率、控制台与联机适配：GPL-3.0，源码位于 external/tML-Pocket-Patches。MobileJoystick 作者为 yu，游戏补丁源码和素材来源见 managed/MobileLauncher.Gameplay。",
             "完整许可文件随 APK 提供。").forEach { Text(ui.t(it)) }
     } },confirmButton={ SettingAction(ui,"关闭") { sheet="" } })

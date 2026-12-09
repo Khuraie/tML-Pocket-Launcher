@@ -32,15 +32,14 @@ private val hits = listOf(
     SettingHit("性能与运行",".NET 堆内存上限","自定义 CoreCLR 托管堆内存上限（仅 64 位）","heap limit ram allocator memory xmx dotnet coreclr"),
     SettingHit("性能与运行","ADPF 性能提示","向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度","adpf performance hint game state clock cpu throttle"),
     SettingHit("性能与运行","Swappy 帧步调控制","控制垂直同步与呈现节奏，关闭可直出渲染","swappy frame pacing vsync fps stutter"),
-    SettingHit("性能与运行","模组加速加载","并行预编译与资源传输加速（默认开启；如模组加载阶段闪退可关闭）","faster mod loading parallel jit preload startup boot"),
-    SettingHit("性能与运行","快速加载模组（实验）","跳过启动时全量模组预编译，大幅缩短大型模组加载时间","fast mod load lazy jit startup boot speed"),
+    SettingHit("性能与运行","模组加速加载","加速模组预编译与资源加载，缩短大型模组启动时间（默认开启）","faster mod loading fast mod load parallel lazy jit preload startup boot speed"),
     SettingHit("性能与运行",".NET 运行时","按实例选择 .NET 10 / .NET 11 运行时","dotnet runtime 10 11"),
     SettingHit("性能与运行","停止限制子进程","Android 开发者选项子进程限制检查","child process phantom developer options"),
     SettingHit("性能与运行","Discord 游戏状态","游玩时在 Discord 显示当前生态、Boss 与联机状态","discord rpc rich presence"),
     SettingHit("性能与运行","启动参数","高级命令行启动参数","launch args arguments"),
     SettingHit("游戏渲染","渲染模式","OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件","renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
     SettingHit("游戏渲染","节省纹理内存（实验）","ASTC 纹理压缩以减少显存和内存占用","astc texture compression memory"),
-    SettingHit("游戏渲染","内部渲染分辨率","独立调节渲染分辨率（原始、2400×1080、75%、60%、自定义）","resolution 1080p scale custom"),
+    SettingHit("游戏渲染","内部渲染分辨率","独立调节渲染分辨率（原始、2400×1080、1600×720、75%、60%、自定义）","resolution 1600x720 720p 1080p scale custom"),
     SettingHit("游戏渲染","解锁高刷新率","请求屏幕支持的最高刷新率","refresh rate 90hz 120hz 120fps"),
     SettingHit("游戏渲染","游戏帧率上限","按实例保存，重启游戏后生效。","fps cap frame rate 60 120 unlimited"),
     SettingHit("游戏渲染","纹理备份存到磁盘（实验）","将纹理备份写入磁盘缓存以节省常驻内存","texture originals disk cache"),
@@ -73,7 +72,7 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
     val keyword = query.trim()
     val rail = @Composable { modifier:Modifier ->
         Column(modifier,verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().height(36.dp).background(colors.surfaceVariant.copy(alpha=.5f),shape)
+            Row(Modifier.fillMaxWidth().height(36.dp).tutorialTarget(TutorialStep.SearchSettings).background(colors.surfaceVariant.copy(alpha=.5f),shape)
                 .border(1.dp,colors.onSurfaceVariant,shape).padding(horizontal=10.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                 Icon(painterResource(R.drawable.launcher_search),null,Modifier.size(14.dp))
@@ -90,7 +89,12 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
                 categories.forEach { (name,icon) ->
                     val active=keyword.isEmpty() && ui.settingSection==name
                     val base=if(compact) Modifier else Modifier.fillMaxWidth()
-                    Row(base.height(if(compact) 36.dp else 40.dp)
+                    val target = when (name) {
+                        "性能与运行" -> base.tutorialTarget(TutorialStep.Performance)
+                        "游戏渲染" -> base.tutorialTarget(TutorialStep.Rendering)
+                        else -> base
+                    }
+                    Row(target.height(if(compact) 36.dp else 40.dp)
                         .then(if(active) Modifier.background(colors.primaryContainer,shape).border(2.dp,colors.primary,shape)
                             else if(compact) Modifier.background(colors.surface,shape).border(1.dp,colors.outline,shape) else Modifier)
                         .clickable { query="";ui.settingSection=name }.padding(horizontal=10.dp),
@@ -174,6 +178,7 @@ internal fun PerformanceSettings(ui:LauncherUi) {
     SettingsPanel {
         SettingsHeading(ui.t("性能模式"))
         Column(Modifier.fillMaxWidth().padding(start=18.dp,end=18.dp,top=8.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Text(ui.t(PERFORMANCE_GUIDE), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 profiles.chunked(columns).forEach { group ->
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(8.dp)) {

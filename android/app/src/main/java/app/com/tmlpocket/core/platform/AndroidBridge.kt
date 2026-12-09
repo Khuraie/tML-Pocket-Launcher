@@ -10,6 +10,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.os.PerformanceHintManager
@@ -19,8 +20,8 @@ import android.util.Log
 import android.view.KeyEvent
 import app.com.tmlpocket.feature.game.DiscordPresence
 import app.com.tmlpocket.feature.game.GameHostActivity
-import java.io.File
-import java.io.IOException
+import java.io.BufferedReader
+import java.io.FileReader
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
@@ -56,7 +57,7 @@ object AndroidBridge {
     @Volatile private var memorySamplePending = false
     private var nextMemorySampleAt = 0L
     private val memoryWorker = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "tml-mem-probe").apply {
+        Thread(runnable, "tml-memory-sampler").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY
         }
@@ -84,21 +85,33 @@ object AndroidBridge {
     private fun readProcessRssKiB(): Int {
         // Read VmRSS from /proc/self/status instead of Debug.getMemoryInfo (/proc/self/smaps)
         // to avoid periodic kernel mmap_lock stalls on modded tML's large VMA table.
-        File("/proc/self/status").bufferedReader().use { reader ->
-            while (true) {
-                val line = reader.readLine() ?: return 0
-                if (line.startsWith("VmRSS:")) {
-                    var i = 6
-                    val len = line.length
-                    while (i < len && !line[i].isDigit()) i++
-                    var value = 0
-                    while (i < len && line[i].isDigit()) {
-                        value = value * 10 + (line[i] - '0')
-                        i++
+        return try {
+            BufferedReader(FileReader("/proc/self/status"), 1024).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.startsWith("VmRSS:")) {
+                        var index = 6
+                        val length = line.length
+                        while (index < length && line[index] <= ' ') index++
+                        var value = 0
+                        var foundDigit = false
+                        while (index < length) {
+                            val ch = line[index]
+                            if (ch in '0'..'9') {
+                                value = value * 10 + (ch - '0')
+                                foundDigit = true
+                                index++
+                            } else {
+                                break
+                            }
+                        }
+                        return if (foundDigit) value else 0
                     }
-                    return value
                 }
             }
+            0
+        } catch (_: Throwable) {
+            0
         }
     }
 
@@ -111,13 +124,17 @@ object AndroidBridge {
             memorySamplePending = true
             memoryWorker.execute {
                 try {
-                    processPssKiB = readProcessRssKiB()
-                } catch (error: IOException) {
-                    processPssKiB = 0
-                    android.util.Log.w(STATUS_TAG, "Could not sample game process RSS", error)
+                    val rssKiB = readProcessRssKiB()
+                    if (rssKiB > 0) {
+                        processPssKiB = rssKiB
+                    } else {
+                        val memory = Debug.MemoryInfo()
+                        Debug.getMemoryInfo(memory)
+                        processPssKiB = memory.totalPss
+                    }
                 } catch (error: RuntimeException) {
                     processPssKiB = 0
-                    android.util.Log.w(STATUS_TAG, "Could not sample game process RSS", error)
+                    android.util.Log.w(STATUS_TAG, "Could not sample game process memory", error)
                 } finally {
                     memorySamplePending = false
                 }
@@ -291,10 +308,10 @@ object AndroidBridge {
         profile: String = performanceProfile,
     ): Int {
         if (profile == "max") {
-            return if (thermalStatus >= PowerManager.THERMAL_STATUS_EMERGENCY) {
-                THERMAL_PRESSURE_THROTTLING
-            } else {
-                THERMAL_PRESSURE_NORMAL
+            return when {
+                thermalStatus >= PowerManager.THERMAL_STATUS_EMERGENCY -> THERMAL_PRESSURE_THROTTLING
+                thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL -> THERMAL_PRESSURE_WARM
+                else -> THERMAL_PRESSURE_NORMAL
             }
         }
         val warmHeadroom = when (profile) {

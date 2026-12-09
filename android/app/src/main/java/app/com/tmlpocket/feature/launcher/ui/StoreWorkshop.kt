@@ -276,6 +276,7 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                     Row(
                         Modifier.weight(1f)
                             .height(38.dp)
+                            .tutorialTarget(TutorialStep.SearchMods)
                             .then(searchFieldMod)
                             .padding(start = if (liquid) 14.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -494,13 +495,14 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                                     )
                                 }
                             }
-                            if (isMod)
+                            if (isMod) Box(if (item === results.firstOrNull()) Modifier.tutorialTarget(TutorialStep.DownloadMod) else Modifier) {
                                 StoreWorkshopDownload(
                                     ui,
                                     params("appId" to MODS, "id" to id),
                                     name,
                                     compact = true,
                                 )
+                            }
                         }
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -779,9 +781,10 @@ internal fun StoreWorkshopDownload(
     }
     val label =
         when {
+            task?.status == "paused" -> ui.t("已暂停")
             task?.status == "queued" -> ui.t("排队中")
             task?.status == "running" -> {
-                val progress = ui.state.optInt("progress", -1)
+                val progress = queue.liveTask(task.id)?.optInt("progress", -1) ?: -1
                 if (progress >= 0) "$progress%" else ui.t("下载中")
             }
             checking -> ui.t("正在读取…")

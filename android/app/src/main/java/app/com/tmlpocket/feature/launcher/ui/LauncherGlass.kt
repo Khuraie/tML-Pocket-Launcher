@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import android.os.Build
 import android.provider.Settings
 import android.view.View
@@ -218,7 +219,7 @@ private fun measuredOpacity(dark: Boolean, tintAmount: Float): Float {
 
 @Composable
 internal fun LauncherGlassHost(preferences: JSONObject, content: @Composable () -> Unit) {
-    val enabled = preferences.optString("themeStyle", "liquid") == "liquid"
+    val enabled = preferences.launcherThemeStyle == "liquid"
     val dark = MaterialTheme.colorScheme.background.luminance() < .4f
     val context = LocalContext.current
     val contrast =

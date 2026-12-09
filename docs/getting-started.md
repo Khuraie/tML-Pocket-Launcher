@@ -25,7 +25,7 @@
 | Steam 下载      | 使用 SteamKit2 登录，根据需要在设备输入 Steam Guard 验证码，下载时验证所有权，安装后可离线启动 |
 | GOG Linux `.sh` | 导入 Linux 安装包并提取其中资源；不执行安装脚本，启动无需 GOG 登录               |
 | GOG 下载        | 在官方授权页面登录，选择资源版本并下载；完整付费传输仍待真实账号验证             |
-| Terraria PE     | 从本机已安装的游戏转换资源，完成后在首页启动。[Terraria PE 支持说明](terraria-pe.md) |
+| Terraria PE     | 按包名检测本机安装的国际版或日版，在首页直接启动并初始化资源。[Terraria PE 支持说明](terraria-pe.md) |
 
 使用启动器自带的文件浏览器选取本地包，按提示授予文件访问权限。不要将存档、单独的模组包或源码压缩包当作 Terraria 资源导入。GOG 分卷包暂不支持。
 

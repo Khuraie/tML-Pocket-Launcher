@@ -4,9 +4,7 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import app.com.tmlpocket.R
-import java.io.DataInputStream
 import java.io.File
-import java.util.zip.ZipFile
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -26,7 +24,13 @@ internal object MobileTerrariaPackage {
     fun requireLaunchArt(context: Context, game: InstalledGame, installer: GamePackageInstaller): File? {
         if (game.terrariaSource != TerrariaSource.ANDROID) return null
         val info = requireInstalled(context, installer.mobileTerrariaPackageName())
-        check(inspectArchives(archives(info))) { context.getString(R.string.mobile_art_unsupported) }
+        // The last component tracks converter changes. Full-XNB imports remain usable
+        // until the actual source APK changes or the user explicitly reimports them.
+        game.mobileApk?.let { imported ->
+            check(imported.substringBeforeLast(':') == fingerprint(info).substringBeforeLast(':')) {
+                "Android 版已更新，请在游戏页重新选择该版本"
+            }
+        }
         return checkNotNull(completeControlArt(context, game.terrariaRoot)) {
             context.getString(R.string.mobile_art_unavailable)
         }
@@ -50,46 +54,38 @@ internal object MobileTerrariaPackage {
         fun update(stage: String, current: Int, total: Int): Boolean
     }
 
-    fun inspect(context: Context): JSONObject {
+    fun inspect(context: Context, installer: GamePackageInstaller): JSONObject {
         val packages = MobileTerrariaChannel.entries.mapNotNull { channel ->
             val info = readInstalled(context, channel.packageName) ?: return@mapNotNull null
-            val archives = archives(info)
-            val supported = runCatching { inspectArchives(archives) }.getOrDefault(false)
             JSONObject()
-                .put("status", if (supported) "unity" else "unsupported")
+                .put("status", "unity")
                 .put("packageName", info.packageName)
                 .put("channel", channel.id)
-                .put("version", info.versionName.orEmpty())
-                .put("apkCount", archives.size)
+                .put("version", info.versionName.orEmpty().ifBlank { info.longVersionCode.toString() })
+                .put("prepared", installer.mobileTerrariaIsCurrent(context, fingerprint(info), TARGET_TML))
+                .put("apkCount", 1 + info.applicationInfo?.splitSourceDirs.orEmpty().size)
         }
-        val selected = packages.firstOrNull { it.optString("status") == "unity" }
-            ?: packages.firstOrNull()
+        val selected = packages.firstOrNull()
         return (selected?.let { JSONObject(it.toString()) }
             ?: JSONObject().put("status", "not-installed"))
             .put("packages", JSONArray(packages))
     }
 
     // Refresh installed content on the next explicit conversion after changing output rules.
-    private const val CONVERTER_REVISION = 11
+    private const val CONVERTER_REVISION = 12
 
     fun fingerprint(info: PackageInfo): String =
         "${info.packageName}:${info.longVersionCode}:${info.lastUpdateTime}:$CONVERTER_REVISION"
 
-    fun installed(context: Context, packageName: String? = null): PackageInfo? {
-        val channels = MobileTerrariaChannel.entries.filter { packageName == null || it.packageName == packageName }
-        val candidates = channels.mapNotNull { channel ->
-            readInstalled(context, channel.packageName)
-        }
-        return candidates.firstOrNull { runCatching { inspectArchives(archives(it)) }.getOrDefault(false) }
-            ?: candidates.firstOrNull()
-    }
+    fun installedPackages(context: Context): List<PackageInfo> =
+        MobileTerrariaChannel.entries.mapNotNull { readInstalled(context, it.packageName) }
 
-    class NotInstalled : IllegalStateException("本机未检测到 Google Play 版 Terraria PE。")
+    class NotInstalled : IllegalStateException("本机未检测到支持的 Terraria 手机版。")
 
     fun requireInstalled(context: Context, packageName: String? = null): PackageInfo {
         val name = packageName ?: MobileTerrariaChannel.GOOGLE_PLAY.packageName
         require(MobileTerrariaChannel.entries.any { it.packageName == name }) {
-            "仅支持 Google Play 版 Terraria PE，请重新检测并转换资源"
+            "请选择受支持的 Android 版 Terraria"
         }
         return readInstalled(context, name) ?: throw NotInstalled()
     }
@@ -106,20 +102,4 @@ internal object MobileTerrariaPackage {
         return (listOf(application.sourceDir) + application.splitSourceDirs.orEmpty()).map(::File)
     }
 
-    internal fun inspectArchives(archives: List<File>): Boolean {
-        var bundle = false
-        var streams = false
-        for (file in archives) {
-            ZipFile(file).use { zip ->
-                val entry = zip.getEntry(DATA + "data.unity3d")
-                if (!bundle && entry != null && !entry.isDirectory && entry.size >= 8) {
-                    val signature = ByteArray(8)
-                    DataInputStream(zip.getInputStream(entry)).use { it.readFully(signature) }
-                    bundle = signature.contentEquals("UnityFS\u0000".toByteArray(Charsets.US_ASCII))
-                }
-                streams = streams || (zip.getEntry(DATA + "resources.resource")?.size ?: 0) > 0
-            }
-        }
-        return bundle && streams
-    }
 }

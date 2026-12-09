@@ -237,7 +237,11 @@ public partial class MobileInventorySystem
 
 	private static string GetWorldChestName(Chest chest)
 	{
-		if (!string.IsNullOrWhiteSpace(chest.name)) return chest.name;
+		return string.IsNullOrWhiteSpace(chest.name) ? GetDefaultChestName(chest) : chest.name;
+	}
+
+	private static string GetDefaultChestName(Chest chest)
+	{
 		if (!WorldGen.InWorld(chest.x, chest.y)) return T("Chest");
 		Tile tile = Main.tile[chest.x, chest.y];
 		ushort type = tile.TileType;
@@ -252,12 +256,26 @@ public partial class MobileInventorySystem
 		return T("Chest");
 	}
 
+	private bool ContainerTransferButton(InventoryElement element, bool deposit, bool enabled)
+	{
+		Color tint = enabled ? Color.White : Color.White * .4f;
+		string label = T(deposit ? "DepositSelected" : "TakeSelected");
+		InventoryButtonSurface(element, "SlotPurple", tint * .86f, enabled);
+		if (!DrawElement(element, tint, deposit ? "Chest" : "UnequipBag")) {
+			Rectangle icon = ActionInset(element, 10, 4, 42, 42);
+			if (deposit) MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, ContentSamples.ItemsByType[ItemID.Chest],
+				icon.Center.ToVector2(), Math.Min(icon.Width, icon.Height) * .82f, tint);
+			else InventoryGlyph("UnequipBag", icon, tint);
+		}
+		Text(label, ActionInset(element, 0, 42, 62, 20), .8f, tint);
+		Tooltip(element, label);
+		return enabled && Click(element);
+	}
+
 	private void DrawContainer()
 	{
 		Player p = Main.LocalPlayer;
-		if (p.chest < -5 || p.chest == -1 || p.chest >= Main.chest.Length || p.chest >= 0 && Main.chest[p.chest] == null) return;
-		ChestUI.GetContainerUsageInfo(out _, out Item[] items);
-		if (items == null) return;
+		if (!TryGetOpenContainer(out Item[] items)) return;
 		int context = p.chest >= 0 ? ItemSlot.Context.ChestItem : p.chest == -5 ? ItemSlot.Context.VoidItem : ItemSlot.Context.BankItem;
 		for (int i = 0; i < Math.Min(40, items.Length); i++) {
 			Slot(items, context, i, layout.Container(i), hitBounds: layout.ContainerHit(i));
@@ -271,8 +289,8 @@ public partial class MobileInventorySystem
 			switch (i) { case 0: ChestUI.LootAll(); break; case 1: ChestUI.DepositAll(ContainerTransferContext.FromUnknown(p)); break; case 2: ChestUI.QuickStack(ContainerTransferContext.FromUnknown(p)); break; case 3: ChestUI.Restock(); break; case 4: ItemSorting.SortChest(); break; }
 			Recipe.FindRecipes();
 		}
-		if (p.chest >= 0 && TextButton(layout.ContainerOption, T("Rename"))) ChestUI.RenameChest();
+		if (p.chest >= 0 && TextButton(layout.ContainerOption, T("Rename"))) BeginChestRename(p);
 		if (p.chest == -5 && TextButton(layout.ContainerOption, T("Vacuum"), p.IsVoidVaultEnabled)) p.IsVoidVaultEnabled = !p.IsVoidVaultEnabled;
-		if (TextButton(layout.ContainerClose, "×")) { p.chest = -1; Recipe.FindRecipes(); }
+		if (ContainerTransferButton(layout.ContainerTake, deposit: false, enabled: CanLootSelected)) LootSelected();
 	}
 }

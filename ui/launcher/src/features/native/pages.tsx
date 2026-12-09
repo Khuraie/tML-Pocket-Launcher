@@ -44,7 +44,8 @@ export function NativeHomePage() {
     },
     {
       title: '运行环境',
-      detail: t(status?.runtime ? 'Android 运行时与兼容层已打包' : '正在检查运行时…'),
+      detail: status?.runtime ? `.NET ${status.effectiveRuntime}` :
+        t(!status?.effectiveRuntime || status.net11DownloadSupported === undefined ? '正在检查运行时…' : '运行时资产缺失'),
       ready: !!status?.runtime,
       icon: <Icon name="patch" />,
       action: environment,

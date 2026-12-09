@@ -138,7 +138,7 @@ internal static class MobileCustomControls
 					oldWheel.RadialActions = wheel.RadialActions.ToList();
 					oldWheel.RadialModKeybinds = wheel.RadialModKeybinds.ToList();
 				}
-				int before = preset.Controls?.Count ?? 0;
+				int before = preset.Controls?.Count(control => !IsLegacyDeviceShortcut(control)) ?? 0;
 				Validate(preset);
 				if (before > 0 && preset.Controls.Count == 0)
 					preset.Controls = defaults[i].Controls; // Keep the selected slot and name usable.
@@ -170,6 +170,7 @@ internal static class MobileCustomControls
 		List<MobileCustomControl> valid = new();
 		foreach (MobileCustomControl control in preset.Controls) {
 			if (control == null || control.Kind is not (MobileCustomControlKind.Joystick or MobileCustomControlKind.Button or MobileCustomControlKind.RadialMenu or MobileCustomControlKind.Touchpad)) continue;
+			if (IsLegacyDeviceShortcut(control)) continue;
 			if (control.Launcher is { Data: null }) continue;
 			if (control.Appearance is { Data: null }) control.Appearance = null;
 			if (control.Kind == MobileCustomControlKind.Touchpad && control.Launcher?.Type != "touchpad") continue;
@@ -226,6 +227,12 @@ internal static class MobileCustomControls
 		}
 		preset.Controls = valid;
 	}
+
+	// Older preset templates saved the default shortcuts with fixed IDs.
+	private static bool IsLegacyDeviceShortcut(MobileCustomControl control)
+		=> control is { Kind: MobileCustomControlKind.Button, Launcher: null,
+			Action: MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel }
+			&& control.Id == "button-" + control.Action;
 
 	private static List<string> CleanModKeys(List<string> keys)
 	{

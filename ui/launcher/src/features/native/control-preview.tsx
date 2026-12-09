@@ -123,6 +123,11 @@ const ACTIONS = [
   'NextHotbarSlot',
   'MouseMiddle',
   'MouseLeftAndRight',
+  'MapAlphaDown',
+  'MapAlphaUp',
+  'Dash',
+  'KeyboardPanel',
+  'MousePanel',
 ];
 const ACTION_LABELS = [
   '跳跃',
@@ -168,6 +173,11 @@ const ACTION_LABELS = [
   '鼠标滚轮向下',
   '鼠标中键',
   '鼠标左右键同按',
+  '降低地图透明度',
+  '提高地图透明度',
+  '冲刺',
+  '键盘面板',
+  '鼠标面板',
 ];
 const clamp = (value: number, lower = 0, upper = 1) => Math.min(upper, Math.max(lower, value));
 const enumIndex = (value: number | string | undefined, names: readonly string[]) => {
@@ -308,8 +318,9 @@ function ControlArtwork({
       );
     }
     const mouseGlyph = data.type === 'button' && (
-      data.keycode === 'ACTION_MouseLeftAndRight' ? 'MouseLeftAndRightGlyph'
-        : data.keycode === 'ACTION_MouseMiddle' || data.keycode === 'MOUSE_MIDDLE' ? 'MouseMiddleGlyph' : undefined
+      data.keycode === 'ACTION_KeyboardPanel' ? 'KeyboardGlyph'
+        : data.keycode === 'ACTION_MouseLeftAndRight' ? 'MouseLeftAndRightGlyph'
+        : data.keycode === 'ACTION_MousePanel' || data.keycode === 'ACTION_MouseMiddle' || data.keycode === 'MOUSE_MIDDLE' ? 'MouseMiddleGlyph' : undefined
     );
     return (
       <>
@@ -324,6 +335,8 @@ function ControlArtwork({
     PerformanceDisplay: 'PerformanceGlyph',
     TogglePointerMode: 'DirectTouchGlyph',
     ShowKeyboard: 'KeyboardGlyph',
+    KeyboardPanel: 'KeyboardGlyph',
+    MousePanel: 'MouseMiddleGlyph',
     MouseMiddle: 'MouseMiddleGlyph',
     MouseLeftAndRight: 'MouseLeftAndRightGlyph',
   };

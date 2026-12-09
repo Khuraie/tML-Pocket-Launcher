@@ -168,7 +168,16 @@ internal readonly struct MobileInventoryLayout
 	public InventoryElement ContainerAction(int index) => ElementRight($"ContainerAction{index}", MobileInterfaceRegion.Container,
 		ContainerRight + (index + 1) * ContainerPitch, ContainerActionsTop, 44, 44);
 	public InventoryElement ContainerOption => ElementRight("ContainerOption", MobileInterfaceRegion.Container, ContainerRight + 6 * ContainerPitch, ContainerActionsTop, 90, 44);
-	public InventoryElement ContainerClose => ElementRight("ContainerClose", MobileInterfaceRegion.Container, ContainerRight, ContainerActionsTop, 44, 44);
+	public InventoryElement ContainerTake {
+		get {
+			// Keep the upper-left corner of the old close button, including saved placements.
+			Rectangle anchor = ElementRight("ContainerClose", MobileInterfaceRegion.Container, ContainerRight, ContainerActionsTop, 44, 44);
+			Rectangle action = SelectedAction;
+			int width = Math.Min(action.Width, Math.Max(1, SafeViewport.Right - anchor.Left));
+			int height = Math.Min(action.Height, Math.Max(1, SafeViewport.Bottom - anchor.Top));
+			return PanelElement("ContainerTake", new Rectangle(anchor.X, anchor.Y, width, height), null);
+		}
+	}
 	public InventoryElement ShopClose => Element("ShopClose", MobileInterfaceRegion.Shop, RightTabDefault(0));
 	public Rectangle ShopArea => PlacedBounds(MobileInterfaceRegion.Shop);
 	public InventoryElement ShopSlot(int slot) => ElementRight(shopIds[slot], MobileInterfaceRegion.Shop, 54 + slot % 8 * 50, 4 + slot / 8 * 50);

@@ -26,7 +26,7 @@ public sealed partial class MobileExternalUiSystem
 		CompileZeroArgMethod<Rectangle>(typeof(UIScrollbar).GetMethod("GetHandleRectangle", Flags, null, Type.EmptyTypes, null));
 
 	internal static bool OwnsForeignScrollContact(int id) => foreignScrollFinger >= 0 && foreignScrollFinger == id;
-	internal static bool BlocksWorldClickThrough => foreignScrollFinger >= 0 || foreignPanelTouchActive;
+	internal static bool BlocksWorldClickThrough => foreignScrollFinger >= 0 || foreignPanelTouchActive || MobileModPopupTouch.Captured;
 
 	internal static void ResetForeignTouchScroll()
 	{
@@ -157,6 +157,16 @@ public sealed partial class MobileExternalUiSystem
 		state = null;
 		scrollbar = null;
 		scale = 1f;
+		// A self-drawn panel or a non-Terraria framework can cover a native scrollbar.
+		if (FrontmostPanel(screenPoint, out var topHit, out var topPoint) is { } front) {
+			state = front.Interface?.CurrentState;
+			if (state == null || HandlesPanelScroll.Exists(handles => handles(front.Interface.CurrentState))) return false;
+			scale = front.Scale;
+			scrollbar = FindHitUiScrollbar(topHit, topPoint);
+			return scrollbar != null;
+		}
+		if (HitsLegacyView(screenPoint) || HitsSilkyPanel(drawingSilkyPanels, screenPoint) || HitsSilkyPanel(visibleSilkyPanels, screenPoint)) return false;
+		// Also allow the padded grip of an otherwise empty viewport.
 		for (int pass = 0; pass < 2; pass++) {
 			var panels = pass == 0 ? drawingInterfaces : visibleInterfaces;
 			for (int i = panels.Count - 1; i >= 0; i--) {

@@ -5,8 +5,8 @@ import android.system.Os
 import android.system.OsConstants
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
+import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
 import app.com.tmlpocket.feature.installation.GameStorage
-import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.LegacyTouchMod
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -172,7 +172,8 @@ object AssetBootstrap {
         return runtimeRoot to launcherRoot
     }
 
-    fun prepare(context: Context, arguments: Array<String>, runtime: DotnetRuntime): PreparedGame {
+    fun prepare(context: Context, arguments: Array<String>, runtime: DotnetRuntime,
+                textureProgress: (String, Int, Int) -> Boolean = { _, _, _ -> true }): PreparedGame {
         val storage = GameStorage(context)
         val installer = GamePackageInstaller(storage.packageRoot)
         val installed =
@@ -181,6 +182,9 @@ object AssetBootstrap {
         val controlArt = MobileTerrariaPackage.requireLaunchArt(
             context, installed, installer
         )
+        val textureCache = controlArt?.let {
+            MobileTerrariaConverter.prepareTextureCache(context, installed.terrariaRoot, textureProgress)
+        }
         val (runtimeRoot, launcherRoot) = prepareLauncher(context, runtime)
         val assembly = File(launcherRoot, "MobileLauncher.Host.dll")
         val userData = storage.userData().apply { mkdirs() }
@@ -195,8 +199,9 @@ object AssetBootstrap {
             contentDirectory = installed.contentRoot.absolutePath,
             terrariaDirectory = installed.terrariaRoot.absolutePath,
             terrariaSource = installed.terrariaSource,
+            textureCacheDirectory = textureCache?.absolutePath,
             controlArtDirectory = controlArt?.absolutePath.orEmpty(),
-            layoutArtDirectory = installer.layoutControlArt(LauncherSettings(context).read().optString("controlTextureSource"))?.absolutePath.orEmpty(),
+            layoutArtDirectory = installer.layoutControlArt("pe")?.absolutePath.orEmpty(),
             userDataDirectory = userData.absolutePath,
         )
     }

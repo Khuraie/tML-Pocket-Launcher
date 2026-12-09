@@ -9,7 +9,7 @@ internal sealed class SingleTouchMouse
     private readonly LinkedList<(Vector2 Position, bool Pressed)> edges = new();
     private int? finger;
     private Vector2 latestPosition, pointer;
-    private bool pressed, capturedControl, hasSampledTouch;
+    private bool pressed, hasSampledTouch;
     private int? menuMode;
     private object menuState;
 
@@ -20,36 +20,34 @@ internal sealed class SingleTouchMouse
         hasSampledTouch |= edges.Count != 0 || finger.HasValue;
         edges.Clear();
         finger = null;
-        pressed = capturedControl = false;
+        pressed = false;
         menuMode = mode;
         menuState = state;
     }
 
-    internal void Record(int id, TouchLocationState state, Vector2 position, bool reserved, bool captureReserved = false)
+    internal void Record(int id, TouchLocationState state, Vector2 position, bool reserved)
     {
         if (state == TouchLocationState.Pressed) {
-            if (finger.HasValue || reserved && !captureReserved) return;
+            if (finger.HasValue || reserved) return;
             // Discard a stale backlog after a long stall instead of replaying it into a new UI.
             if (edges.Count >= 64) {
                 Reset();
                 return;
             }
             finger = id;
-            capturedControl = reserved;
-            latestPosition = reserved ? edges.Last?.Value.Position ?? pointer : position;
-            edges.AddLast((latestPosition, !reserved));
+            latestPosition = position;
+            edges.AddLast((latestPosition, true));
         }
         else if (id == finger) {
-            if (!capturedControl) latestPosition = position;
+            latestPosition = position;
             if (state is TouchLocationState.Released or TouchLocationState.Invalid) {
-                if (state == TouchLocationState.Released || capturedControl)
+                if (state == TouchLocationState.Released)
                     edges.AddLast((latestPosition, false));
                 else if (edges.Last is { Value.Pressed: true })
                     edges.RemoveLast();
                 else
                     edges.AddLast((new Vector2(-1, -1), false));
                 finger = null;
-                capturedControl = false;
             }
         }
     }
@@ -79,6 +77,6 @@ internal sealed class SingleTouchMouse
         edges.Clear();
         finger = null;
         pointer = position;
-        pressed = capturedControl = hasSampledTouch = false;
+        pressed = hasSampledTouch = false;
     }
 }

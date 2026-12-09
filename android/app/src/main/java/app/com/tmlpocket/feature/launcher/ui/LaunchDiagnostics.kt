@@ -149,7 +149,7 @@ internal fun CrashReportDialog(ui: LauncherUi, crash: GameCrashReports.Report) {
                                         Remedy.Memory -> ui.enableLowMemory()
                                         Remedy.Renderer -> ui.request("settings.save", params("preferences" to params("rendererPlugin" to "native")))
                                         Remedy.Mods -> { ui.request("crashReport.dismiss", session); ui.navigate("mods") }
-                                        Remedy.ModLoadFastPath -> ui.request("settings.save", params("preferences" to params("modLoadFastPath" to false)))
+                                        Remedy.ModLoadFastPath -> ui.request("settings.save", params("preferences" to params("modLoadFastPath" to false, "fastModLoad" to false)))
                                     }
                                     applied = true
                                     ui.notify(remedy.toast)

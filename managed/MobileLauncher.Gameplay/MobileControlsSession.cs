@@ -69,6 +69,10 @@ public sealed class MobileControlsSession : IDisposable
 
     private void Install()
     {
+        var textureDirectory = Environment.GetEnvironmentVariable("TML_PE_TEXTURE_CACHE");
+        if (!string.IsNullOrEmpty(textureDirectory))
+            PeTextureSource.Install(textureDirectory, hooks);
+
         // The touch patch asks for this sample even before mod content finishes loading.
         AppContext.SetData(TrackpadInputKey, (Func<(Vector2 Position, bool Pressed)?>)MobileTrackpad.Sample);
         AppContext.SetData("MobileLauncher.MapRightClick", (Func<Vector2?>)MobileJoystickInput.ConsumeMapRightClick);
@@ -78,6 +82,7 @@ public sealed class MobileControlsSession : IDisposable
         hooks.Add(new ILHook(typeof(Main).GetMethod("LoadSettings", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance), MobileUiScale.LoadPreference));
         Hook(typeof(ModContent), "Load", (LoadHook)AfterLoad, typeof(CancellationToken));
         Hook(typeof(ModLoader), "Unload", (UnloadHook)BeforeUnload);
+        Hook(typeof(SystemLoader), "UpdateUI", (Action<Action<GameTime>, GameTime>)UpdateModUI, typeof(GameTime));
         Hook(typeof(SystemLoader), "PostUpdateInput", (Action<Action>)PostInput);
         Hook(typeof(SystemLoader), "ModifyInterfaceLayers",
             (Action<Action<List<GameInterfaceLayer>>, List<GameInterfaceLayer>>)ModifyLayers, typeof(List<GameInterfaceLayer>));
@@ -145,20 +150,33 @@ public sealed class MobileControlsSession : IDisposable
     {
         // PlayerInput has sampled hardware. Publish touch edges before mods poll them in PostUpdateInput.
         if (ready) {
-            Get<MobileAssignedKeybinds>().PostUpdateInput();
             Get<MobileJoystickSystem>().PostUpdateInput();
+            Get<MobileAssignedKeybinds>().PostUpdateInput();
         }
         next();
-        if (ready)
+        if (ready) {
             foreach (var system in loaded)
                 if (system is not (MobileJoystickSystem or MobileAssignedKeybinds)) system.PostUpdateInput();
+        }
+    }
+
+    private void UpdateModUI(Action<GameTime> next, GameTime time)
+    {
+        if (!ready) { next(time); return; }
+        using var scale = new MobileUiScale.ModScope(true);
+        using var pointer = new MobileModPopupTouch.PointerScope(true, Main.UIScale, customPanel: true);
+        next(time);
+        MobileModPopupTouch.CompleteWithdrawal(null);
     }
 
     private void ModifyLayers(Action<List<GameInterfaceLayer>> next, List<GameInterfaceLayer> layers)
     {
+        if (!ready) { next(layers); return; }
+        MobileUiScale.RememberBaseLayers(layers);
         next(layers);
-        if (!ready) return;
+        MobileUiScale.IdentifyModLayers(layers);
         foreach (var system in loaded) system.ModifyInterfaceLayers(layers);
+        MobileExternalUiSystem.CaptureLayerOrder(layers);
         PublishInventoryOpen(inventoryWorldActive && !Main.gameMenu && Main.playerInventory);
     }
 

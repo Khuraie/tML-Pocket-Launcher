@@ -14,6 +14,9 @@ public partial class MobileInventorySystem
 {
 	private int selectedShopSlot = -1, selectedShopNpc = -1;
 	private Item[] selectedShopStock;
+	private Item pendingOffer;
+	private int pendingType, pendingQuantity;
+	private ulong nextShopQuantityTick, shopPressTick;
 
 	private void SelectShopItem(Item[] stock, int index, Rectangle bounds)
 	{
@@ -27,17 +30,29 @@ public partial class MobileInventorySystem
 	private void DrawShop()
 	{
 		if (Main.npcShop <= 0 || Main.npcShop >= Main.instance.shop.Length || Main.instance.shop[Main.npcShop] is not Chest shop) return;
-		if (!ReferenceEquals(selectedShopStock, shop.item) || selectedShopNpc != Main.LocalPlayer.talkNPC) selectedShopSlot = -1;
+		if (!ReferenceEquals(selectedShopStock, shop.item) || selectedShopNpc != Main.LocalPlayer.talkNPC) {
+			selectedShopSlot = -1;
+			pendingOffer = null;
+		}
 		for (int i = 0; i < Math.Min(40, shop.item.Length); i++) {
 			Rectangle r = layout.ShopSlot(i);
 			DrawPhoneSlot(shop.item[i], ItemSlot.Context.ShopItem, i, layout.ShopSlot(i));
-			if (!used && pointerPressed && Hover(r)) { SelectShopItem(shop.item, i, r); used = true; }
+			if (!used && pointerPressed && Hover(r)) {
+				SelectShopItem(shop.item, i, r);
+				pendingOffer = Main.mouseItem.IsAir && !shop.item[i].IsAir ? shop.item[i] : null;
+				pendingType = shop.item[i].type;
+				pendingQuantity = 1;
+				shopPressTick = inputVersion;
+				nextShopQuantityTick = inputVersion + 20;
+				used = true;
+			}
 		}
 		if (selectedShopSlot >= 0 && !shop.item[selectedShopSlot].IsAir) {
 			Rectangle selected = layout.ShopSlot(selectedShopSlot);
 			InventorySurface(selected, "ToolOutline", Color.YellowGreen);
 			if (itemDetailsSource is { Context: ItemSlot.Context.ShopItem }) recipeDetailsExpires = InventoryUiTick + 300;
 		}
+		UpdateShopDrag(shop.item);
 		NPC npc = Main.npc[Main.LocalPlayer.talkNPC];
 		Rectangle close = layout.ShopClose;
 		InventoryButtonSurface(close, "SlotShop", Color.White);
@@ -51,9 +66,7 @@ public partial class MobileInventorySystem
 		if (available) MobileJoystickSystem.DrawItemIcon(Main.spriteBatch, shop.item[selectedShopSlot], buy.Center.ToVector2() - new Vector2(0, buy.Width * (8f / 62)), buy.Width * .65f, Color.White);
 		Text(T("Buy"), new Rectangle(buy.X, buy.Bottom - (int)(buy.Width * (22f / 62)), buy.Width, (int)(buy.Width * (22f / 62))), .8f);
 		Item offer = available ? shop.item[selectedShopSlot] : null;
-		if (TakeTransactionPress(offer, buy, crafting: false)) {
-			BuyShopItem(selectedShopSlot);
-		}
+		if (TakeTransactionPress(offer, buy, crafting: false)) BuyShopItem(selectedShopSlot);
 		double price = Main.LocalPlayer.currentShoppingSettings.PriceAdjustment;
 		Text(T("Price") + $" {price:P0}", layout.WithinRight(MobileInterfaceRegion.Shop, 300, 260, 150, 32), .75f);
 		long savings = ShopSavings(Main.LocalPlayer);
@@ -64,6 +77,49 @@ public partial class MobileInventorySystem
 	private static long ShopSavings(Player player) => Utils.CoinsCombineStacks(out _,
 		Utils.CoinsCount(out _, player.bank.item), Utils.CoinsCount(out _, player.bank2.item),
 		Utils.CoinsCount(out _, player.bank3.item), Utils.CoinsCount(out _, player.bank4.item));
+
+	private void UpdateShopDrag(Item[] stock)
+	{
+		if (pendingOffer == null) return;
+		if ((uint)selectedShopSlot >= stock.Length || !ReferenceEquals(stock[selectedShopSlot], pendingOffer)
+			|| pendingOffer.type != pendingType || pendingOffer.IsAir || !Main.mouseItem.IsAir || pointerCancelled
+			|| Main.LocalPlayer.HasLockedInventory()) { pendingOffer = null; return; }
+		bool overOffer = layout.ShopSlot(selectedShopSlot).Contains(pointer.ToPoint());
+		bool held = inputVersion - shopPressTick >= 20;
+		if (!held && !overOffer) { pendingOffer = null; return; }
+		if (pointerDown && inputVersion >= nextShopQuantityTick && overOffer) {
+			int limit = pendingOffer.buyOnce ? Math.Min(pendingOffer.stack, pendingOffer.maxStack) : pendingOffer.maxStack;
+			pendingQuantity = Math.Min(limit, pendingQuantity + 1);
+			nextShopQuantityTick = inputVersion + (ulong)ShopRepeatDelay(inputVersion - shopPressTick);
+		}
+		Point drop = (pointerReleased ? pointerReleasePosition : pointer).ToPoint();
+		if (held) {
+			CloseRecipeDetails();
+			int size = Math.Max(1, ((Rectangle)layout.ShopSlot(selectedShopSlot)).Height);
+			MobileJoystickSystem.DrawItemIcon(Main.spriteBatch, pendingOffer, new Vector2(drop.X, drop.Y - size), size * .85f, Color.White);
+			Text(pendingQuantity.ToString(), new Rectangle(drop.X, drop.Y - size, size, size / 2));
+		}
+		if (!pointerReleased) return;
+		Item offer = pendingOffer;
+		pendingOffer = null;
+		if (!held || MobileExternalUiSystem.BlocksInventory(pointerReleasePosition)) return;
+		if (offer.uniqueStack && Main.LocalPlayer.HasItem(offer.type)) return;
+		foreach (var slot in gestureSlots) {
+			if (!ReferenceEquals(slot.Items, Main.LocalPlayer.inventory) || slot.Index >= 50 || slot.Locked || !slot.Bounds.Contains(drop)) continue;
+			if (!slot.Item.IsAir && !CanMergeItems(slot.Item, offer)) return;
+			int capacity = slot.Item.IsAir ? offer.maxStack : slot.Item.maxStack - slot.Item.stack;
+			int amount = Math.Min(pendingQuantity, capacity);
+			if (amount <= 0) return;
+			PurchaseShopUnits(stock, selectedShopSlot, amount);
+			if (!Main.mouseItem.IsAir) {
+				if (slot.Item.IsAir) { slot.Items[slot.Index] = Main.mouseItem; Main.mouseItem = new Item(); }
+				else if (CanMergeItems(slot.Item, Main.mouseItem))
+					ItemLoader.StackItems(slot.Item, Main.mouseItem, out _);
+				Recipe.FindRecipes();
+			}
+			return;
+		}
+	}
 
 	private bool IsShopDropTarget(Point point)
 	{
@@ -105,23 +161,37 @@ public partial class MobileInventorySystem
 		// Once fully accelerated, vanilla adds one purchase every five more held ticks.
 		ulong extra = heldTicks < 130 ? 0 : 1 + (heldTicks - 130) / 5;
 		int limit = offer.buyOnce ? Math.Min(offer.stack, offer.maxStack) : offer.maxStack;
-		bool intoInventory = Main.mouseItem.IsAir;
+		int amount = 1 + (int)Math.Min(extra, (ulong)(limit - 1));
+		if (!Main.mouseItem.IsAir) { PurchaseShopUnits(stock, index, amount); return; }
+		bool bought = false;
+		for (int i = 0; i < amount; i++) {
+			if (offer.IsAir || !ReferenceEquals(stock[index], offer) || !Main.LocalPlayer.ItemSpace(offer).CanTakeItemToPersonalInventory) break;
+			PurchaseShopUnits(stock, index, 1);
+			if (Main.mouseItem.IsAir) break;
+			bought = true;
+			Main.mouseItem = Main.LocalPlayer.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettingsShowAsNew);
+			if (!Main.mouseItem.IsAir) { repeatingOutput = null; break; }
+		}
+		if (bought) Recipe.FindRecipes();
+	}
+
+	private static void PurchaseShopUnits(Item[] stock, int index, int amount)
+	{
+		// Stop at the last available unit before vanilla turns a finite offer into air.
+		if (stock[index].buyOnce) amount = Math.Min(amount, stock[index].stack);
+		if (amount <= 0) return;
 		bool oldRight = Main.mouseRight;
 		int stackSplit = Main.stackSplit, fastStack = Main.superFastStack;
 		try {
 			Main.mouseRight = true;
 			Main.stackSplit = 1;
-			Main.superFastStack = (int)Math.Min(extra, (ulong)(limit - 1));
+			Main.superFastStack = amount - 1;
 			ItemSlot.RightClick(stock, ItemSlot.Context.ShopItem, index);
 		}
 		finally {
 			Main.mouseRight = oldRight;
 			Main.stackSplit = stackSplit;
 			Main.superFastStack = fastStack;
-		}
-		if (intoInventory && !Main.mouseItem.IsAir) {
-			Main.mouseItem = Main.LocalPlayer.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettingsShowAsNew);
-			Recipe.FindRecipes();
 		}
 	}
 

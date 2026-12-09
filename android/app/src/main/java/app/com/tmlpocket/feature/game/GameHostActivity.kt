@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.game
 
+import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.hardware.input.InputManager
@@ -100,8 +101,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     protected abstract fun showSdlIme(): Boolean
     protected abstract fun sdlHasFocus(): Boolean
     protected abstract fun clearSdlFocus()
-    protected abstract fun setSdlTouchMouse(enabled: Boolean)
-    protected abstract fun releaseSdlTouchMouse()
     protected abstract fun isSdlJoystick(device: Int): Boolean
     protected open fun sdlOnCreate(savedInstanceState: Bundle?) = super.onCreate(savedInstanceState)
     protected open fun sdlOnPause() = super.onPause()
@@ -233,7 +232,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             val artWidth = (180 * density).roundToInt()
             val artHeight = (158 * density).roundToInt()
             val barWidth = (300 * density).roundToInt()
-            val skin = preferences.optString("themeStyle", "liquid")
+            val skin = preferences.launcherThemeStyle
             val dark = when (preferences.optString("theme")) {
                 "light" -> false
                 "dark", "tml" -> true
@@ -381,11 +380,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         activityResumed && !startupVisible && !failed && overlay?.interactive != true &&
             (inlineName.active || sdlKeyboardShown() || shouldShowTextInput())
 
-    internal fun setTouchMouseEnabled(enabled: Boolean) {
-        setSdlTouchMouse(enabled)
-        NativeCoreClr.nativeSetTouchMouseEnabled(enabled)
-    }
-
     internal fun requestGameIme(request: Int) {
         if (request == 0) {
             if (gameImeRequested) {
@@ -424,6 +418,12 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             hideSdlIme()
         }
         AndroidBridge.postImeVisibility(visible, dismissed)
+    }
+
+    fun onGameEditorDone() {
+        // Enter is already queued in SDL. A user-dismissal event here could
+        // close chat before Terraria reads the committed message.
+        if (gameImeRequested) requestGameIme(0)
     }
 
     fun onSoftKeyboardBack() {
@@ -485,7 +485,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     fun hideStartupStatus() {
-        app.com.tmlpocket.feature.renderers.TurnipDriver.markFirstFrame(this)
+        app.com.tmlpocket.feature.renderers.TurnipDriver.markFirstFrame()
         crashSession?.let { GameCrashReports.firstFrame(this, it) }
         startupVisible = false
         removeStartupView()
@@ -555,7 +555,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         inlineName.close()
         activityResumed = false
         selectHardwareDevice(null)
-        releaseSdlTouchMouse()
         if (!sdlLoadFailed() && sdlHasFocus() && !hasWindowFocus()) {
             clearSdlFocus()
             if (bridgeAttached) AndroidBridge.postFocus(false)
@@ -586,7 +585,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         val keepFocusForIme = !hasFocus && shouldKeepFocusForTextInput()
         if (!hasFocus && !keepFocusForIme) {
             selectHardwareDevice(null)
-            releaseSdlTouchMouse()
         }
         sdlOnWindowFocusChanged(hasFocus)
         if (startupVisible) Log.i(TAG, "Startup window focus=$hasFocus alpha=${window.attributes.alpha} flags=0x${window.attributes.flags.toString(16)}")

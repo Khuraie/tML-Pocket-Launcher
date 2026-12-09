@@ -22,6 +22,8 @@ internal static class MobileHudArtwork
 	{
 		var (glyph, selected) = action switch {
 			MobileControlAction.PerformanceDisplay => ("PerformanceGlyph", MobilePerformanceHud.Visible),
+			MobileControlAction.KeyboardPanel => ("KeyboardGlyph", InputDeviceHud.KeyboardOpen),
+			MobileControlAction.MousePanel => ("MouseMiddleGlyph", InputDeviceHud.MouseOpen),
 			MobileControlAction.Chat => MobileChatSystem.IsOpen ? ("HudChatSelected", true) : ("HudChat", false),
 			MobileControlAction.MapStyle => Main.mapStyle is 1 or 2 && !Main.mapFullscreen ? ("HudMinimapSelected", true) : ("HudMinimap", false),
 			MobileControlAction.Map => Main.mapFullscreen ? ("HudMapSelected", true) : ("HudMap", false),

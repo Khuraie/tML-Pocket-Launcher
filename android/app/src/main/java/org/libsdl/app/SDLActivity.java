@@ -261,8 +261,6 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
     @Override protected boolean showSdlIme() { return showTextInput(android.text.InputType.TYPE_CLASS_TEXT, 0, 0, 1, 1); }
     @Override protected boolean sdlHasFocus() { return mHasFocus; }
     @Override protected void clearSdlFocus() { mHasFocus = false; nativeFocusChanged(false); }
-    @Override protected void setSdlTouchMouse(boolean enabled) { if (mSurface != null) mSurface.setTouchMouseEnabled(enabled); }
-    @Override protected void releaseSdlTouchMouse() { if (mSurface != null) mSurface.releaseTouchMouse(); }
     @Override protected boolean isSdlJoystick(int id) { return SDLControllerManager.isDeviceSDLJoystick(id); }
 
     protected String getMainSharedObject() {

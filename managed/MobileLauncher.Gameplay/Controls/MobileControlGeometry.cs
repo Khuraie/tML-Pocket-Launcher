@@ -1,32 +1,10 @@
 using System;
-using System.Collections.Generic;
 using Microsoft.Xna.Framework;
-using Terraria;
 
 namespace MobileJoystick;
 
-internal static class MobileControlAvoidance
+internal static class MobileControlGeometry
 {
-	private static readonly List<ExternalUiBounds> panels = new();
-
-	internal static void Update() => MobileExternalUiSystem.CollectBounds(panels, forControls: true);
-	internal static void Clear() => panels.Clear();
-
-	internal static bool Obscures(MobileControlButton button)
-		=> Obscures(Bounds(button));
-
-	internal static bool Obscures(MobileControlStick stick)
-		=> Obscures(Bounds(stick.Center, new Vector2(stick.Radius)));
-
-	internal static bool Obscures(Rectangle bounds)
-	{
-		// Partial overlap leaves an exposed touch target. Input tests the actual
-		// contact against the mod panel before assigning a button or stick.
-		foreach (var panel in panels)
-			if (panel.Bounds.Contains(bounds)) return true;
-		return false;
-	}
-
 	internal static Rectangle Bounds(MobileControlButton button)
 	{
 		if (button.Launcher == null) return button.Bounds;

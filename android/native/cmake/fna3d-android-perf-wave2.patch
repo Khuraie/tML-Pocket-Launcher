@@ -1,5 +1,5 @@
 diff --git a/MojoShader/mojoshader_opengl.c b/MojoShader/mojoshader_opengl.c
-index 90e5936..fe75250 100644
+index 57ce10c..bab6470 100644
 --- a/MojoShader/mojoshader_opengl.c
 +++ b/MojoShader/mojoshader_opengl.c
 @@ -59,6 +59,33 @@ enum {
@@ -407,7 +407,7 @@ index 90e5936..fe75250 100644
  } // MOJOSHADER_glSetPixelShaderUniformI
  
 diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
-index b921ad2..63f8da8 100644
+index d46d467..44b994c 100644
 --- a/src/FNA3D_Driver_OpenGL.c
 +++ b/src/FNA3D_Driver_OpenGL.c
 @@ -299,6 +299,9 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
@@ -589,7 +589,7 @@ index b921ad2..63f8da8 100644
 -	/* FIXME: Why doesn't this function do anything? */
 +	OpenGLRenderer *glRenderer = (OpenGLRenderer*) renderer;
  	OpenGLEffect *fnaEffect = (OpenGLEffect*) effect;
-+	if (fnaEffect->effect == glRenderer->currentEffect)
++	if (glRenderer != NULL && fnaEffect->effect == glRenderer->currentEffect)
 +	{
 +		glRenderer->lastAppliedEffectValid = 0;
 +	}
@@ -862,7 +862,7 @@ index b921ad2..63f8da8 100644
  	/* Initialize render target FBO and state arrays */
  	renderer->glGetIntegerv(GL_MAX_DRAW_BUFFERS, &numAttachments);
 diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
-index f0888b2..0df6464 100644
+index 0dca232..3e2df20 100644
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
 @@ -33,16 +33,9 @@
@@ -930,7 +930,64 @@ index f0888b2..0df6464 100644
  	SDLGPU_INTERNAL_UnmapBufferUploadBuffer(renderer);
  
  	if (renderer->copyPass != NULL)
-@@ -1802,6 +1812,7 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
+@@ -1330,6 +1340,48 @@ static void SDLGPU_SwapBuffers(
+ 
+ 	SDL_LockMutex(renderer->copyPassMutex);
+ 	if (acquired && swapchainTexture != NULL) {
++#ifdef SDL_PLATFORM_ANDROID
++		/* Pre-rotated Android swapchains require SDL_BlitGPUTexture so SDL's
++		 * prerotate present pass can transform into the physical swapchain axes. */
++		bool canDirectCopy = !SDL_GetHintBoolean("TML_VULKAN_PREROTATE", true) && (
++#else
++		bool canDirectCopy = (
++#endif
++			sourceRectangle == NULL &&
++			destinationRectangle == NULL &&
++			width == renderer->fauxBackbufferColorTexture->createInfo.width &&
++			height == renderer->fauxBackbufferColorTexture->createInfo.height &&
++			SDL_GetGPUSwapchainTextureFormat(renderer->device, (SDL_Window*) overrideWindowHandle) ==
++				renderer->fauxBackbufferColorTexture->createInfo.format
++		);
++		if (canDirectCopy)
++		{
++			SDL_GPUCopyPass *presentCopyPass = SDL_BeginGPUCopyPass(renderer->renderCommandBuffer);
++			if (presentCopyPass != NULL)
++			{
++				SDL_GPUTextureLocation srcLoc;
++				SDL_GPUTextureLocation dstLoc;
++				SDL_zero(srcLoc);
++				SDL_zero(dstLoc);
++				srcLoc.texture = renderer->fauxBackbufferColorTexture->texture;
++				dstLoc.texture = swapchainTexture;
++				SDL_CopyGPUTextureToTexture(
++					presentCopyPass,
++					&srcLoc,
++					&dstLoc,
++					width,
++					height,
++					1,
++					false
++				);
++				SDL_EndGPUCopyPass(presentCopyPass);
++			}
++			else
++			{
++				canDirectCopy = false;
++			}
++		}
++		if (!canDirectCopy) {
+ 		blitInfo.source.texture = renderer->fauxBackbufferColorTexture->texture;
+ 		blitInfo.source.mip_level = 0;
+ 		blitInfo.source.layer_or_depth_plane = 0;
+@@ -1381,6 +1433,7 @@ static void SDLGPU_SwapBuffers(
+ 			renderer->renderCommandBuffer,
+ 			&blitInfo
+ 		);
++		}
+ 	}
+ 
+ 	if (renderer->diagnostics)
+@@ -1802,6 +1855,7 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
  	GraphicsPipelineHash hash;
  	FNA3D_BlendState blendStateForHash;
  	FNA3D_DepthStencilState depthStencilStateForHash;
@@ -938,7 +995,7 @@ index f0888b2..0df6464 100644
  	SDL_GPUGraphicsPipeline *pipeline;
  	SDL_GPUGraphicsPipelineCreateInfo createInfo;
  	SDL_GPUColorTargetDescription colorAttachmentDescriptions[MAX_RENDERTARGET_BINDINGS];
-@@ -1865,9 +1876,13 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
+@@ -1865,9 +1919,13 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
  		hash.depthStencilFormat = renderer->nextRenderPassDepthStencilAttachment->createInfo.format;
  	}
  
@@ -954,7 +1011,7 @@ index f0888b2..0df6464 100644
  	);
  
  	pipeline = GraphicsPipelineHashTable_Fetch(
-@@ -2553,14 +2568,22 @@ static void SDLGPU_VerifyVertexSampler(
+@@ -2553,14 +2611,22 @@ static void SDLGPU_VerifyVertexSampler(
  		return;
  	}
  
@@ -983,7 +1040,7 @@ index f0888b2..0df6464 100644
  		if (gpuTexture != renderer->vertexTextureSamplerBindings[index].texture)
  		{
  			renderer->vertexTextureSamplerBindings[index].texture = gpuTexture;
-@@ -2609,14 +2632,22 @@ static void SDLGPU_VerifySampler(
+@@ -2609,14 +2675,22 @@ static void SDLGPU_VerifySampler(
  		return;
  	}
  
@@ -1012,7 +1069,7 @@ index f0888b2..0df6464 100644
  		if (gpuTexture != renderer->fragmentTextureSamplerBindings[index].texture)
  		{
  			renderer->fragmentTextureSamplerBindings[index].texture = gpuTexture;
-@@ -2658,24 +2689,38 @@ static void SDLGPU_ApplyVertexBufferBindings(
+@@ -2658,24 +2732,38 @@ static void SDLGPU_ApplyVertexBufferBindings(
  	/* Check VertexBufferBindings */
  	MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &vertexShader, &blah);
  
@@ -1064,7 +1121,7 @@ index f0888b2..0df6464 100644
  	}
  
  	if (bindingsUpdated)
-@@ -2957,10 +3002,11 @@ static void SDLGPU_ApplyRasterizerState(
+@@ -2957,10 +3045,11 @@ static void SDLGPU_ApplyRasterizerState(
  		depthStencilFormat
  	);
  
@@ -1077,7 +1134,7 @@ index f0888b2..0df6464 100644
  		realDepthBias != renderer->fnaRasterizerState.depthBias ||
  		rasterizerState->slopeScaleDepthBias != renderer->fnaRasterizerState.slopeScaleDepthBias
  	) {
-@@ -3151,15 +3197,16 @@ static void SDLGPU_INTERNAL_BindDeferredState(
+@@ -3151,15 +3240,16 @@ static void SDLGPU_INTERNAL_BindDeferredState(
  }
  
  static inline void SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(
@@ -1097,7 +1154,7 @@ index f0888b2..0df6464 100644
  		}
  	}
  }
-@@ -3193,8 +3240,14 @@ static void SDLGPU_DrawInstancedPrimitives(
+@@ -3193,8 +3283,14 @@ static void SDLGPU_DrawInstancedPrimitives(
  		XNAToSDL_IndexElementSize[indexElementSize]
  	);
  
@@ -1114,7 +1171,7 @@ index f0888b2..0df6464 100644
  
  	SDL_DrawGPUIndexedPrimitives(
  		renderer->renderPass,
-@@ -3246,7 +3299,10 @@ static void SDLGPU_DrawPrimitives(
+@@ -3246,7 +3342,10 @@ static void SDLGPU_DrawPrimitives(
  		SDL_GPU_INDEXELEMENTSIZE_16BIT
  	);
  
@@ -1126,7 +1183,7 @@ index f0888b2..0df6464 100644
  
  	SDL_DrawGPUPrimitives(
  		renderer->renderPass,
-@@ -3886,7 +3942,7 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -3886,7 +3985,7 @@ static void SDLGPU_INTERNAL_SetTextureData(
  	);
  	transferOffset = renderer->textureUploadBufferOffset;
  
@@ -1135,7 +1192,7 @@ index f0888b2..0df6464 100644
  	{
  		/* Upload is too big, create a temporary transfer buffer */
  		transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-@@ -3901,11 +3957,12 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -3901,11 +4000,12 @@ static void SDLGPU_INTERNAL_SetTextureData(
  		transferOffset = 0;
  	}
  	else if (
@@ -1149,7 +1206,7 @@ index f0888b2..0df6464 100644
  			cycle = true;
  			renderer->textureUploadCycleCount += 1;
  			renderer->textureUploadBufferOffset = 0;
-@@ -3920,9 +3977,39 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -3920,9 +4020,39 @@ static void SDLGPU_INTERNAL_SetTextureData(
  		}
  	}
  
@@ -1192,7 +1249,7 @@ index f0888b2..0df6464 100644
  
  	textureRegion.texture = texture;
  	textureRegion.layer = layer;
-@@ -4487,10 +4574,19 @@ static void SDLGPU_AddDisposeVertexBuffer(
+@@ -4487,10 +4617,19 @@ static void SDLGPU_AddDisposeVertexBuffer(
  ) {
  	SDLGPU_Renderer *renderer = (SDLGPU_Renderer*) driverData;
  	SDLGPU_BufferHandle *bufferHandle = (SDLGPU_BufferHandle*) buffer;
@@ -1212,7 +1269,7 @@ index f0888b2..0df6464 100644
  	bufferHandle->isIndexBuffer = 0;
  	SDLGPU_INTERNAL_QueueBufferDisposal(renderer, bufferHandle);
  }
-@@ -4533,7 +4629,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
+@@ -4533,7 +4672,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
  	bool usingTemporaryTransferBuffer = false;
  	uint8_t *dst;
  
@@ -1221,7 +1278,7 @@ index f0888b2..0df6464 100644
  	{
  		/* Upload is too big, create a temporary transfer buffer */
  		transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-@@ -4566,7 +4662,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
+@@ -4566,7 +4705,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
  	else
  	{
  		if (
@@ -1230,7 +1287,7 @@ index f0888b2..0df6464 100644
  		) {
  			if (renderer->bufferUploadCycleCount < MAX_UPLOAD_CYCLE_COUNT)
  			{
-@@ -5255,7 +5351,12 @@ static void SDLGPU_SetEffectTechnique(
+@@ -5255,7 +5394,13 @@ static void SDLGPU_SetEffectTechnique(
  	FNA3D_Effect *effect,
  	MOJOSHADER_effectTechnique *technique
  ) {
@@ -1239,11 +1296,12 @@ index f0888b2..0df6464 100644
 +	if (gpuEffect->effect == renderer->currentEffect)
 +	{
 +		renderer->lastAppliedEffectValid = 0;
++		renderer->dirtyUniformStages = 0x3;
 +	}
  	MOJOSHADER_effectSetTechnique(gpuEffect->effect, technique);
  }
  
-@@ -5299,6 +5400,10 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
+@@ -5299,6 +5444,10 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
  		{
  			continue;
  		}
@@ -1254,7 +1312,7 @@ index f0888b2..0df6464 100644
  		bytes = val->value_count * 4u;
  		if (bytes > 0 && val->values == NULL)
  		{
-@@ -5326,6 +5431,10 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
+@@ -5326,6 +5475,10 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
  		{
  			continue;
  		}
@@ -1265,7 +1323,7 @@ index f0888b2..0df6464 100644
  		bytes = val->value_count * 4u;
  		if (bytes > 0 && val->values == NULL)
  		{
-@@ -5803,6 +5912,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
+@@ -5803,6 +5956,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
  		);
  	}
  
@@ -1273,7 +1331,7 @@ index f0888b2..0df6464 100644
  	SDLGPU_INTERNAL_UnmapBufferUploadBuffer(renderer);
  	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->textureUploadBuffer);
  	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->bufferUploadBuffer);
-@@ -6007,7 +6117,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -6007,7 +6161,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	}
  
  	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -1282,7 +1340,7 @@ index f0888b2..0df6464 100644
  	transferBufferCreateInfo.props = 0;
  	renderer->textureUploadBufferOffset = 0;
  	renderer->textureUploadBuffer = SDL_CreateGPUTransferBuffer(
-@@ -6022,7 +6132,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -6022,7 +6176,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	}
  
  	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;

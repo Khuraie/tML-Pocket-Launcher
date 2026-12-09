@@ -14,7 +14,7 @@ import { useNativeActions } from './actions';
 const editions = [
   { source: 'steam', label: 'Steam' },
   { source: 'gog', label: 'GOG' },
-  { source: 'android', label: 'Terraria PE' },
+  { source: 'android', label: 'Android 版' },
 ] as const;
 
 function EditionIcon({ name }: { name: 'login' | 'folder' | 'lock' | 'unlock' }) {
@@ -60,11 +60,12 @@ export function NativeGamesPage() {
     void nativeRequest<{ gog: Status }>('store.status').then(({ gog }) => { if (initial) update(gog); }).catch(() => {});
     return () => { initial = false; window.removeEventListener('launcher:gog-account', changed); };
   }, []);
-  const detectedPackage = useRef<string | undefined>(undefined);
-  const convertInFlight = useRef(false);
-  const [startingConversion, setStartingConversion] = useState(false);
-  const convertingPe = nativeState?.operation === 'terraria.mobile.convert' && nativeState.busy;
-  const [peStatus, setPeStatus] = useState<'checking' | 'missing' | 'unsupported' | 'ready' | 'error'>('checking');
+  const [inspection, setInspection] = useState<MobileTerrariaResult>();
+  const [inspectFailed, setInspectFailed] = useState(false);
+  const useInFlight = useRef(false);
+  const [starting, setStarting] = useState(false);
+  const compatible = inspection?.targetTml ? inspection.packages.filter(pkg => pkg.status === 'unity') : [];
+  const detected = compatible.find(pkg => pkg.packageName === nativeState?.androidPackage) ?? compatible[0] ?? inspection?.packages[0];
   useEffect(() => {
     if (library !== 'terraria') return;
     let generation = 0;
@@ -74,12 +75,13 @@ export function NativeGamesPage() {
       try {
         const result = await nativeRequest<MobileTerrariaResult>('terraria.mobile.inspect');
         if (request !== generation) return;
-        const candidates = result.packages.filter(candidate => candidate.status === 'unity');
-        const compatible = result.targetTml && (candidates.find(candidate => candidate.packageName === result.packageName) ?? candidates[0]);
-        detectedPackage.current = compatible ? compatible.packageName : undefined;
-        setPeStatus(compatible ? 'ready' : result.status === 'not-installed' ? 'missing' : 'unsupported');
+        setInspection(result);
+        setInspectFailed(false);
       } catch {
-        if (request === generation) { detectedPackage.current = undefined; setPeStatus('error'); }
+        if (request === generation) {
+          setInspection(undefined);
+          setInspectFailed(true);
+        }
       }
     };
     void inspect();
@@ -90,7 +92,7 @@ export function NativeGamesPage() {
       window.removeEventListener('focus', inspect);
       document.removeEventListener('visibilitychange', inspect);
     };
-  }, [library]);
+  }, [library, nativeState?.packageRevision]);
   const availableVersions = nativeState?.installedVersions?.filter((version) => version.available) ?? [];
   const selectedVersion = availableVersions.find((version) => version.active);
   const [switchingVersion, setSwitchingVersion] = useState(false);
@@ -104,7 +106,7 @@ export function NativeGamesPage() {
   const install = (source: TerrariaSource) => {
     if (source === 'android') {
       openDialog({
-        title: 'Terraria PE',
+        title: t('Android 版'),
         description: t('本机 Terraria 资源'),
         body: <MobileTerrariaInspection />,
       });
@@ -136,19 +138,22 @@ export function NativeGamesPage() {
       ),
     });
   };
-  const convertDetectedPackage = async () => {
-    const packageName = detectedPackage.current;
-    if (!packageName || peStatus !== 'ready' || nativeState?.busy || convertInFlight.current) return;
-    convertInFlight.current = true;
-    setStartingConversion(true);
+  const useDetectedEdition = async () => {
+    if (compatible.length > 1) {
+      install('android');
+      return;
+    }
+    if (!detected || !compatible.length || nativeState?.busy || useInFlight.current) return;
+    useInFlight.current = true;
+    setStarting(true);
     try {
-      await nativeRequest('terraria.mobile.convert', { packageName });
-      notify(t('Terraria PE 资源已就绪。'));
+      await nativeRequest('terraria.mobile.use', { packageName: detected.packageName });
+      notify(t('首次启动游戏时初始化资源'));
     } catch (error) {
-      notify(t(error instanceof Error ? error.message : '转换失败'));
+      notify(t(error instanceof Error ? error.message : String(error)));
     } finally {
-      setStartingConversion(false);
-      convertInFlight.current = false;
+      setStarting(false);
+      useInFlight.current = false;
     }
   };
   const changeEdition = (
@@ -184,31 +189,35 @@ export function NativeGamesPage() {
                   (edition) => edition.source === source,
                 );
                 const disabled = !nativeState || nativeState.busy;
+                const android = source === 'android';
+                const activeAndroid = !!detected && detected.packageName === nativeState?.androidPackage;
+                const statusVersion = android ? detected?.version : installed?.version;
                 return (
                   <article className="terraria-edition" data-edition={source} data-glass-opt-out="" key={source}>
                     <header className="edition-heading">
-                      <h3><img className="edition-brand" src={source === 'android' ? './edition-icons/terraria-mobile-store.jpg' : `./edition-icons/${source}-brand.svg`} alt="" />{label}</h3>
+                      <h3><img className="edition-brand" src={source === 'android' ? './edition-icons/terraria-mobile-store.jpg' : `./edition-icons/${source}-brand.svg`} alt="" />{t(label)}</h3>
                       <div className="edition-status">
-                        <span>{installed?.version || t('未安装')}</span>
+                        <span>{statusVersion || t(android && !inspection ? '未知版本' : '未安装')}</span>
                         <Button disabled={disabled} onClick={() => {
                           if (!installed) { install(source); return; }
-                          openDialog({ title: label, description: installed.version,
+                          openDialog({ title: t(label), description: installed.version,
                             body: <div className="native-stack">
                               {installed.active && <Badge>{t('当前使用')}</Badge>}
                               {installed.hasPeTextures && <Badge>{t('带 PE 纹理')}</Badge>}
-                              {!installed.active && <Button onClick={() => { closeDialog(false); changeEdition('terraria.select', source); }}>{t('使用此版本')}</Button>}
-                              <Button onClick={() => { closeDialog(false); install(source); }}>{t('重新安装')}</Button>
-                              <Button onClick={() => openDialog({title: t('卸载 {source} 版 Terraria', {source: label}), description: t('删除此版本的游戏资源。存档和模组会保留。'), actions: <><Button onClick={() => closeDialog()}>{t('取消')}</Button><Button onClick={() => { closeDialog(false); changeEdition('terraria.uninstall', source); }}>{t('卸载')}</Button></>})}>{t('卸载')}</Button>
+                              {!android && !installed.active && <Button onClick={() => { closeDialog(false); changeEdition('terraria.select', source); }}>{t('使用此版本')}</Button>}
+                              <Button onClick={() => { closeDialog(false); install(source); }}>{t(android ? '切换 Terraria 版本' : '重新安装')}</Button>
+                              <Button onClick={() => openDialog({title: t('卸载 {source} 版 Terraria', {source: t(label)}), description: t('删除此版本的游戏资源。存档和模组会保留。'), actions: <><Button onClick={() => closeDialog()}>{t('取消')}</Button><Button onClick={() => { closeDialog(false); changeEdition('terraria.uninstall', source); }}>{t('卸载')}</Button></>})}>{t('卸载')}</Button>
                             </div> });
-                        }}>{t(installed ? '管理' : '安装游戏')}</Button>
+                        }}>{t(installed || android ? '管理' : '安装游戏')}</Button>
                       </div>
                     </header>
                     {source === 'android' ? (
                       <>
-                        <Button className="edition-action edition-convert" disabled={disabled || startingConversion || peStatus !== 'ready'} onClick={convertDetectedPackage}>
-                          <EditionIcon name={peStatus === 'ready' ? 'unlock' : 'lock'} />{startingConversion || convertingPe ? `${t('正在转换…')}${convertingPe && nativeState.progress >= 0 ? ` ${nativeState.progress}%` : ''}` : t('转换资源')}
+                        <Button className="edition-action edition-convert" disabled={disabled || starting || !compatible.length || (compatible.length === 1 && activeAndroid)} onClick={useDetectedEdition}>
+                          <EditionIcon name={compatible.length ? 'unlock' : 'lock'} />
+                          {t(compatible.length > 1 ? '切换 Terraria 版本' : activeAndroid ? '当前使用' : '使用 Android 版')}
                         </Button>
-                        <small className="edition-hint" role="status">{t(peStatus === 'ready' ? '已检测到可转换的安装包' : peStatus === 'missing' ? '安装手机版后可转换资源' : peStatus === 'checking' ? '正在检查本机安装包…' : peStatus === 'error' ? '安装包检查失败，请重新检测' : '当前安装包或转换配置不受支持')}</small>
+                        <small className="edition-hint" role="status">{t(inspectFailed ? '安装包检查失败，请重新检测' : !inspection ? '正在检查本机安装包…' : compatible.length ? (detected?.prepared ? 'Android 版资源已就绪' : '首次启动游戏时初始化资源') : inspection.status === 'not-installed' ? '本机未检测到支持的 Terraria 手机版。' : '此 APK 未包含 Terraria PE 转换配置。')}</small>
                       </>
                     ) : (
                       <>
@@ -283,6 +292,7 @@ type MobileTerrariaCandidate = {
   packageName: string;
   channel: 'google-play' | 'google-play-jp';
   version: string;
+  prepared: boolean;
   apkCount: number;
 };
 type MobileTerrariaResult = {
@@ -300,8 +310,6 @@ function MobileTerrariaInspection() {
   const [error, setError] = useState('');
   const [conversionError, setConversionError] = useState('');
   const [inspectionAttempt, setInspectionAttempt] = useState(0);
-  const [cancelling, setCancelling] = useState(false);
-  const converting = nativeState?.busy && nativeState.operation === 'terraria.mobile.convert';
   useEffect(() => {
     let active = true;
     void nativeRequest<MobileTerrariaResult>('terraria.mobile.inspect').then(
@@ -321,7 +329,7 @@ function MobileTerrariaInspection() {
   if (result.status === 'not-installed') {
     return (
       <div className="native-stack">
-        <p role="status">{t('本机未检测到 Google Play 版 Terraria PE。')}</p>
+        <p role="status">{t('本机未检测到支持的 Terraria 手机版。')}</p>
         <div className="dialog-actions">
           <Button
             onClick={() => {
@@ -351,22 +359,6 @@ function MobileTerrariaInspection() {
   );
   if (!selected) return <p role="alert">{t('请重新检测 Terraria PE 安装包。')}</p>;
 
-  const conversionMessage = nativeState?.message ?? '';
-  const conversionStep = /^正在转换(贴图、字体和音效|音乐)（(\d+)\/(\d+)）…$/.exec(
-    conversionMessage,
-  );
-  const conversionStatus = conversionStep
-    ? t(
-        conversionStep[1] === '音乐'
-          ? '正在转换音乐（{current}/{total}）…'
-          : '正在转换贴图、字体和音效（{current}/{total}）…',
-        {
-          current: Number(conversionStep[2]).toLocaleString(locale),
-          total: Number(conversionStep[3]).toLocaleString(locale),
-        },
-      )
-    : t(conversionMessage);
-
   return (
     <div className="native-stack">
       {result.packages.length > 1 && (
@@ -375,9 +367,9 @@ function MobileTerrariaInspection() {
           value={selected.packageName}
           options={result.packages.map((candidate) => [
             candidate.packageName,
-            t(candidate.channel === 'google-play-jp' ? '日版' : '国际版'),
+            t(candidate.channel === 'google-play-jp' ? '日版' : '国际版') + ' · ' + candidate.version,
           ])}
-          disabled={converting}
+          disabled={nativeState?.busy}
           onChange={(name) => {
             setSelectedPackage(name);
             setConversionError('');
@@ -391,50 +383,28 @@ function MobileTerrariaInspection() {
         })}
       </p>
       {selected.status === 'unsupported' ? (
-        <p>{t('安装包缺少受支持的 Unity 资源容器。')}</p>
+        <p>{t('请选择受支持的 Android 版 Terraria')}</p>
       ) : !result.targetTml ? (
         <p>{t('此 APK 未包含 Terraria PE 转换配置。')}</p>
-      ) : converting ? (
-        <>
-          <p role="status">{conversionStatus}</p>
-          <progress
-            aria-label={t('资源转换进度')}
-            max={100}
-            value={nativeState.progress >= 0 ? nativeState.progress : undefined}
-          />
-          <Button
-            disabled={cancelling}
-            onClick={() => {
-              setCancelling(true);
-              void nativeRequest('cancel').catch((failure: Error) => {
-                setCancelling(false);
-                setConversionError(failure.message);
-              });
-            }}
-          >
-            {t('取消')}
-          </Button>
-        </>
       ) : (
         <Button
           variant="primary"
-          disabled={!nativeState || nativeState.busy}
+          disabled={!nativeState || nativeState.busy || (selected.packageName === nativeState.androidPackage)}
           onClick={() => {
-            setCancelling(false);
             setConversionError('');
-            void nativeRequest('terraria.mobile.convert', {
+            void nativeRequest('terraria.mobile.use', {
               packageName: selected.packageName,
             }).then(
               () => {
                 closeDialog(false);
                 navigate('home');
-                notify(t('Terraria PE 资源已就绪。'));
+                notify(t('首次启动游戏时初始化资源'));
               },
               (failure: Error) => setConversionError(failure.message),
             );
           }}
         >
-          {t('转换资源')}
+          {t('使用 Android 版')}
         </Button>
       )}
       {conversionError && <p role="alert">{t(conversionError)}</p>}

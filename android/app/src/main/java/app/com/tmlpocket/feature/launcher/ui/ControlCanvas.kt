@@ -327,7 +327,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
             source != null || data != null -> ""
             stick -> "JoystickPad"
             toolbar -> "HudToolbar"
-            action in listOf(0, 7, 8, 9, 19, 36, 38, 39, 40, 41, 42) -> "PhoneTealCircle"
+            action in listOf(0, 7, 8, 9, 19, 36, 38, 39, 40, 41, 42, 46, 47) -> "PhoneTealCircle"
             action in listOf(1, 5, 25) -> "PhoneGreenCircle"
             else -> "PhonePurpleCircle"
         }
@@ -336,8 +336,8 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
             stick -> if (role == 0) "JoystickKnob" else "AttackAimOnly"
             action == 36 -> "DirectTouchGlyph"
             action == 37 -> "PerformanceGlyph"
-            action == 38 -> "KeyboardGlyph"
-            action == 41 -> "MouseMiddleGlyph"
+            action == 38 || action == 46 -> "KeyboardGlyph"
+            action == 41 || action == 47 -> "MouseMiddleGlyph"
             action == 42 -> "MouseLeftAndRightGlyph"
             else -> glyphs.getOrNull(action).orEmpty()
         }

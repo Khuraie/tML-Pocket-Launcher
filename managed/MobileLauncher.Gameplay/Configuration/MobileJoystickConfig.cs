@@ -9,6 +9,7 @@ namespace MobileJoystick;
 public enum MobileControlLayoutMode { Simple, Advanced, Custom }
 public enum MobileHotbarOrientation { Vertical, Horizontal }
 public enum MobileTargetLockPriority { Nearest, NearCursor }
+public enum MobileAimMode { ByCategory = 0, AimAndUse = 1 }
 public enum MobileCursorStyle {
 	Vanilla = 0,
 	DottedDiagonalCross = 2,
@@ -128,6 +129,7 @@ public class MobileJoystickConfig
 	public bool UseMobileMinimap { get; set; } = true;
 
 	public bool LargeMinimap { get; set; }
+	public int PerformanceHudDetail { get; set; } = 1;
 
 	public MobileControlLayoutMode ControlLayout { get; set; } = DefaultControlLayout;
 
@@ -145,6 +147,10 @@ public class MobileJoystickConfig
 	public float? EditorToolbarX { get; set; }
 	public float? EditorToolbarY { get; set; }
 
+	internal readonly record struct PanelPlacement(float X, float Y, float Scale);
+	[JsonProperty] internal PanelPlacement? KeyboardPanelPlacement { get; set; }
+	[JsonProperty] internal PanelPlacement? MousePanelPlacement { get; set; }
+
 	internal const string DefaultLayoutPackId = "8b8f1128-28f4-3589-bcc0-03eb263eb309";
 	internal bool IsDefaultLayoutPack => ActiveLayoutPackId == DefaultLayoutPackId;
 	internal const float MinControlScale = .6f;
@@ -161,6 +167,12 @@ public class MobileJoystickConfig
 	// Multiplies every menu, inventory and HUD label. The phone reference uses a
 	// larger body size than the old 0.65-0.9 multipliers produced.
 	public float UIFontScale { get; set; } = 1.18f;
+
+	private float modUiScale = MobileUiScale.Default;
+	public float ModUiScale {
+		get => modUiScale;
+		set => modUiScale = float.IsFinite(value) ? MobileUiScale.Preference(MathF.Round(value * 100f) / 100f) : MobileUiScale.Default;
+	}
 
 	public int EdgePadding { get; set; } = 18;
 
@@ -181,15 +193,21 @@ public class MobileJoystickConfig
 
 	public float CursorOpacity { get; set; } = 1f;
 
+	public MobileAimMode AimMode { get; set; } = MobileAimMode.ByCategory;
+
+	public bool WeaponSmartCursor { get; set; } = true;
+	public bool ToolSmartCursor { get; set; } = true;
+	public bool PlaceableSmartCursor { get; set; } = false;
+
 	public MobileCursorStyle CursorStyle { get; set; } = MobileCursorStyle.Vanilla;
 
 	[JsonProperty]
 	private int CursorSizeVersion { get; set; }
 
-	internal const int DefaultCursorThickness = 40;
+	internal const int DefaultCursorThickness = 36;
 	public int CursorThickness { get; set; } = DefaultCursorThickness;
 
-	internal const float DefaultCursorSize = 40f;
+	internal const float DefaultCursorSize = 36f;
 
 	public float AimReticleSize { get; set; } = DefaultCursorSize;
 
@@ -211,6 +229,7 @@ public class MobileJoystickConfig
 	{
 		AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", ShowMouseCursor || MobileTouchInput.UsingKeyboardMouse);
 		if (!Enum.IsDefined(TargetLockPriority)) TargetLockPriority = MobileTargetLockPriority.Nearest;
+		if (!Enum.IsDefined(AimMode)) AimMode = MobileAimMode.ByCategory;
 		if (!Enum.IsDefined(CursorStyle)) CursorStyle = MobileCursorStyle.Vanilla;
 		EdgePadding = Math.Clamp(EdgePadding, 0, 96);
 		CursorSensitivity = Math.Clamp(CursorSensitivity, .25f, 3f);

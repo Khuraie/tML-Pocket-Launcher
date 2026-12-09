@@ -76,12 +76,17 @@ void writeXnb(const fs::path &path, std::span<const std::string_view> readers, V
     file.close();
 }
 
-Bytes texturePayload(Image image)
+Bytes texturePayload(Image image, TextureFormat format)
 {
     Bytes payload;
     payload.reserve(20 + image.rgba.size());
-    for (uint32_t field : {0u, uint32_t(image.width), uint32_t(image.height), 1u, uint32_t(image.rgba.size())})
-        put(payload, field);
+    put(payload, format == TextureFormat::RawImage ? 1 : 0);
+    put(payload, image.width);
+    put(payload, image.height);
+    if (format == TextureFormat::Xnb) {
+        put(payload, 1);
+        put(payload, image.rgba.size());
+    }
     uint8_t *rgba = image.rgba.data();
     const size_t n = image.rgba.size();
     for (size_t offset = 0; offset < n; offset += 4) {

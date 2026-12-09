@@ -10,6 +10,8 @@
     <string name="game_exit_to_switch_layout">Выйдите из игры, прежде чем переключать экземпляры или наборы раскладок.</string>
     <string name="app_name">tML Pocket Launcher</string>
     <string name="launch_ready">Подготовка к запуску</string>
+    <string name="launch_pe_read">Чтение текстур Terraria PE…</string>
+    <string name="launch_pe_warm">Подготовка кеша текстур Terraria PE… %1$d%%</string>
     <string name="launch_subtitle">Скоро ваш мир будет готов.</string>
     <string name="launch_prepare">Подготовка среды выполнения Android…</string>
     <string name="launch_first_time">Первый запуск может занять больше времени</string>
@@ -36,7 +38,6 @@
     <string name="game_tools">Игровые инструменты</string>
     <string name="game_tools_tuck">Свернуть к краю экрана</string>
     <string name="game_tools_restore">Показать плавающую панель инструментов</string>
-    <string name="game_tools_simulate_mouse">Эмулировать мышь</string>
     <string name="game_tools_keyboard">Открыть клавиатуру</string>
     <string name="game_tools_auto_show_keyboard">Автоматически открывать клавиатуру</string>
     <string name="game_tools_edit_controls">Изменить раскладку управления</string>
@@ -51,8 +52,8 @@
     <string name="game_tools_share">Поделиться диагностикой</string>
     <string name="game_tools_preparing">Подготовка ZIP-архива с диагностикой…</string>
     <string name="game_tools_share_failed">Не удалось отправить ZIP-архив с диагностикой.</string>
-    <string name="mobile_art_unsupported">Установленная версия Terraria не содержит поддерживаемых ресурсов для мобильных устройств. Установите версию из Google Play и повторите попытку.</string>
-    <string name="mobile_art_unavailable">Сенсорные элементы управления PE отсутствуют или преобразованы не полностью. Повторите преобразование Terraria PE на странице «Игры».</string>
+    <string name="mobile_art_unsupported">Установленная версия Terraria не содержит поддерживаемых ресурсов для мобильных устройств. Проверьте, что установлены базовый APK и все необходимые части пакета.</string>
+    <string name="mobile_art_unavailable">Ресурсы сенсорного управления отсутствуют или неполны. Снова выберите версию для Android на странице «Игры».</string>
     <string name="render_report_title">Диагностика рендеринга · %1$s</string>
     <string name="render_report_game">Игра: %1$s · экземпляр: %2$s</string>
     <string name="render_report_exit">Завершение: %1$s</string>

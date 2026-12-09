@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.installation
 
 import android.content.Context
+import android.content.pm.PackageInfo
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -124,7 +125,10 @@ class GamePackageInstaller(private val filesDir: File) {
                     } else {
                         record.put("source", source.id)
                         if (source == TerrariaSource.STEAM) record.put("steamAcquisition", if (verifiedSteamDownload) "download" else "import")
-                        if (mobile != null) record.put("mobile", mobile)
+                        if (mobile != null) {
+                            record.put("mobile", mobile)
+                            state.put("_mobilePackageName", mobile.getString("packageName"))
+                        }
                         state.put(kind.name, record)
                         state.put("_terrariaSource", source.id)
                         null
@@ -175,7 +179,7 @@ class GamePackageInstaller(private val filesDir: File) {
             )
 
     /** Each package is validated once for all fields of this launcher snapshot. */
-    internal fun launcherStatus(versionId: String?): JSONObject = synchronized(installLock) {
+    internal fun launcherStatus(versionId: String?, mobilePackages: List<PackageInfo>): JSONObject = synchronized(installLock) {
         val state = readState()
         val catalog = TmlVersionCatalog(state)
         val versions = installedVersions(catalog)
@@ -184,20 +188,32 @@ class GamePackageInstaller(private val filesDir: File) {
         val source = sourceFrom(state)
         val editions = installedTerraria(state)
         val terraria = editions[source]
-        val compatible = terraria != null && tml?.content != null &&
-            supportsTerrariaContent(source, terraria.root, tml.content)
+        val useMobile = source == TerrariaSource.ANDROID || TerrariaSource.entries.none { terrariaPackage(state, it) != null }
+        val mobileRecord = mobileRecord(state)
+        val preferred = state.optString("_mobilePackageName").ifBlank { mobileRecord?.optString("packageName").orEmpty() }
+        val mobile = if (useMobile) mobilePackages.find { it.packageName == preferred } ?: mobilePackages.firstOrNull() else null
+        val fingerprint = mobile?.let(MobileTerrariaPackage::fingerprint)
+        val needsInitialization = mobile != null && (terraria == null ||
+            mobileRecord?.optString("apk")?.substringBeforeLast(':') != fingerprint?.substringBeforeLast(':'))
+        val hasSource = if (useMobile) mobile != null else terraria != null
+        val compatible = hasSource && tml?.content != null && (needsInitialization ||
+            terraria != null && supportsTerrariaContent(source, terraria.root, tml.content))
+        val effectiveSource = if (useMobile) TerrariaSource.ANDROID else source
+        val version = if (useMobile) mobile?.let { it.versionName.orEmpty().ifBlank { it.longVersionCode.toString() } } else terraria?.version
         JSONObject()
             .put("packageRevision", stateFile.lastModified())
-            .put("terraria", terraria?.version ?: JSONObject.NULL)
-            .put("terrariaSource", terraria?.let { source.id } ?: JSONObject.NULL)
+            .put("androidPackage", mobile?.packageName)
+            .put("androidNeedsInitialization", needsInitialization)
+            .put("terraria", version ?: JSONObject.NULL)
+            .put("terrariaSource", if (hasSource) effectiveSource.id else JSONObject.NULL)
             .put("installedTerraria", JSONArray(editions.map { (edition, layout) ->
                 JSONObject().put("source", edition.id).put("version", layout.version)
-                    .put("active", edition == source)
+                    .put("active", edition == effectiveSource && hasSource && !needsInitialization)
                     .put("hasPeTextures", edition == TerrariaSource.ANDROID &&
                         MobileTerrariaPackage.convertedControlArt(layout.root) != null)
             }))
             .put("tml", tml?.version ?: JSONObject.NULL)
-            .put("peContentMismatch", source == TerrariaSource.ANDROID && terraria != null && tml != null && !compatible)
+            .put("peContentMismatch", useMobile && hasSource && tml != null && !compatible)
             .put("installedVersions", JSONArray(versions.map {
                 JSONObject().put("id", it.id).put("version", it.version)
                     .put("active", it.id == selectedId).put("available", it.available)
@@ -249,6 +265,7 @@ class GamePackageInstaller(private val filesDir: File) {
             val oldState = JSONObject(state.toString())
             val active = sourceFrom(state)
             state.remove(kind.name)
+            if (source == TerrariaSource.ANDROID) state.remove("_mobilePackageName")
             if (active == source) {
                 val next = installedTerraria(state).keys.firstOrNull()
                 state.put("_terrariaSource", next?.id ?: "")
@@ -364,6 +381,7 @@ class GamePackageInstaller(private val filesDir: File) {
                             record.optString("steamAcquisition") !in setOf("download", "legacyVerified"),
                         legacySteamTransaction = if (source == TerrariaSource.STEAM && !record.has("steamAcquisition"))
                             state.optString("_transaction") else null,
+                        mobileApk = record.optJSONObject("mobile")?.optString("apk")?.takeIf { it.isNotBlank() },
                     )
                 }
                 .getOrNull()
@@ -446,7 +464,8 @@ class GamePackageInstaller(private val filesDir: File) {
             mobile?.optString("apk") == fingerprint && mobile.optString("targetTml") == targetTml &&
                 runCatching {
                     val root = installedLayout(PackageKind.MOBILE_TERRARIA, state)?.root
-                    root != null && MobileTerrariaPackage.completeControlArt(context, root) != null
+                    root != null && MobileTerrariaPackage.completeControlArt(context, root) != null &&
+                        MobileTerrariaConverter.isCurrentProfile(context, root, fingerprint)
                 }.getOrDefault(false)
         }
 
@@ -459,6 +478,14 @@ class GamePackageInstaller(private val filesDir: File) {
 
     internal fun mobileTerrariaPackageName(): String? = synchronized(installLock) {
         mobileRecord(readState())?.optString("packageName")?.takeIf { it.isNotBlank() }
+    }
+
+    internal fun selectMobilePackage(packageName: String) = synchronized(installLock) {
+        requireDirectory(filesDir)
+        val state = readState()
+        state.put("_terrariaSource", TerrariaSource.ANDROID.id)
+        state.put("_mobilePackageName", packageName)
+        writeState(state)
     }
 
     internal fun selectTerraria(source: TerrariaSource) = synchronized(installLock) {
@@ -856,11 +883,19 @@ class GamePackageInstaller(private val filesDir: File) {
             if (!sameJsonValue(selected, newState.optJSONObject(PackageKind.TMODLOADER.name)))
                 throw IOException("Selected version metadata is inconsistent")
         }
+        if (kind == PackageKind.MOBILE_TERRARIA && newState.has("_mobilePackageName")) {
+            val packageName = newState.getString("_mobilePackageName")
+            check(!removing && packageName == mobileRecord(newState)?.getString("packageName") &&
+                MobileTerrariaChannel.entries.any { it.packageName == packageName }) {
+                "Invalid Android edition selection in package transaction"
+            }
+        }
         val previousOtherPackages =
             JSONObject(oldState.toString()).apply {
                 remove(kind.name)
                 remove("_transaction")
                 if (kind != PackageKind.TMODLOADER) remove("_terrariaSource")
+                if (kind == PackageKind.MOBILE_TERRARIA) remove("_mobilePackageName")
                 if (versionId != null) {
                     remove(TmlVersionCatalog.VERSIONS)
                     remove(TmlVersionCatalog.ACTIVE)
@@ -871,6 +906,7 @@ class GamePackageInstaller(private val filesDir: File) {
                 remove(kind.name)
                 remove("_transaction")
                 if (kind != PackageKind.TMODLOADER) remove("_terrariaSource")
+                if (kind == PackageKind.MOBILE_TERRARIA) remove("_mobilePackageName")
                 if (versionId != null) {
                     remove(TmlVersionCatalog.VERSIONS)
                     remove(TmlVersionCatalog.ACTIVE)

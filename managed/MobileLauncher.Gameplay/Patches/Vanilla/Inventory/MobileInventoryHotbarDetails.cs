@@ -69,6 +69,7 @@ public partial class MobileInventorySystem
 
 	public override void PostUpdateInput()
 	{
+		ValidateChestRename();
 		HasHotbarDetails();
 		if (hotbarDetailsContacts.Count != 0 && !CanInspectHotbar) hotbarDetailsContacts.Clear();
 	}

@@ -33,6 +33,7 @@ internal static partial class MobileJoystickInput
 			bool tap = contact.IsReleased && !moved && elapsed < longPressSeconds;
 			return (delta, tap || holding && !contact.IsReleased);
 		}
+		internal MobileModKeybinds.RadialHold RadialHold;
 		internal int Sector = -1;
 		internal double Started;
 	}
@@ -175,8 +176,12 @@ internal static partial class MobileJoystickInput
 					int count = (int)data.Number("sectorCount", 8);
 					float dead = button.Radius * data.Number("expandedScale", 2.5f) * data.Number("deadZoneRatio", .3f);
 					state.Sector = local.LengthSquared() < dead * dead ? -1 : LauncherControlBindings.Sector(local, count);
-					if (valid && contact.State == TouchLocationState.Released && state.Sector >= 0 && data.Data["sectors"] is JArray sectors && state.Sector < sectors.Count)
-						HoldLauncherKey(sectors[state.Sector].Value<string>("keycode"), button.CustomControl?.AdditionalKeys(state.Sector));
+					var code = state.Sector >= 0 && data.Data["sectors"] is JArray sectors && state.Sector < sectors.Count
+						? sectors[state.Sector].Value<string>("keycode") : null;
+					if (valid && down) {
+						bool bound = MobileModKeybinds.IsModTrigger(code);
+						state.RadialHold.Update(state.Sector, bound ? code[8..] : null, bound ? button.CustomControl?.AdditionalKeys(state.Sector) : null);
+					} else if (valid && code != null) HoldLauncherKey(code, button.CustomControl?.AdditionalKeys(state.Sector));
 					break;
 			}
 			if (contact.IsReleased) launcherGestures.Remove(contact.Id);
@@ -243,13 +248,6 @@ internal static partial class MobileJoystickInput
 			string input = MobileKeyboardBindings.Validate(key[MobileKeyboardBindings.LauncherPrefix.Length..]);
 			if (input.Length == 0) return;
 			MobileKeyboardBindings.Hold(input);
-			var profile = PlayerInput.CurrentProfile;
-			if (profile != null) {
-				foreach (var binding in profile.InputModes[InputMode.Keyboard].KeyStatus) {
-					if (binding.Key.Contains('/') && binding.Value.Contains(input, StringComparer.OrdinalIgnoreCase))
-						MobileModKeybinds.Hold(binding.Key);
-				}
-			}
 			return;
 		}
 		if (key?.StartsWith("ACTION_", StringComparison.Ordinal) == true && Enum.TryParse(key[7..], out MobileControlAction action)) { if (action != MobileControlAction.Unbound) CurrentActions.Add(action); return; }

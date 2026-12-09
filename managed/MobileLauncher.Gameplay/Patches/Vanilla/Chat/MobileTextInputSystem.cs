@@ -30,10 +30,13 @@ public sealed class MobileTextInputSystem : MobileSystem
     [DllImport("main", EntryPoint = "tml_pocket_bridge_set_ime_visible")]
     private static extern int SetImeVisible(int request);
 
-    private static bool readByField;
-    private static ulong inputFrame, lastReadFrame;
+    private static bool readByField, hadWritingReader;
+    private static ulong inputFrame, lastReadFrame, lastWritingRead;
     private static bool RecentField => readByField && inputFrame - lastReadFrame <= 3;
-    private static bool AutoInput => AutoImeEnabled && Main.hasFocus && MobileJoystickConfig.Instance?.EnableMobileControls == true;
+    private static ulong? lastTextReader;
+    internal static bool HasTextReader => Main.hasFocus && (HasNativeTextField || owner != null || PlayerInput.WritingText
+        || lastTextReader is ulong frame && inputFrame - frame <= 1);
+    internal static bool AutoInput => AutoImeEnabled && Main.hasFocus && MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileMenuSystem.DrawingEditorScene;
     internal static readonly bool AutoImeEnabled = ReadAutoImeEnabled();
     private static bool ReadAutoImeEnabled()
     {
@@ -50,12 +53,23 @@ public sealed class MobileTextInputSystem : MobileSystem
             On_PlayerInput.UpdateInput += BeforeUpdateInput;
             startTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StartTextInput)), (Action<Action>)StartFnaInput);
             stopTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StopTextInput)), (Action<Action>)StopFnaInput);
+            MobileTextInputApi.Register();
         }
     }
 
     private static string ReadText(On_Main.orig_GetInputText orig, string oldString, bool allowMultiLine)
     {
-        if (started && AutoInput) ObserveField();
+        if (Main.hasFocus) lastTextReader = inputFrame;
+        if (AutoInput) {
+            MobileTextFieldClicks.ConfirmTextReader();
+            if (PlayerInput.WritingText) {
+                bool beganWriting = !hadWritingReader || inputFrame - lastWritingRead > 3;
+                hadWritingReader = true;
+                lastWritingRead = inputFrame;
+                if (!started && beganWriting && MobileExternalUiSystem.ClickedCustomTextLayer()) FocusNativeField(default);
+            }
+            if (started) ObserveField();
+        }
         KeyboardState keyboard = Keyboard.GetState();
         bool control = keyboard.IsKeyDown(Keys.LeftControl) || keyboard.IsKeyDown(Keys.RightControl);
         bool alt = keyboard.IsKeyDown(Keys.LeftAlt) || keyboard.IsKeyDown(Keys.RightAlt);
@@ -102,17 +116,26 @@ public sealed class MobileTextInputSystem : MobileSystem
     // their writing flag before Terraria clears it in PlayerInput.UpdateInput.
     private static void BeforeUpdateInput(On_PlayerInput.orig_UpdateInput orig)
     {
+        if (Main.hasFocus && PlayerInput.WritingText) lastTextReader = inputFrame;
         if (started && AutoInput && PlayerInput.WritingText) ObserveField();
         orig();
     }
 
     private static void HandleIme(On_Main.orig_HandleIME orig, Main game)
     {
-        if (started && AutoInput && PlayerInput.WritingText) ObserveField();
+        if (AutoInput && PlayerInput.WritingText) {
+            MobileTextFieldClicks.ConfirmTextReader();
+            if (started) ObserveField();
+        }
         // Vanilla chat also calls HandleIME while no chat is open. A mod may
         // draw its active field later in the same frame; keep its composition alive.
         if (!PlayerInput.WritingText && (manualKeyboard || AutoInput && (RecentField || fnaField))) return;
-        orig(game);
+        // Terraria's own Enable/Disable is driven by WritingText each frame.
+        // Only an independent FNA editor owns a session until StopTextInput.
+        bool outer = managingFna;
+        managingFna = true;
+        try { orig(game); }
+        finally { managingFna = outer; }
     }
 
     private static void ObserveField()
@@ -131,8 +154,8 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static void StartFnaInput(Action original)
     {
         original();
-        if (managingFna || !started || !AutoInput) return;
-        fnaField = true;
+        if (managingFna || !AutoInput) return;
+        if (MobileTextFieldClicks.ConfirmTextReader() || started) fnaField = true;
     }
 
     private static void StopFnaInput(Action original)
@@ -162,11 +185,15 @@ public sealed class MobileTextInputSystem : MobileSystem
         started = SetImeVisible(manualRequest ? ManualImeRequest : FieldClickImeRequest) >= 0;
     }
 
-    internal static void Focus(object field, Rectangle bounds = default)
+    internal static void Focus(object field, Rectangle bounds = default, bool fieldClick = false)
     {
+        if (field == null || !Main.hasFocus) return;
+        bool sameOwner = ReferenceEquals(owner, field);
         owner = field;
         PlayerInput.WritingText = true;
-        if (!AutoImeEnabled) {
+        if (sameOwner && !fieldClick) return;
+        MobileTextFieldClicks.ClearClick();
+        if (!AutoInput) {
             Main.instance.HandleIME();
             Stop();
             return;
@@ -176,7 +203,9 @@ public sealed class MobileTextInputSystem : MobileSystem
 
     internal static void FocusNativeField(Rectangle bounds)
     {
-        if (!AutoImeEnabled || !Main.hasFocus) return;
+        if (!AutoInput) return;
+        owner = null;
+        MobileTextFieldClicks.ClearClick();
         readByField = true;
         lastReadFrame = inputFrame;
         PlayerInput.WritingText = true;
@@ -196,7 +225,7 @@ public sealed class MobileTextInputSystem : MobileSystem
 
     internal static void Blur(object field)
     {
-        if (owner != field) return;
+        if (field == null || !ReferenceEquals(owner, field)) return;
         owner = null;
         readByField = false;
         Stop();
@@ -214,13 +243,14 @@ public sealed class MobileTextInputSystem : MobileSystem
             finally { managingFna = false; }
             SetImeVisible(0);
         }
-        manualKeyboard = false;
+        manualKeyboard = fnaField = false;
     }
 
     public override void PostUpdateInput()
     {
         if (Main.dedServ) return;
         inputFrame++;
+        MobileTextFieldClicks.BeginInputFrame();
         // Do not consume the request while the Game Tools dialog is giving focus back.
         if (Main.hasFocus && TakeKeyboardRequest() != 0) ShowKeyboard();
         manualKeyboard = manualKeyboard && Platform.Get<IImeService>().IsEnabled;
@@ -232,10 +262,19 @@ public sealed class MobileTextInputSystem : MobileSystem
         }
     }
 
-    public override void OnWorldUnload() { owner = null; readByField = fnaField = false; lastReadFrame = 0; Stop(); }
+    public override void OnWorldUnload()
+    {
+        MobileTextFieldClicks.ClearClick();
+        owner = null;
+        readByField = fnaField = hadWritingReader = false;
+        lastReadFrame = lastWritingRead = 0;
+        lastTextReader = null;
+        Stop();
+    }
     public override void Unload()
     {
         if (!Main.dedServ) {
+            MobileTextInputApi.Unregister();
             On_Main.GetInputText -= ReadText;
             On_Main.HandleIME -= HandleIme;
             On_PlayerInput.UpdateInput -= BeforeUpdateInput;

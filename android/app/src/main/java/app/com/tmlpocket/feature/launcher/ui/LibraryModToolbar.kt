@@ -70,7 +70,7 @@ internal fun LibraryManagementToolbar(
             }
             val narrowSearch = compact && !textures
             Row(
-                searchWidth.height(44.dp).then(searchSurface)
+                searchWidth.height(44.dp).tutorialTarget(TutorialStep.ManageMods).then(searchSurface)
                     .padding(horizontal = when { narrowSearch -> 4.dp; liquid -> 14.dp; else -> 12.dp }),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (narrowSearch) 3.dp else 9.dp),

@@ -18,6 +18,10 @@ internal static class UiTextureAssets
     internal static string Root => RootDirectory;
     private static readonly string DrawnRoot = Environment.GetEnvironmentVariable("TML_DRAWN_CONTROL_ART");
     private static readonly string LayoutRoot = Environment.GetEnvironmentVariable("TML_LAYOUT_CONTROL_ART");
+    private static readonly string SourceFile = Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE_PATH");
+    internal static readonly bool HasMobileTextures = !string.IsNullOrEmpty(LayoutRoot) && Directory.Exists(LayoutRoot);
+    internal static bool UseMobileTextures { get; private set; } = HasMobileTextures &&
+        Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE") == "pe";
     private static readonly Dictionary<string, string> Paths = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, bool> AssetExists = new(StringComparer.Ordinal);
     // Prepared once before CoreCLR startup; caching avoids per-frame Directory.Exists() stat() syscalls.
@@ -38,6 +42,24 @@ internal static class UiTextureAssets
         return reader.ReadToEnd();
     }
 
+    internal static void SelectTextureSource(bool mobile)
+    {
+        if (mobile == UseMobileTextures || (mobile && !HasMobileTextures)) return;
+        string temporary = SourceFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            File.WriteAllText(temporary, mobile ? "pe" : "drawn");
+            File.Move(temporary, SourceFile, true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+
+        UseMobileTextures = mobile;
+        Paths.Clear();
+        AssetExists.Clear();
+        // GPU assets are keyed by the resolved filename. Keep both sets until unload
+        // so changing the source during a SpriteBatch cannot dispose queued sprites.
+        DefaultControlTextures.RefreshArtwork();
+    }
+
     private static string Resolve(string path)
     {
         var name = path.StartsWith(Prefix, StringComparison.Ordinal) ? path[Prefix.Length..] : path;
@@ -46,7 +68,7 @@ internal static class UiTextureAssets
         bool layoutArt = name.StartsWith("MobileInventory/", StringComparison.Ordinal)
             || name.StartsWith("MobileControls/", StringComparison.Ordinal)
             || name.StartsWith("MobileHud/", StringComparison.Ordinal);
-        var root = layoutArt ? LayoutRoot : Root;
+        var root = layoutArt ? (UseMobileTextures ? LayoutRoot : null) : Root;
         if (string.IsNullOrEmpty(root) && name is ("MobileControls/DashGlyph" or "MobileControls/DashGlyphLeft"))
             root = Root;
         var original = string.IsNullOrEmpty(root) ? null : Path.Combine(root, Aliases.GetValueOrDefault(name, name) + ".rawimg");

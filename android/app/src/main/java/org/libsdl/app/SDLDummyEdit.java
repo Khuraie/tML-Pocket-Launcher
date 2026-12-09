@@ -60,8 +60,10 @@ public class SDLDummyEdit extends View implements View.OnKeyListener
         ic = new SDLInputConnection(this, true);
 
         outAttrs.inputType = input_type;
-        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI |
-                              EditorInfo.IME_FLAG_NO_FULLSCREEN /* API 11 */;
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        if ((input_type & InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0) {
+            outAttrs.imeOptions |= EditorInfo.IME_ACTION_DONE;
+        }
 
         return ic;
     }

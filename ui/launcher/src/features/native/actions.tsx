@@ -26,7 +26,7 @@ export function useNativeActions(launcher: LauncherContextValue) {
   const tasks = () => openWorkspace('downloads');
   const versions = () => openWorkspace('resource-versions');
   const importFile = (
-    kind: 'terraria-steam' | 'terraria-gog' | 'tml' | 'mod' | 'texture' | 'patch' | 'pack',
+    kind: 'terraria-steam' | 'terraria-gog' | 'vulkan-driver' | 'tml' | 'mod' | 'texture' | 'patch' | 'pack',
   ) => {
     browse({
       kind,

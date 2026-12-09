@@ -337,7 +337,7 @@ void UnityResources::releaseUnpacked(const fs::path &workspace)
     if (!unpacked) return;
     audioSlices.clear();
     for (const auto &[name, asset] : assets) {
-        if (!name.starts_with("content/music/") || asset.type != UnityAsset::Audio) continue;
+        if (!streamedAudio || !name.starts_with("content/music/") || asset.type != UnityAsset::Audio) continue;
         Reader reader{asset.data};
         reader.alignedString();
         reader.take(32);

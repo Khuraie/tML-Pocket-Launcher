@@ -29,6 +29,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		mouseButtonsHook = MobileMouseButtons.Install();
 		targetLockHook = MobileTargetLock.Install();
 		On_Main.DoUpdate_HandleInput += MobileKeyboardBindings.HandleInput;
+		On_Main.DrawInterface_36_Cursor += CaptureNativeCursor;
 		On_Main.DrawCursor += DrawNativeCursor;
 		On_Main.DrawThickCursor += DrawNativeCursorBorder;
 		On_Main.Draw += DrawTitleCursor;
@@ -51,6 +52,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			androidBackKeyboardHook?.Dispose();
 			mouseButtonsHook?.Dispose();
 			targetLockHook?.Dispose();
+			On_Main.DrawInterface_36_Cursor -= CaptureNativeCursor;
 			On_Main.DrawCursor -= DrawNativeCursor;
 			On_Main.DrawThickCursor -= DrawNativeCursorBorder;
 			On_Main.Draw -= DrawTitleCursor;
@@ -80,6 +82,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileJoystickInput.Update();
 		if (MobileInventorySystem.Enabled)
 			MobileControlsSession.Get<MobileInventorySystem>().ReadPointer();
+		MobileModPopupTouch.Update();
 		MobileWorldInteraction.UpdateInput();
 		MobileTargetLock.SampleCursor();
 		MobileJoystickInput.ApplyGameplayTriggers();
@@ -113,9 +116,15 @@ public partial class MobileJoystickSystem : MobileSystem
 		orig(player);
 	}
 
-	private static bool HideNativeCursor => !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact);
+	private static bool HideNativeCursor => !InputDeviceHud.MouseVisible && !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact);
 	private static bool drawTitleCursor;
 	private static bool CanDrawNativeCursor => !HideNativeCursor && (!Main.gameMenu || drawTitleCursor);
+	private static void CaptureNativeCursor(On_Main.orig_DrawInterface_36_Cursor orig)
+	{
+		if (CanDrawNativeCursor && !Main.gameMenu && MobileJoystickInput.EnabledThisFrame)
+			MobileJoystickInput.DrawnCursor ??= Vector2.Transform(new Vector2(Main.mouseX, Main.mouseY), Main.UIScaleMatrix);
+		orig();
+	}
 	private static void DrawNativeCursor(On_Main.orig_DrawCursor orig, Vector2 bonus, bool smart)
 	{
 		if (CanDrawNativeCursor) orig(bonus, smart);
@@ -139,6 +148,7 @@ public partial class MobileJoystickSystem : MobileSystem
 	private static void DrawTitleCursor(On_Main.orig_Draw orig, Main main, GameTime time)
 	{
 		controlsDrawnInLayer = false;
+		MobileJoystickInput.DrawnCursor = null;
 		MobileHotbarDrawn = false;
 		if (MobileWorldInteraction.CombatRight) {
 			// NPC chat and interactive projectiles also consume mouse clicks during drawing.
@@ -162,6 +172,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			finally { Main.spriteBatch.End(); }
 		}
 		MobileKeyboardButton.Draw(Main.spriteBatch);
+		InputDeviceHud.Draw(Main.spriteBatch);
 		if (!Main.gameMenu || HideNativeCursor || PlayerInput.UsingGamepad || TextureAssets.Cursors[0]?.IsLoaded != true) return;
 		Vector2 cursor = MobileTouchInput.UsingKeyboardMouse && !MobileTrackpad.Enabled
 			? new Vector2(Main.mouseX, Main.mouseY)
@@ -359,9 +370,12 @@ public partial class MobileJoystickSystem : MobileSystem
 		bool showAimOnlyCross = inventoryOverlay ? MobileJoystickInput.AimOnlyWorld && MobileJoystickInput.AimOnlyStickHeld : MobileJoystickInput.AimOnlyMode;
 		if (showAimOnlyCross && !MobileJoystickInput.InteractDragging && !editingHud && !Main.mapFullscreen) {
 			Vector2 cursor = MobileJoystickInput.AimOnlyCursor;
-			MobilePrecisionMagnifier.DrawPrecisionCross(spriteBatch, cursor, cursor, MobilePrecisionMagnifier.MarkerScale, Vector2.One);
+			MobileJoystickInput.DrawnCursor = cursor;
+			if (MobileJoystickInput.CategoryPlacement) MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, cursor, MobilePrecisionMagnifier.MarkerScale);
+			else MobilePrecisionMagnifier.DrawPrecisionCross(spriteBatch, cursor, cursor, MobilePrecisionMagnifier.MarkerScale, Vector2.One);
 		} else if (MobileJoystickInput.ShowTouchCrosshair) {
 			Vector2 crosshairPosition = MobileJoystickInput.TouchCrosshairPosition;
+			MobileJoystickInput.DrawnCursor = crosshairPosition;
 			MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, crosshairPosition, MobilePrecisionMagnifier.MarkerScale);
 		}
 		if (MobileJoystickInput.ActiveGrapple.Dragging) {

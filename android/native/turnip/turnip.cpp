@@ -31,7 +31,7 @@ bool libraryLoaded(const std::string& path) {
     }, &wanted) != 0;
 }
 
-bool checkDevice(PFN_vkGetInstanceProcAddr proc, const std::string& path, bool requireTurnipName) {
+bool checkDevice(PFN_vkGetInstanceProcAddr proc, const std::string& path) {
     auto create = reinterpret_cast<PFN_vkCreateInstance>(proc(nullptr, "vkCreateInstance"));
     if (!create) return false;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -61,10 +61,7 @@ bool checkDevice(PFN_vkGetInstanceProcAddr proc, const std::string& path, bool r
                 properties(devices[i], &gpu);
                 __android_log_print(ANDROID_LOG_INFO, tag, "Driver reports %s (vendor %#x)", gpu.deviceName, gpu.vendorID);
                 // The SDK can return the system driver when a custom driver fails.
-                if (gpu.vendorID == 0x5143 && libraryLoaded(path) &&
-                    (!requireTurnipName || strstr(gpu.deviceName, "Turnip"))) {
-                    found = true;
-                }
+                if (gpu.vendorID == 0x5143 && libraryLoaded(path)) found = true;
             }
         }
     }
@@ -114,8 +111,7 @@ Java_app_com_tmlpocket_feature_renderers_TurnipDriver_prepare(
     jobject,
     jstring nativeDir,
     jstring driverDir,
-    jstring libraryName,
-    jboolean requireTurnipName) {
+    jstring libraryName) {
     const char* libs = env->GetStringUTFChars(nativeDir, nullptr);
     if (!libs) return false;
     const std::string libDirectory(libs);
@@ -140,7 +136,7 @@ Java_app_com_tmlpocket_feature_renderers_TurnipDriver_prepare(
             soname.c_str(), nullptr, nullptr);
         if (!handle) return false;
         auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(handle, "vkGetInstanceProcAddr"));
-        if (!proc || !checkDevice(proc, driverPath, requireTurnipName != JNI_FALSE)) {
+        if (!proc || !checkDevice(proc, driverPath)) {
             dlclose(handle);
             return false;
         }

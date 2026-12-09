@@ -10,6 +10,8 @@
     <string name="game_exit_to_switch_layout">Saia do jogo antes de trocar de instância ou pacote de controles.</string>
     <string name="app_name">tML Pocket Launcher</string>
     <string name="launch_ready">Preparando o jogo</string>
+    <string name="launch_pe_read">Lendo as texturas do Terraria PE…</string>
+    <string name="launch_pe_warm">Preparando o cache de texturas do Terraria PE… %1$d%%</string>
     <string name="launch_subtitle">Seu mundo estará pronto em breve.</string>
     <string name="launch_prepare">Preparando o ambiente de execução do Android…</string>
     <string name="launch_first_time">O primeiro início pode levar mais tempo</string>
@@ -36,7 +38,6 @@
     <string name="game_tools">Ferramentas do jogo</string>
     <string name="game_tools_tuck">Fixar na borda da tela</string>
     <string name="game_tools_restore">Mostrar ferramentas flutuantes</string>
-    <string name="game_tools_simulate_mouse">Simular um mouse físico</string>
     <string name="game_tools_keyboard">Abrir teclado</string>
     <string name="game_tools_auto_show_keyboard">Mostrar o teclado automaticamente</string>
     <string name="game_tools_edit_controls">Editar a disposição dos controles</string>
@@ -51,8 +52,8 @@
     <string name="game_tools_share">Compartilhar diagnóstico</string>
     <string name="game_tools_preparing">Preparando o ZIP de diagnóstico…</string>
     <string name="game_tools_share_failed">Não foi possível compartilhar o ZIP de diagnóstico.</string>
-    <string name="mobile_art_unsupported">O pacote do Terraria instalado não contém recursos móveis compatíveis. Instale a edição do Google Play e tente novamente.</string>
-    <string name="mobile_art_unavailable">Os controles de toque convertidos do PE estão ausentes ou incompletos. Converta o Terraria PE novamente na página Jogos.</string>
+    <string name="mobile_art_unsupported">O pacote do Terraria instalado não contém recursos móveis compatíveis. Verifique se o APK base e os pacotes complementares necessários estão instalados.</string>
+    <string name="mobile_art_unavailable">Os recursos dos controles de toque estão ausentes ou incompletos. Selecione novamente a edição Android na página Jogos.</string>
     <string name="render_report_title">Diagnóstico de renderização · %1$s</string>
     <string name="render_report_game">Jogo: %1$s · instância: %2$s</string>
     <string name="render_report_exit">Saída: %1$s</string>

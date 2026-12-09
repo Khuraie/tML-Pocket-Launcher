@@ -57,7 +57,8 @@ public partial class MobileMenuSystem
 		}
 		if (id.StartsWith("Gear", StringComparison.Ordinal)) return T("InvArtEquipment") + " " + id[4..].Replace('_', '·');
 		string action = id switch {
-			"ShopClose" or "ContainerClose" or "ReforgeClose" => "Close",
+			"ShopClose" or "ReforgeClose" => "Close", "ContainerTake" => "TakeSelected",
+			"SelectedAction" when element.Material == "Chest" => "DepositSelected",
 			"ShopBuy" => "Buy", "ShopSell" => "Sell", "ContainerOption" => Terraria.Main.LocalPlayer.chest == -5 ? "Vacuum" : "Rename",
 			"InfoPhone" => "InfoPhoneButton", "InfoPanel" => "LayoutInfoDisplays",
 			"SelectedAction" => "OpenUse", "ReforgeAction" or "ReforgeSlot" => "LayoutReforge",

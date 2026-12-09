@@ -10,6 +10,8 @@
     <string name="game_exit_to_switch_layout">Exit the running game before switching instances or layout packs.</string>
     <string name="app_name">tML Pocket Launcher</string>
     <string name="launch_ready">Getting ready</string>
+    <string name="launch_pe_read">Reading Terraria PE textures…</string>
+    <string name="launch_pe_warm">Preparing Terraria PE texture cache… %1$d%%</string>
     <string name="launch_subtitle">Your world will be ready shortly.</string>
     <string name="launch_prepare">Preparing the Android runtime…</string>
     <string name="launch_first_time">The first launch may take longer</string>
@@ -36,7 +38,6 @@
     <string name="game_tools">Game tools</string>
     <string name="game_tools_tuck">Tuck to screen edge</string>
     <string name="game_tools_restore">Show floating game tools</string>
-    <string name="game_tools_simulate_mouse">Simulate a real mouse</string>
     <string name="game_tools_keyboard">Open keyboard</string>
     <string name="game_tools_auto_show_keyboard">Automatically show keyboard</string>
     <string name="game_tools_edit_controls">Edit control layout</string>
@@ -51,8 +52,8 @@
     <string name="game_tools_share">Share diagnostics</string>
     <string name="game_tools_preparing">Preparing diagnostic ZIP…</string>
     <string name="game_tools_share_failed">Could not share the diagnostic ZIP.</string>
-    <string name="mobile_art_unsupported">The installed Terraria package does not contain supported mobile assets. Install the Google Play edition and try again.</string>
-    <string name="mobile_art_unavailable">The converted PE touch controls are missing or incomplete. Convert Terraria PE again on the Games page.</string>
+    <string name="mobile_art_unsupported">The installed Terraria package does not contain supported mobile assets. Check that the base APK and all required splits are installed.</string>
+    <string name="mobile_art_unavailable">Touch controls are missing or incomplete. Select the Android edition again on the Games page.</string>
     <string name="render_report_title">Rendering diagnostics · %1$s</string>
     <string name="render_report_game">Game: %1$s · instance: %2$s</string>
     <string name="render_report_exit">Exit: %1$s</string>

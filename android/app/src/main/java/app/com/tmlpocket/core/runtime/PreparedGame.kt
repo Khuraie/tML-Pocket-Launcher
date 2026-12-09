@@ -14,5 +14,6 @@ data class PreparedGame(
     val terrariaSource: TerrariaSource,
     val controlArtDirectory: String,
     val layoutArtDirectory: String,
-    val userDataDirectory: String
+    val userDataDirectory: String,
+    val textureCacheDirectory: String? = null,
 )

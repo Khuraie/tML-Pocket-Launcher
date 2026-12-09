@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -16,7 +17,12 @@ namespace MobileJoystick;
 internal static class MobileKeyboardBindings
 {
 	internal const string LauncherPrefix = "NATIVE_KEYBOARD_";
-	private static readonly HashSet<Keys> held = new();
+	private static HashSet<Keys> held = new(), previousHeld = new();
+	private static readonly List<Keys> textPresses = new();
+	private static readonly Action<char> sendText = typeof(TextInputEXT)
+		.GetMethod("OnTextInput", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+		.CreateDelegate<Action<char>>();
+	private static bool capsLock;
 	private static readonly List<Keys> mergeBuffer = new(16);
 	private static readonly Keys[] singleEscape = { Keys.Escape };
 	private static readonly Dictionary<string, Keys> byName = Enum.GetValues<Keys>().Distinct()
@@ -24,6 +30,7 @@ internal static class MobileKeyboardBindings
 	internal static readonly string[] Names = byName.Values.OrderBy(KeyGroup).ThenBy(key => key).Select(key => key.ToString()).ToArray();
 	private static KeyboardState physical, previousPhysical;
 	private static bool merged, previouslyMerged;
+	private static bool pollingGameInput;
 	private static bool backAsEscape;
 
 	[DllImport("main", EntryPoint = "tml_pocket_bridge_take_back")]
@@ -36,6 +43,9 @@ internal static class MobileKeyboardBindings
 	private static KeyboardState ReadKeyboard(Func<KeyboardState> original)
 	{
 		KeyboardState keyboard = original();
+		keyboard = InputDeviceHud.MergeKeys(keyboard);
+		if (!pollingGameInput && held.Count > 0 && MobileTextInputSystem.HasTextReader)
+			keyboard = MergeHeld(keyboard, held);
 		return backAsEscape && keyboard.IsKeyUp(Keys.Escape)
 			? Merge(keyboard, singleEscape) : keyboard;
 	}
@@ -88,12 +98,18 @@ internal static class MobileKeyboardBindings
 	}
 
 	internal static string Validate(string name) => name != null && byName.ContainsKey(name) ? name : string.Empty;
-	internal static void BeginFrame() => held.Clear();
+	internal static void BeginFrame()
+	{
+		(previousHeld, held) = (held, previousHeld);
+		held.Clear();
+		textPresses.Clear();
+	}
 	internal static void Hold(string name)
 	{
 		if (name == null || !byName.TryGetValue(name, out Keys key) || !held.Add(key)) return;
+		if (!previousHeld.Contains(key)) textPresses.Add(key);
 		var profile = PlayerInput.CurrentProfile;
-		if (profile == null) return;
+		if (profile == null || MobileTextInputSystem.HasTextReader) return;
 		// The later Main.keyState merge does not populate tModLoader's mod triggers.
 		foreach (var binding in profile.InputModes[InputMode.Keyboard].KeyStatus) {
 			if (binding.Key.Contains('/') && binding.Value.Contains(name, StringComparer.OrdinalIgnoreCase))
@@ -130,7 +146,12 @@ internal static class MobileKeyboardBindings
 		if ((merged || previouslyMerged) && !MobileJoystickInput.ShouldUseControls(MobileJoystickConfig.Instance)) Reset();
 		backAsEscape = TakeAndroidBack() != 0 && Main.hasFocus && !RouteBack();
 		MobileMouseButtons.BeginFrame();
-		orig(self);
+		if (InputDeviceHud.KeyboardOpen || InputDeviceHud.MouseOpen) MobileTouchInput.RefreshInputMode();
+		// Keep the hardware snapshot separate. Text fields polling after this pass
+		// should see custom modifiers and editing keys in Keyboard.GetState too.
+		pollingGameInput = true;
+		try { orig(self); }
+		finally { pollingGameInput = false; }
 		previousPhysical = merged ? physical : Main.oldKeyState;
 		previouslyMerged = merged;
 		physical = Main.keyState;
@@ -147,6 +168,8 @@ internal static class MobileKeyboardBindings
 			}
 		}
 		if (merged) Main.keyState = MergeHeld(physical, held);
+		if (Main.hasFocus && textPresses.Count > 0)
+			SendTextPresses(textPresses, Main.keyState);
 	}
 
 	internal static void Reset()
@@ -156,6 +179,45 @@ internal static class MobileKeyboardBindings
 		merged = previouslyMerged = false;
 		backAsEscape = false;
 		held.Clear();
+		previousHeld.Clear();
+		textPresses.Clear();
+	}
+
+	internal static void SendTextPresses(List<Keys> keys, KeyboardState state)
+	{
+		if (state.IsKeyDown(Keys.LeftControl) || state.IsKeyDown(Keys.RightControl)
+			|| state.IsKeyDown(Keys.LeftAlt) || state.IsKeyDown(Keys.RightAlt)) return;
+		bool shift = state.IsKeyDown(Keys.LeftShift) || state.IsKeyDown(Keys.RightShift);
+		foreach (Keys key in keys) {
+			if (key == Keys.CapsLock) capsLock = !capsLock;
+			if (Character(key, shift, capsLock) is not char ch) continue;
+			int count = Main.keyCount;
+			sendText(ch);
+			// FnaIme forwards this event only while enabled. Mod fields can also
+			// read Terraria's character queue with the Android IME closed.
+			if (MobileTextInputSystem.HasTextReader && Main.keyCount == count
+				&& count < Main.keyInt.Length && count < Main.keyString.Length) {
+				Main.keyInt[count] = ch;
+				Main.keyString[count] = ch.ToString();
+				Main.keyCount++;
+			}
+		}
+	}
+
+	private static char? Character(Keys key, bool shift, bool caps)
+	{
+		if (key is >= Keys.A and <= Keys.Z) return (char)((shift ^ caps ? 'A' : 'a') + (key - Keys.A));
+		if (key is >= Keys.D0 and <= Keys.D9) return (shift ? ")!@#$%^&*(" : "0123456789")[key - Keys.D0];
+		return key switch {
+			>= Keys.NumPad0 and <= Keys.NumPad9 => (char)('0' + (key - Keys.NumPad0)),
+			Keys.Decimal => '.', Keys.Add => '+', Keys.Subtract => '-', Keys.Divide => '/', Keys.Multiply => '*',
+			Keys.Space => ' ', Keys.Back => '\b', Keys.Enter => '\r', Keys.Tab => '\t',
+			Keys.OemTilde => shift ? '~' : (char)96, Keys.OemMinus => shift ? '_' : '-', Keys.OemPlus => shift ? '+' : '=',
+			Keys.OemOpenBrackets => shift ? '{' : '[', Keys.OemCloseBrackets => shift ? '}' : ']',
+			Keys.OemBackslash or Keys.OemPipe => shift ? '|' : '\\', Keys.OemSemicolon => shift ? ':' : ';', Keys.OemQuotes => shift ? '"' : '\'',
+			Keys.OemComma => shift ? '<' : ',', Keys.OemPeriod => shift ? '>' : '.', Keys.OemQuestion => shift ? '?' : '/',
+			_ => null
+		};
 	}
 
 	internal static string Label(string name)

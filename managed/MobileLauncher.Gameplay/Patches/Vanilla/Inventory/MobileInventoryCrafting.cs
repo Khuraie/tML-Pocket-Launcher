@@ -24,6 +24,12 @@ public partial class MobileInventorySystem
 	private int craftingCategory = 9, selectedRecipe = -1;
 	private string craftingSearch = "";
 	private bool craftingCategoryOpen;
+	private bool recipeTouch, recipeScrolled;
+	private Vector2 recipePress;
+	private int pressedRecipe, recipePressStart;
+	private float recipeScrollFraction;
+	private int RecipeStride => craftingExpanded ? 5 : 1;
+	private int LastRecipeStart => Math.Max(0, (craftingRecipes.Count - CraftPageSize + RecipeStride - 1) / RecipeStride) * RecipeStride;
 	private int cachedCraftNumAvailable = -1, cachedCraftCategory = -1, cachedCraftGuideHash = -1;
 	private ulong cachedCraftAvailableHash;
 	private string cachedCraftSearch;
@@ -36,10 +42,12 @@ public partial class MobileInventorySystem
 		9 => T("All"), 10 => T("Weapons"), _ => T("Armor")
 	};
 
-	private bool MatchesCraftCategory(Item item)
+	private bool MatchesCraftCategory(Item item) => MatchesItemCategory(item, craftingCategory);
+
+	private bool MatchesItemCategory(Item item, int category)
 	{
-		if (craftingCategory == 9) return true;
-		if (craftingCategory != 7) return craftingFilters[craftingCategory].FitsFilter(item);
+		if (category == 9) return true;
+		if (category != 7) return craftingFilters[category].FitsFilter(item);
 		// Unlike the research menu, crafting also includes items without a research cap.
 		foreach (var filter in craftingFilters) if (filter != null && filter.FitsFilter(item)) return false;
 		return true;
@@ -67,6 +75,7 @@ public partial class MobileInventorySystem
 			|| guideHash != cachedCraftGuideHash;
 
 		if (dirty) {
+			EndRecipeTouch();
 			cachedCraftNumAvailable = numAvailable;
 			cachedCraftAvailableHash = availableHash;
 			cachedCraftCategory = craftingCategory;
@@ -93,8 +102,7 @@ public partial class MobileInventorySystem
 			selectedRecipe = -1;
 			return;
 		}
-		int maxStart = Math.Max(0, (craftingRecipes.Count - 1) / CraftPageSize * CraftPageSize);
-		recipeStart = Math.Clamp(recipeStart, 0, maxStart);
+		recipeStart = Math.Clamp(recipeStart, 0, LastRecipeStart);
 	}
 
 	private void DrawCrafting()
@@ -125,33 +133,7 @@ public partial class MobileInventorySystem
 			YieldDetailsToCraftRecipe();
 			ReadRecipeDetailsPointer();
 		}
-		for (int cell = 0; cell < CraftPageSize; cell++) {
-			var element = layout.Recipe(cell);
-			Rectangle r = element;
-			int index = recipeStart + cell;
-			if (index >= craftingRecipes.Count) {
-				if (!DrawElement(element, Color.White * .24f, "Slot")) InventorySurface(r, "Slot", Color.White * .24f);
-				InventoryGlyph("CraftEmpty", r, Color.White * .18f, .68f);
-				continue;
-			}
-			int id = craftingRecipes[index];
-			Item item = Main.recipe[id].createItem;
-			string material = id == selectedRecipe ? "SlotSelected" : "SlotPurple";
-			if (!DrawElement(element, Color.White * .86f, material)) InventorySurface(r, material, Color.White * .86f);
-			SetSlotScale(r);
-			MobileItemDrawing.DrawSlot(Main.spriteBatch, ref item, ItemSlot.Context.ChatItem, r.TopLeft());
-			if (Hover(r) && !craftingCategoryOpen) {
-				Main.HoverItem = item.Clone();
-				Main.hoverItemName = item.Name;
-				Main.LocalPlayer.mouseInterface = true;
-				if (Click(r)) {
-					selectedRecipe = id;
-					OpenRecipeDetails(r);
-					Main.focusRecipe = Array.IndexOf(Main.availableRecipe, id, 0, Main.numAvailableRecipes);
-					repeatingOutput = null;
-				}
-			}
-		}
+		DrawRecipeGrid();
 		if (IconButton(layout.CraftFilterButton(craftingExpanded), "Category" + craftingCategory, CraftCategoryName(craftingCategory), craftingCategoryOpen)) {
 			craftingCategoryOpen = !craftingCategoryOpen;
 			repeatingOutput = null;
@@ -163,10 +145,9 @@ public partial class MobileInventorySystem
 			if (TextButton(layout.CraftClearSearch(craftingExpanded), "×")) { craftingSearch = ""; recipeStart = 0; }
 		}
 		if (craftingRecipes.Count > CraftPageSize) {
-			int maxStart = (craftingRecipes.Count - 1) / CraftPageSize * CraftPageSize;
 			if (TextButton(layout.CraftPrevious, "<")) recipeStart = Math.Max(0, recipeStart - CraftPageSize);
-			Text($"{recipeStart / CraftPageSize + 1}/{maxStart / CraftPageSize + 1}", layout.CraftAt(280, 312, 90, 32), .65f);
-			if (TextButton(layout.CraftNext, ">")) recipeStart = Math.Min(maxStart, recipeStart + CraftPageSize);
+			Text($"{recipeStart + 1}–{Math.Min(recipeStart + CraftPageSize, craftingRecipes.Count)}/{craftingRecipes.Count}", layout.CraftAt(280, 312, 90, 32), .65f);
+			if (TextButton(layout.CraftNext, ">")) recipeStart = Math.Min(LastRecipeStart, recipeStart + CraftPageSize);
 		}
 		if (craftingRecipes.Count == 0 && !(guideSession && guideQuery && guideSlot[0].IsAir)) Text(T("NoMatchingRecipes"), layout.CraftAt(78, 108, 344, 44), .75f);
 		if (guideSession && guideQuery) DrawGuideQuerySlot();
@@ -180,6 +161,104 @@ public partial class MobileInventorySystem
 			if (!DrawElement(r, Color.White, "Category" + i)) DrawCraftCategoryGlyph(i, r, Color.White);
 			Tooltip(r, CraftCategoryName(i));
 		}
+	}
+
+	private void EndRecipeTouch()
+	{
+		if (recipeScrollFraction >= .5f) recipeStart = Math.Min(LastRecipeStart, recipeStart + RecipeStride);
+		recipeTouch = recipeScrolled = false;
+		recipeScrollFraction = 0;
+	}
+
+	private void DrawRecipeGrid()
+	{
+		Rectangle first = layout.Recipe(0), next = layout.Recipe(RecipeStride);
+		int pitch = Math.Max(1, craftingExpanded ? first.X - next.X : next.Y - first.Y);
+		Rectangle grid = Rectangle.Union(first, layout.Recipe(CraftPageSize - 1));
+		// A player's layout can position individual cells outside the default grid.
+		for (int i = 1; i < CraftPageSize - 1; i++) grid = Rectangle.Union(grid, layout.Recipe(i));
+		if (!recipeTouch && touchInput && pointerPressed && !used && !craftingCategoryOpen && Hover(grid)) {
+			pressedRecipe = -1;
+			for (int i = 0; i < CraftPageSize && i + recipeStart < craftingRecipes.Count; i++)
+				if (layout.Recipe(i).Contains(pointer.ToPoint())) { pressedRecipe = craftingRecipes[recipeStart + i]; break; }
+			recipeTouch = true;
+			recipePress = pointer;
+			recipePressStart = recipeStart;
+			ConsumeNativeClick();
+		}
+		if (recipeTouch) {
+			used = true;
+			Vector2 delta = (pointerReleased ? pointerReleasePosition : pointer) - recipePress;
+			float slop = 8f * layout.Scale;
+			recipeScrolled |= delta.LengthSquared() >= slop * slop;
+			if (recipeScrolled) {
+				float offset = Math.Clamp(recipePressStart / RecipeStride + (craftingExpanded ? delta.X : -delta.Y) / pitch,
+					0, LastRecipeStart / RecipeStride);
+				recipeStart = (int)offset * RecipeStride;
+				recipeScrollFraction = offset - (int)offset;
+			}
+			if (pointerReleased || !pointerDown) {
+				if (pointerReleased && !recipeScrolled && pressedRecipe >= 0) {
+					int cell = craftingRecipes.IndexOf(pressedRecipe) - recipeStart;
+					if ((uint)cell < CraftPageSize && layout.Recipe(cell).Contains(pointerReleasePosition.ToPoint()))
+						SelectCraftRecipe(pressedRecipe, layout.Recipe(cell));
+				}
+				EndRecipeTouch();
+			}
+		}
+		int shift = (int)MathF.Round(pitch * recipeScrollFraction);
+		bool clipping = shift != 0;
+		var graphics = Main.instance.GraphicsDevice;
+		Rectangle oldClip = graphics.ScissorRectangle;
+		if (clipping) {
+			Main.spriteBatch.End();
+			graphics.ScissorRectangle = Rectangle.Intersect(grid, graphics.Viewport.Bounds);
+			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, recipeDetailsClip);
+		}
+		try {
+			int count = CraftPageSize + (clipping ? RecipeStride : 0);
+			for (int cell = 0; cell < count; cell++) {
+				bool extra = cell >= CraftPageSize;
+				var element = layout.Recipe(extra ? cell - RecipeStride : cell);
+				Rectangle r = element;
+				int delta = shift - (extra ? pitch : 0);
+				r.Offset(craftingExpanded ? delta : 0, craftingExpanded ? 0 : -delta);
+				element = element with { Bounds = r };
+				int index = recipeStart + cell;
+				if (index >= craftingRecipes.Count) {
+					if (!DrawElement(element, Color.White * .24f, "Slot")) InventorySurface(r, "Slot", Color.White * .24f);
+					InventoryGlyph("CraftEmpty", r, Color.White * .18f, .68f);
+					continue;
+				}
+				int id = craftingRecipes[index];
+				Item item = Main.recipe[id].createItem;
+				string material = id == selectedRecipe ? "SlotSelected" : "SlotPurple";
+				if (!DrawElement(element, Color.White * .86f, material)) InventorySurface(r, material, Color.White * .86f);
+				SetSlotScale(r);
+				MobileItemDrawing.DrawSlot(Main.spriteBatch, ref item, ItemSlot.Context.ChatItem, r.TopLeft());
+				if (!Hover(Rectangle.Intersect(grid, r)) || craftingCategoryOpen || recipeScrolled) continue;
+				Main.HoverItem = item.Clone();
+				Main.hoverItemName = item.Name;
+				Main.LocalPlayer.mouseInterface = true;
+				if (!touchInput && Click(r)) SelectCraftRecipe(id, r);
+			}
+		}
+		finally {
+			if (clipping) {
+				Main.spriteBatch.End();
+				graphics.ScissorRectangle = oldClip;
+				Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise);
+			}
+		}
+		RecordHitArea(grid);
+	}
+
+	private void SelectCraftRecipe(int id, Rectangle cell)
+	{
+		selectedRecipe = id;
+		OpenRecipeDetails(cell);
+		Main.focusRecipe = Array.IndexOf(Main.availableRecipe, id, 0, Main.numAvailableRecipes);
+		repeatingOutput = null;
 	}
 
 	private void YieldDetailsToCraftRecipe()
@@ -196,6 +275,7 @@ public partial class MobileInventorySystem
 
 	private void ToggleCraftingSize()
 	{
+		EndRecipeTouch();
 		CloseRecipeDetails();
 		craftingExpanded = !craftingExpanded;
 		craftingCategoryOpen = false;
@@ -231,6 +311,7 @@ public partial class MobileInventorySystem
 			IngameFancyUI.Close();
 			Main.playerInventory = true;
 			nativeView = false;
+			OpenedFromControl();
 		}
 		IngameFancyUI.OpenUIState(new UIVirtualKeyboard(T("Search"), craftingSearch, text => {
 			craftingSearch = text.Trim();

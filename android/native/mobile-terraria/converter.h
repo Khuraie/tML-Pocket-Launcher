@@ -99,6 +99,8 @@ inline void save(const fs::path &path, View data)
     stream.close();
 }
 
+enum class ConversionMode { Legacy = 0, Install = 1, TexturePack = 2 };
+
 std::string convert(const fs::path &workspace, const fs::path &output, const Progress &progress,
-    const char **stageOut = nullptr);
+    const char **stageOut = nullptr, ConversionMode mode = ConversionMode::Legacy);
 }

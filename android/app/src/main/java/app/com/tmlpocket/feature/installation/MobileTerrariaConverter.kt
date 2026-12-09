@@ -2,18 +2,26 @@ package app.com.tmlpocket.feature.installation
 
 import android.content.Context
 import android.os.Looper
+import android.system.Os
+import android.system.OsConstants
 import app.com.tmlpocket.R
 import java.io.DataOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.zip.ZipFile
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal object MobileTerrariaConverter {
+    private const val INSTALL = 1
+    private const val WARM_TEXTURES = 2
+    private const val CACHE_SCHEMA = "rawimg-lz4-1"
+    private const val REIMPORT = "请在游戏页重新选择 Android 版以刷新资源"
     private val assetPath = Regex("""(?:Images|Sounds|Fonts)/(?:[\w. -]+/)*[\w. -]+\.xnb""")
     private val legacySplash = Regex("""Images/logo_[1-8]\.xnb""")
 
@@ -21,6 +29,7 @@ internal object MobileTerrariaConverter {
         workspace: String,
         output: String,
         progress: MobileTerrariaPackage.Progress,
+        mode: Int,
     ): String
 
     @Synchronized
@@ -33,7 +42,6 @@ internal object MobileTerrariaConverter {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Run conversion on a worker thread" }
         val info = MobileTerrariaPackage.requireInstalled(context, packageName)
         val archives = MobileTerrariaPackage.archives(info)
-        require(MobileTerrariaPackage.inspectArchives(archives)) { "不支持的 Terraria PE 安装包结构" }
         val parent = checkNotNull(destination.parentFile)
         val outputParent = parent.canonicalFile.toPath()
         val privateRoot = context.filesDir.canonicalFile.toPath()
@@ -47,11 +55,14 @@ internal object MobileTerrariaConverter {
         try {
             check(workspace.usableSpace >= 2L * 1024 * 1024 * 1024) { "本机转换需要至少 2 GiB 可用空间" }
             val profileTextures = prepareInventory(context, workspace)
+            for ((id, name) in mapOf(R.raw.pe_music_settings to "TerrariaMusic.xgs", R.raw.pe_music_cues to "Sound Bank.xsb")) {
+                context.resources.openRawResource(id).use { copyBounded(it, File(workspace, name), MAX_PROFILE_ENTRY) }
+            }
             extractUnity(archives, workspace, listOf("data.unity3d", "resources.resource"), progress)
             val controlSprites = prepareControlRecipes(context, workspace)
             val staged = File(workspace, "result")
             System.loadLibrary("terraria_converter")
-            val report = JSONObject(convertNative(workspace.absolutePath, staged.absolutePath, progress))
+            val report = JSONObject(convertNative(workspace.absolutePath, staged.absolutePath, progress, INSTALL))
             check(report.getBoolean("complete"))
             val drawnSprites = completeControlArt(
                 context, File(staged, MobileTerrariaPackage.CONTROL_ART_DIRECTORY),
@@ -61,13 +72,16 @@ internal object MobileTerrariaConverter {
             MobileUiTextures.write(context, staged, profileTextures.generated)
             report.put("tml_textures", JSONArray(profileTextures.tml))
             report.put("generated_ui_textures", JSONArray(profileTextures.generated.keys))
+            report.put("texture_cache_schema", CACHE_SCHEMA)
+            report.put("texture_profile", profileDigest(context))
+            report.put("source_apk", MobileTerrariaPackage.fingerprint(info))
             report.put("required_files", report.getInt("required_files") + profileTextures.generated.size)
             report.getJSONObject("converted").let { converted ->
-                converted.put("Images", converted.getInt("Images") + profileTextures.generated.size)
+                converted.put("Images", converted.optInt("Images") + profileTextures.generated.size)
             }
             File(staged, "conversion-report.json").writeText(report.toString())
             check(MobileTerrariaPackage.fingerprint(MobileTerrariaPackage.requireInstalled(context, packageName)) ==
-                MobileTerrariaPackage.fingerprint(info)) { "转换期间 Terraria PE 已更新，请重新转换" }
+                MobileTerrariaPackage.fingerprint(info)) { "准备期间 Android 版已更新，请重试" }
             File(staged, "${MobileTerrariaPackage.CONTROL_ART_DIRECTORY}/revision")
                 .writeText(MobileTerrariaPackage.CONTROL_ART_REVISION)
             check(progress.update("verify", 1, 1)) { "Mobile Terraria conversion cancelled" }
@@ -77,6 +91,146 @@ internal object MobileTerrariaConverter {
             workspace.deleteRecursively()
         }
     }
+
+    /** A committed directory is immutable and the native converter only writes into staging. */
+    fun prepareTextureCache(context: Context, terrariaRoot: File, progress: MobileTerrariaPackage.Progress): File? {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "Prepare textures on a worker thread" }
+        val report = JSONObject(File(terrariaRoot, "conversion-report.json").readText())
+        if (!report.has("texture_cache_schema")) {
+            check(hasTexture(File(terrariaRoot, "Content"), "Images/Item_1.xnb")) { REIMPORT }
+            return null
+        }
+        val profile = profileDigest(context)
+        check(report.getString("texture_cache_schema") == CACHE_SCHEMA &&
+            report.getString("texture_profile") == profile) { REIMPORT }
+        val fingerprint = report.getString("source_apk")
+        val packageName = fingerprint.substringBefore(':')
+        fun source() = MobileTerrariaPackage.requireInstalled(context, packageName).also {
+            check(MobileTerrariaPackage.fingerprint(it) == fingerprint) { REIMPORT }
+        }
+        val key = sha256("$CACHE_SCHEMA\n$profile\n$fingerprint".toByteArray())
+        return withCacheLock(context) { cache ->
+            val info = source()
+            val destination = File(cache, key)
+            // Only one PE edition can be installed at once. An interrupted staging directory
+            // can also survive a process death immediately after publishing a complete pack.
+            clearCacheDirectories(cache, keep = destination)
+            if (cacheReady(destination)) {
+                android.util.Log.i("TerrariaPE", "Reusing texture cache $key")
+                return@withCacheLock destination
+            }
+            if (destination.exists()) check(destination.deleteRecursively())
+            val workspace = Files.createTempDirectory(cache.toPath(), ".warm-").toFile()
+            try {
+                prepareInventory(context, workspace)
+                extractUnity(MobileTerrariaPackage.archives(info), workspace, listOf("data.unity3d"), progress)
+                val staged = File(workspace, "result")
+                System.loadLibrary("terraria_converter")
+                val result = JSONObject(convertNative(workspace.absolutePath, staged.absolutePath, progress, WARM_TEXTURES))
+                check(result.getBoolean("complete")) { "Terraria PE 贴图缓存不完整" }
+                val pack = File(staged, "textures.bin")
+                val index = File(staged, "textures.tsv")
+                verifyIndex(workspace, index, pack)
+                val stamp = File(staged, "ready.json")
+                stamp.writeText(JSONObject().put("bytes", pack.length()).put("index", sha256(index.readBytes())).toString())
+                listOf(pack, index, stamp, staged).forEach(::sync)
+                source()
+                Files.move(staged.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                sync(cache)
+                android.util.Log.i("TerrariaPE", "Prepared texture cache $key")
+                destination
+            } finally {
+                workspace.deleteRecursively()
+            }
+        }
+    }
+
+    fun clearTextureCache(context: Context) = withCacheLock(context) { clearCacheDirectories(it) }
+
+    @Synchronized
+    private fun <T> withCacheLock(context: Context, action: (File) -> T): T {
+        val root = File(context.noBackupFilesDir, "pe-textures")
+        check(root.isDirectory || root.mkdirs() || root.isDirectory)
+        return RandomAccessFile(File(root, "lock"), "rw").use { file ->
+            file.channel.lock().use { action(root) }
+        }
+    }
+
+    private fun clearCacheDirectories(root: File, keep: File? = null) {
+        root.listFiles().orEmpty().filter { it.isDirectory && it != keep }.forEach { check(it.deleteRecursively()) }
+    }
+
+    private fun sync(file: File) {
+        val descriptor = Os.open(file.absolutePath, OsConstants.O_RDONLY, 0)
+        try {
+            Os.fsync(descriptor)
+        } finally {
+            Os.close(descriptor)
+        }
+    }
+
+    private fun verifyIndex(workspace: File, index: File, pack: File) {
+        val remaining = File(workspace, "inventory.tsv").useLines { lines ->
+            lines.filter { it.startsWith("Images/") }.associate { line ->
+                val (name, width, height) = line.split('\t')
+                name.removeSuffix(".xnb") to (12L + 4L * width.toInt() * height.toInt())
+            }.toMutableMap()
+        }
+        check(remaining.isNotEmpty())
+        var end = 0L
+        index.forEachLine { line ->
+            val fields = line.split('\t')
+            check(fields.size == 4)
+            val (name, offset, stored, raw) = fields
+            val rawBytes = raw.toLong()
+            val storedBytes = stored.toLong()
+            check(remaining.remove(name) == rawBytes && offset.toLong() == end && storedBytes in 1..rawBytes) {
+                "无效的 PE 贴图索引：$name"
+            }
+            end = Math.addExact(end, storedBytes)
+        }
+        check(remaining.isEmpty() && pack.isFile && end == pack.length()) { "Terraria PE 贴图缓存不完整" }
+    }
+
+    private fun cacheReady(directory: File): Boolean = runCatching {
+        val stamp = JSONObject(File(directory, "ready.json").readText())
+        val bytes = stamp.getLong("bytes")
+        bytes > 0 && File(directory, "textures.bin").length() == bytes &&
+            sha256(File(directory, "textures.tsv").readBytes()) == stamp.getString("index")
+    }.getOrDefault(false)
+
+    private fun profileDigest(context: Context): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (id in listOf(R.raw.pe_texture_layout, R.raw.pe_conversion_inventory)) {
+            context.resources.openRawResource(id).use { input ->
+                val buffer = ByteArray(32 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+        }
+        return hex(digest.digest())
+    }
+
+    private fun sha256(bytes: ByteArray) = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    fun isCurrentProfile(context: Context, root: File, fingerprint: String): Boolean {
+        val report = JSONObject(File(root, "conversion-report.json").readText())
+        return matchesProfile(context, report, fingerprint)
+    }
+
+    fun needsProfileRefresh(context: Context, root: File, fingerprint: String): Boolean {
+        val report = JSONObject(File(root, "conversion-report.json").readText())
+        return report.has("texture_cache_schema") && !matchesProfile(context, report, fingerprint)
+    }
+
+    private fun matchesProfile(context: Context, report: JSONObject, fingerprint: String) =
+            report.optString("source_apk") == fingerprint &&
+            report.optString("texture_cache_schema") == CACHE_SCHEMA &&
+            report.optString("texture_profile") == profileDigest(context)
 
     private fun extractUnity(
         archives: List<File>,
@@ -175,9 +329,6 @@ internal object MobileTerrariaConverter {
         val inventory = sortedMapOf<String, Pair<Int, Int>>()
         val tmlTextures = mutableListOf<String>()
         val generated = sortedMapOf<String, Pair<Int, Int>>()
-        for ((id, name) in mapOf(R.raw.pe_music_settings to "TerrariaMusic.xgs", R.raw.pe_music_cues to "Sound Bank.xsb")) {
-            context.resources.openRawResource(id).use { copyBounded(it, File(workspace, name), MAX_PROFILE_ENTRY) }
-        }
         context.resources.openRawResource(R.raw.pe_texture_layout).bufferedReader().useLines { lines ->
             val rows = lines.iterator()
             val header = rows.next().removePrefix("\uFEFF").split('\t')

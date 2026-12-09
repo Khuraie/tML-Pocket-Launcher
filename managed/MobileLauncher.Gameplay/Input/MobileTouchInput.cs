@@ -21,7 +21,12 @@ internal static class MobileTouchInput
     private static Hook eventHook, updateHook;
     private static readonly object Sync = new();
     private static readonly SingleTouchMouse tapMouse = new();
-    private static bool tapMouseEnabled, captureMirroredControls;
+    private static bool tapMouseEnabled;
+    private static Terraria.UI.UIState sampledPage;
+    private static MobileModPopupTouch.Sample? pagePointer;
+
+    internal static MobileModPopupTouch.Sample? PointerForPage(Terraria.UI.UIState page) =>
+        page != null && ReferenceEquals(sampledPage, page) ? pagePointer : null;
     private static readonly Dictionary<int, Vector2> presses = new(), releases = new(), deferredReleases = new();
     private static readonly HashSet<int> invalidEdges = new(), deferredInvalidEdges = new();
     private static readonly Dictionary<int, Vector2> latestMotion = new();
@@ -100,7 +105,9 @@ internal static class MobileTouchInput
     internal static void Reset(bool preserveContactIdentities = false)
     {
         lock (Sync) {
-            tapMouseEnabled = captureMirroredControls = false;
+            tapMouseEnabled = false;
+            sampledPage = null;
+            pagePointer = null;
             tapMouse.Reset();
             presses.Clear(); releases.Clear(); invalidEdges.Clear(); latestMotion.Clear();
             Volatile.Write(ref pendingEdges, 0);
@@ -123,6 +130,7 @@ internal static class MobileTouchInput
         keyboardFingers.Clear();
         capturedKeyboardSample.Clear();
         MobileKeyboardButton.Clear();
+        InputDeviceHud.ResetContacts();
         MobilePerformanceHud.ClearBounds();
         sampled = false; cached = default;
     }
@@ -136,17 +144,16 @@ internal static class MobileTouchInput
             else latestMotion.Remove(id);
             // The first DOWN after closing an Android dialog can precede the
             // next PlayerInput poll. Arm the same menu route before recording it.
-            if (Main.gameMenu && Main.hasFocus && state == TouchLocationState.Pressed) {
-                bool mirrored = MobileTrackpad.RefreshTouchMouseMode();
-                ConfigureTapMouse(MobileTrackpad.WantsTapMouse, mirrored);
+            if ((Main.gameMenu || Main.inFancyUI) && Main.hasFocus && state == TouchLocationState.Pressed) {
+                ConfigureTapMouse(MobileTrackpad.WantsTapMouse);
             }
             if (tapMouseEnabled && Main.hasFocus) {
                 SyncTapMousePage();
                 bool reserved = state == TouchLocationState.Pressed &&
-                    (MobileKeyboardButton.Hit(new Vector2(x, y)) ||
+                    (InputDeviceHud.Hit(new Vector2(x, y)) || MobileKeyboardButton.Hit(new Vector2(x, y)) ||
                      MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(new Vector2(x, y)) ||
                      MobileJoystickInput.StartsOnDirectControl(new TouchLocation(id, state, position)));
-                tapMouse.Record(id, state, position, reserved, captureMirroredControls);
+                tapMouse.Record(id, state, position, reserved);
             }
             if (state == TouchLocationState.Pressed) {
                 // Keep a bounded buffer even when mobile controls are disabled.
@@ -164,29 +171,40 @@ internal static class MobileTouchInput
     }
 
     private static void SyncTapMousePage() => tapMouse.SetMenuPage(Main.gameMenu ? Main.menuMode : null,
-        Main.gameMenu && Main.menuMode == 888 ? Main.MenuUI?.CurrentState : null);
+        Main.gameMenu && Main.menuMode == 888 ? Main.MenuUI?.CurrentState : Main.inFancyUI ? Main.InGameUI?.CurrentState : null);
 
-    private static void ConfigureTapMouse(bool enabled, bool mirrored)
+    private static void ConfigureTapMouse(bool enabled)
     {
         enabled &= eventHook != null;
-        if (enabled == tapMouseEnabled && captureMirroredControls == mirrored) return;
+        if (enabled == tapMouseEnabled) return;
         var mouse = Mouse.GetState();
         tapMouse.Reset(new Vector2(mouse.X, mouse.Y));
         tapMouseEnabled = enabled;
-        captureMirroredControls = mirrored;
     }
 
-    internal static (Vector2 Position, bool Pressed)? SampleTapMouse(bool enabled, bool mirrored = false)
+    internal static (Vector2 Position, bool Pressed)? SampleTapMouse(bool enabled)
     {
+        var previous = pagePointer;
+        sampledPage = null;
+        pagePointer = null;
         if (!enabled && !tapMouseEnabled) return null;
         lock (Sync) {
-            ConfigureTapMouse(enabled, mirrored);
+            ConfigureTapMouse(enabled);
             if (!tapMouseEnabled) return null;
             SyncTapMousePage();
             // Keep the event stream authoritative while a finger owns the menu.
             // A hardware mouse or gamepad can take over once queued edges drain.
-            bool retainMenuPointer = Main.gameMenu && !PlayerInput.UsingGamepad && HardwareInputActive() == 0;
-            return tapMouse.Sample(retainMenuPointer);
+            bool retainMenuPointer = (Main.gameMenu || Main.inFancyUI) && !PlayerInput.UsingGamepad && HardwareInputActive() == 0;
+            var sample = tapMouse.Sample(retainMenuPointer);
+            if (retainMenuPointer && sample is { } touch) {
+                sampledPage = Main.gameMenu ? Main.MenuUI?.CurrentState : Main.InGameUI?.CurrentState;
+                bool wasDown = previous is { } last && ReferenceEquals(last.Target, sampledPage)
+                    && last.Phase is MobileModPopupTouch.Phase.Down or MobileModPopupTouch.Phase.Hold;
+                var phase = touch.Pressed ? (wasDown ? MobileModPopupTouch.Phase.Hold : MobileModPopupTouch.Phase.Down)
+                    : (wasDown ? MobileModPopupTouch.Phase.Up : MobileModPopupTouch.Phase.Hover);
+                pagePointer = new(MobileJoystickInput.ScaleTouchPosition(touch.Position), phase, sampledPage);
+            }
+            return sample;
         }
     }
 
@@ -233,9 +251,9 @@ internal static class MobileTouchInput
             } else {
                 // Controls need the original hit-test position, and telescope
                 // gestures measure drag slop from that same down edge.
-                bool startsOnHud = MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(Normalized(press.Value));
+                bool startsOnHud = InputDeviceHud.Hit(Normalized(press.Value)) || MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(Normalized(press.Value));
                 var position = press.Value;
-                if (!startsOnHud && !MobileTrackpad.Enabled && !StargazingTouch.Active && !MobileJoystickInput.AimRightClickMode
+                if (!startsOnHud && !MobileTrackpad.Enabled && !StargazingTouch.Active && !MobileJoystickInput.AimRightClickMode && !MobileJoystickInput.AimOnlyWorld
                     && scratchContacts.TryGetValue(press.Key, out var touch)
                     && touch.State is TouchLocationState.Pressed or TouchLocationState.Moved
                     && touch.Position != press.Value
@@ -259,6 +277,7 @@ internal static class MobileTouchInput
     // negative ints. UI consumers reserve negative IDs for mouse/no contact.
     private static TouchCollection NormalizeContacts(TouchCollection touches)
     {
+        InputDeviceHud.CapturedThisSample = false;
         scratchResult.Clear();
         scratchPresent.Clear();
         hudFingerThisSample = null;
@@ -271,6 +290,7 @@ internal static class MobileTouchInput
 
     private static TouchCollection NormalizeContactsFromDictionary(Dictionary<int, TouchLocation> contacts)
     {
+        InputDeviceHud.CapturedThisSample = false;
         scratchResult.Clear();
         scratchPresent.Clear();
         hudFingerThisSample = null;
@@ -285,6 +305,10 @@ internal static class MobileTouchInput
     {
         if (touch.State == TouchLocationState.Invalid) return;
         scratchPresent.Add(touch.Id);
+        if (InputDeviceHud.Consume(touch.Id, touch.State, Normalized(touch.Position))) {
+            capturedKeyboardSample.Add(touch.Id);
+            return;
+        }
         if (touch.State == TouchLocationState.Pressed && Main.hasFocus && MobileKeyboardButton.Hit(Normalized(touch.Position))
             && keyboardFingers.Add(touch.Id)) MobileTextInputSystem.ShowKeyboard();
         if (keyboardFingers.Contains(touch.Id)) {
@@ -306,6 +330,7 @@ internal static class MobileTouchInput
     private static TouchCollection FinalizeNormalizedContacts()
     {
         HasRawContacts = scratchPresent.Count > 0;
+        InputDeviceHud.FinishSample(scratchPresent);
         if (MobilePerformanceHud.Drag.Finger is int owner && !scratchPresent.Contains(owner)) MobilePerformanceHud.Drag.End();
         if (keyboardFingers.Count > 0) keyboardFingers.IntersectWith(scratchPresent);
         if (contactIds.Count > 0) {
@@ -336,7 +361,7 @@ internal static class MobileTouchInput
 
     internal static void SyncCursorSwitch()
     {
-        bool show = UsingKeyboardMouse || MobileJoystickConfig.Instance?.ShowMouseCursor == true;
+        bool show = UsingKeyboardMouse || InputDeviceHud.MouseVisible || MobileJoystickConfig.Instance?.ShowMouseCursor == true;
         AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", show);
     }
 
@@ -351,12 +376,14 @@ internal static class MobileTouchInput
     {
         cancelled = !Main.hasFocus;
         if (cancelled) { id = -1; return false; }
+        TouchCollection touches = GetState();
+        if (id < 0 && touches.Count == 0 && InputDeviceHud.ReadPanelPointer(ref position, out bool panelDown))
+            return panelDown && (acceptsPress == null || acceptsPress(position));
         if (MobileTrackpad.Enabled && !MobileMenuSystem.UsesDirectEditorTouch && !MobileTitleEditor.Active) {
             id = -1;
             suppressMouseUntilRelease = false;
             return MobileTrackpad.ReadPointer(ref position);
         }
-        TouchCollection touches = GetState();
         if (HasRawContacts) suppressMouseUntilRelease = true;
         bool captured = id >= 0;
         if (!captured) foreach (var touch in touches) {

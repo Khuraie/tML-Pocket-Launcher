@@ -12,14 +12,17 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import kotlin.math.roundToInt
 import org.json.JSONObject
@@ -98,6 +101,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
     val savedEffects = ui.state.optJSONObject("engineEffects")
         ?: EngineEffectsConfig.preset(recommendedTier).put("tier", recommendedTier)
 
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var customizeOpen by rememberSaveable { mutableStateOf(false) }
     var dragDust by remember { mutableStateOf<Int?>(null) }
     var pendingDust by remember { mutableStateOf<Int?>(null) }
@@ -188,10 +192,19 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
     SettingsPanel {
         Row(
             Modifier.fillMaxWidth().padding(end = 18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SettingsHeading(ui.t("游戏特效与流畅度"))
+            Row(
+                Modifier.weight(1f)
+                    .clickable(role = Role.Button, onClickLabel = ui.t(if (expanded) "收起详情" else "展开详情")) { expanded = !expanded }
+                    .heightIn(min = 48.dp).padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(painterResource(R.drawable.launcher_chevron), null,
+                    Modifier.size(16.dp).rotate(if (expanded) 90f else 0f), tint = colors.onSurfaceVariant)
+                Text(ui.t("游戏特效与流畅度"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -208,6 +221,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                 )
             }
         }
+        if (!expanded) return@SettingsPanel
         Column(
             Modifier
                 .fillMaxWidth()

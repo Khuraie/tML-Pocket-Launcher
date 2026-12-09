@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import android.view.WindowManager
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -80,7 +81,7 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                 val inputMode = LocalInputModeManager.current
                 val keyboard = LocalSoftwareKeyboardController.current
                 val windowInfo = LocalWindowInfo.current
-                val liquid = preferences.optString("themeStyle", "liquid") == "liquid"
+                val liquid = preferences.launcherThemeStyle == "liquid"
                 val radiusPx = with(LocalDensity.current) { 4.dp.roundToPx() }
                 val window = (view.parent as? DialogWindowProvider)?.window
                 DisposableEffect(window, liquid, radiusPx) {
@@ -129,7 +130,7 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                 }
                                 val radius = when (entry.kind) {
                                     LauncherPopupKind.Files, LauncherPopupKind.FullScreen -> 0.dp
-                                    else -> if (liquid) 28.dp else if (preferences.optString("themeStyle","liquid") == "tml") 6.dp else if (compact) 20.dp else 24.dp
+                                    else -> if (liquid) 28.dp else if (preferences.launcherThemeStyle == "tml") 6.dp else if (compact) 20.dp else 24.dp
                                 }
                                 val pivot = if (!sheet) TransformOrigin.Center else if (compact) TransformOrigin(.5f,1f) else TransformOrigin(1f,.5f)
                                 val shape = if (liquid && radius > 0.dp) GlassSquircleShape(radius)
@@ -229,7 +230,7 @@ private fun mix(from: PopupPose, to: PopupPose, t: Float): PopupPose {
 private fun popupMotion(visible: Boolean, right: Boolean, bottom: Boolean, finished: () -> Unit): State<PopupMotion> {
     val preferences = PopupPreferences.current
     val animated = preferences.optBoolean("motion",true) && LocalInputModeManager.current.inputMode != InputMode.Keyboard
-    val jelly = preferences.optString("themeStyle","liquid") == "liquid"
+    val jelly = preferences.launcherThemeStyle == "liquid"
     val initial = if (jelly) PopupPose(0f,.30f,if (right) .40f else .34f,1f,0f) else PopupPose(0f,.98f,.98f,1f,0f)
     val motion = remember { mutableStateOf(PopupMotion(if (animated) initial else PopupPose(), right,bottom,jelly)) }
     val complete by rememberUpdatedState(finished)
@@ -291,6 +292,8 @@ internal fun Modifier.blockPopupInput(blocked: Boolean): Modifier = if (!blocked
         awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
     }
 
+internal val LauncherSelectMenuGap = 5.dp
+
 @Composable
 internal fun LauncherSelectMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     var retained by remember { mutableStateOf(false) }
@@ -298,7 +301,7 @@ internal fun LauncherSelectMenu(expanded: Boolean, onDismissRequest: () -> Unit,
     SideEffect { if (expanded) retained = true }
     val motion = popupMotion(expanded, false, false) { retained = false }
     val density = LocalDensity.current
-    val margin = with(density) { 5.dp.roundToPx() }
+    val margin = with(density) { LauncherSelectMenuGap.roundToPx() }
     var above by remember { mutableStateOf(false) }
     val position = remember(margin) {
         object : PopupPositionProvider {

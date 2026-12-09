@@ -67,8 +67,11 @@ public partial class MobileMenuSystem : MobileSystem
 	private BindingCategory bindingCategory;
 	private int bindingPage;
 	private readonly List<string> selectedModKeys = new();
+	private readonly record struct BindingCell(int Row, int Column, string Key, string Heading);
+	private List<List<BindingCell>> modBindingPages;
+	private const int BindingRows = 8;
 	private int BindingColumns => bindingCategory == BindingCategory.Mod ? 2 : 3;
-	private int BindingsPerPage => BindingColumns * 8;
+	private int BindingsPerPage => BindingColumns * BindingRows;
 	private string selectedControlId;
 	private bool editorDragging, editorSizing, editorGestureChanged;
 	private Vector2 editorGestureStart, editorControlStartCenter;
@@ -153,7 +156,8 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileControlAction.Unbound, MobileControlAction.ZoomOut, MobileControlAction.SwitchLoadout,
 		MobileControlAction.ToggleGameControls, MobileControlAction.TogglePointerMode, MobileControlAction.PerformanceDisplay, MobileControlAction.ShowKeyboard,
 		MobileControlAction.PreviousHotbarSlot, MobileControlAction.NextHotbarSlot,
-		MobileControlAction.MouseMiddle, MobileControlAction.MouseLeftAndRight, MobileControlAction.Dash
+		MobileControlAction.MouseMiddle, MobileControlAction.MouseLeftAndRight, MobileControlAction.Dash,
+		MobileControlAction.KeyboardPanel, MobileControlAction.MousePanel
 	};
 	private bool draggingLeftStick, draggingRightStick;
 	private Vector2 dragStartPointer;
@@ -167,7 +171,6 @@ public partial class MobileMenuSystem : MobileSystem
 	private static bool CanChooseSettingsStyle => !string.IsNullOrEmpty(SettingsStylePath);
 	private static bool? preferOriginalSettings;
 	internal static bool PreferOriginalSettings => CanChooseSettingsStyle && (preferOriginalSettings ??= ReadSettingsStyle());
-	internal static int PauseButtonCount(int actionCount) => actionCount + (CanChooseSettingsStyle ? 1 : 0);
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
 
 	private static bool ReadSettingsStyle()
@@ -181,20 +184,6 @@ public partial class MobileMenuSystem : MobileSystem
 		}
 	}
 
-	private static void ToggleSettingsStyle()
-	{
-		bool original = !PreferOriginalSettings;
-		string pending = SettingsStylePath + ".tmp";
-		try {
-			System.IO.File.WriteAllText(pending, original ? "original" : "mobile");
-			System.IO.File.Move(pending, SettingsStylePath, overwrite: true);
-			preferOriginalSettings = original;
-		}
-		catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) {
-			MobileControlsSession.Logger.Error("Could not save settings style", ex);
-			Main.NewText(T("SettingsCouldNotBeSavedCheckFilePermissionsAndRetry"), Color.OrangeRed);
-		}
-	}
 	internal static bool EditingCustomControls {
 		get {
 			if (!Main.ingameOptionsWindow) return false;
@@ -590,7 +579,7 @@ public partial class MobileMenuSystem : MobileSystem
 		// Keep the track under the finger while a UI-size change is being dragged.
 		if (page != Page.Settings || slider == null)
 			layout = new MobileMenuLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, page != Page.Pause,
-				PauseButtonCount(pauseActions.Length), editorTools: page is Page.TouchEditor or Page.InterfaceEditor);
+				pauseActions.Length, editorTools: page is Page.TouchEditor or Page.InterfaceEditor);
 		sb.End();
 		Begin(sb);
 		try {
@@ -622,17 +611,6 @@ public partial class MobileMenuSystem : MobileSystem
 
 	private void DrawPause(SpriteBatch sb)
 	{
-		if (CanChooseSettingsStyle) {
-			Rectangle styleButton = layout.PauseButton(pauseActions.Length);
-			bool chinese = Terraria.Localization.Language.ActiveCulture == Terraria.Localization.GameCulture.FromCultureName(Terraria.Localization.GameCulture.CultureName.Chinese);
-			string label = PreferOriginalSettings
-				? (chinese ? "设置样式：原版" : "Settings style: Original")
-				: (chinese ? "设置样式：移动版" : "Settings style: Mobile");
-			MobileMenuFrame.DrawTexture(sb, MobileMenuFrame.MenuTexture("PauseButton"), styleButton,
-				styleButton.Contains(pointer.ToPoint()) ? new Color(230, 238, 255) : Color.White, layout.Scale, 12);
-			Label(sb, label, styleButton, .9f, true, display: true);
-			if (Hit(styleButton)) ToggleSettingsStyle();
-		}
 		foreach (MobilePauseAction action in pauseActions) {
 			int i = Array.IndexOf(pauseActions, action);
 			Rectangle r = layout.PauseButton(i);
@@ -658,7 +636,7 @@ public partial class MobileMenuSystem : MobileSystem
 					}
 					break;
 				case MobilePauseAction.Journey:
-					if (Save()) Main.LocalPlayer.ToggleCreativeMenu();
+					if (Save()) MobileInventorySystem.OpenJourney();
 					break;
 				case MobilePauseAction.Achievements: ShowFancy(IngameFancyUI.OpenAchievements); break;
 				case MobilePauseAction.Bestiary: ShowFancy(() => { IngameFancyUI.OpenUIState(Main.BestiaryUI); Main.BestiaryUI.OnOpenPage(); }); break;
@@ -926,7 +904,7 @@ public partial class MobileMenuSystem : MobileSystem
 	{
 		if (pauseEditorView) {
 			var editorLayout = layout;
-			layout = new MobileMenuLayout(width, height, false, PauseButtonCount(pauseActions.Length));
+			layout = new MobileMenuLayout(width, height, false, pauseActions.Length);
 			bool blocked = editorInputBlocked;
 			editorInputBlocked = true;
 			try {
@@ -1002,11 +980,11 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileHotbarLayout hotbar = MobileJoystickLayout.CreateHotbarLayout(config, width, height, true, interfaceEditor.Draft);
 		foreach (var button in controls.Buttons) {
 			if (button.Id == null && button.Action is MobileControlAction.Inventory or MobileControlAction.Settings) continue;
-			DrawControlOverlap(sb, MobileControlAvoidance.Bounds(button), panels, button);
+			DrawControlOverlap(sb, MobileControlGeometry.Bounds(button), panels, button);
 		}
 		foreach (var stick in controls.Sticks) {
 			if (stick.Radius <= 0f || stick.Role == MobileJoystickRole.Grapple) continue;
-			DrawControlOverlap(sb, MobileControlAvoidance.Bounds(stick.Center, new Vector2(stick.Radius)), panels, stick: stick);
+			DrawControlOverlap(sb, MobileControlGeometry.Bounds(stick.Center, new Vector2(stick.Radius)), panels, stick: stick);
 		}
 		for (int i = 0; i < MobileHotbarLayout.SlotCount; i++)
 			DrawControlOverlap(sb, hotbar.GetSlot(i), panels);
@@ -1024,8 +1002,8 @@ public partial class MobileMenuSystem : MobileSystem
 		foreach (var panel in panels) {
 			Rectangle overlap = Rectangle.Intersect(bounds, panel.Bounds);
 			if (overlap.Width <= 0 || overlap.Height <= 0) continue;
-			if (button.HasValue && !MobileControlAvoidance.Overlaps(button.Value, panel.Bounds)) continue;
-			if (stick.HasValue && !MobileControlAvoidance.CircleOverlaps(stick.Value.Center, stick.Value.Radius, panel.Bounds)) continue;
+			if (button.HasValue && !MobileControlGeometry.Overlaps(button.Value, panel.Bounds)) continue;
+			if (stick.HasValue && !MobileControlGeometry.CircleOverlaps(stick.Value.Center, stick.Value.Radius, panel.Bounds)) continue;
 			sb.Draw(pixel, overlap, new Color(255, 111, 88) * .60f);
 		}
 	}
@@ -1738,16 +1716,8 @@ public partial class MobileMenuSystem : MobileSystem
 			nameHeight += 48;
 		}
 		bool showInInventory = MobileJoystickInput.InventoryVisibilitySetting(control);
-		int inventoryY = 58 + nameHeight;
-		bool show = DrawCustomToggleRow(sb, panel, inventoryY, "ShowInInventory", "BackpackIcon", showInInventory, withReset: true);
-		var reset = PropertyAt(panel, 211, inventoryY + 4, 78, 34);
-		DrawEditorSurface(sb, reset, control.ShowInInventory == null);
-		Label(sb, T("Defaults"), reset, .6f, true);
-		if (Hit(reset) && control.ShowInInventory.HasValue) {
-			control.ShowInInventory = null;
-			RecordCustomEdit();
-		}
-		else if (show != showInInventory) {
+		bool show = DrawCustomToggleRow(sb, panel, 58 + nameHeight, "ShowInInventory", "BackpackIcon", showInInventory);
+		if (show != showInInventory) {
 			control.ShowInInventory = show;
 			RecordCustomEdit();
 		}
@@ -1854,12 +1824,12 @@ public partial class MobileMenuSystem : MobileSystem
 		return null;
 	}
 
-	private bool DrawCustomToggleRow(SpriteBatch sb, Rectangle panel, int y, string label, string glyph, bool enabled, bool withReset = false)
+	private bool DrawCustomToggleRow(SpriteBatch sb, Rectangle panel, int y, string label, string glyph, bool enabled)
 	{
 		Rectangle row = PropertyAt(panel, 10, y, 420, 42);
 		DrawEditorSurface(sb, row, true);
 		NativeControlTheme.Glyph(sb, glyph, new Vector2(row.X + 24 * layout.Scale, row.Center.Y), 28 * layout.Scale, Color.White);
-		Label(sb, T(label), PropertyAt(panel, 54, y, withReset ? 152 : 220, 42), .68f);
+		Label(sb, T(label), PropertyAt(panel, 54, y, 220, 42), .68f);
 		MobileMenuFrame.ToggleBounds(row, layout.Scale, out Rectangle off, out Rectangle on);
 		MobileMenuFrame.Draw(sb, Texture("EditorButton"), new Rectangle(off.X, off.Y, off.Width + on.Width, off.Height), Color.White, layout.Scale, 8);
 		MobileMenuFrame.Draw(sb, Texture(enabled ? "ToggleOn" : "ToggleOff"), enabled ? on : off, Color.White, layout.Scale, 8);
@@ -2134,9 +2104,40 @@ public partial class MobileMenuSystem : MobileSystem
 		});
 	}
 
+	private static List<List<BindingCell>> GroupBindingPages(IEnumerable<string> keys, Func<string, string> displayName)
+	{
+		var pages = new List<List<BindingCell>> { new() };
+		int row = 0;
+		var groups = keys.Where(key => !string.IsNullOrEmpty(key)).Distinct(StringComparer.Ordinal)
+			.OrderBy(key => key, StringComparer.Ordinal).GroupBy(key => key.Split('/', 2)[0], StringComparer.Ordinal);
+		foreach (var group in groups) {
+			string heading = displayName(group.Key);
+			using var entries = group.GetEnumerator();
+			bool hasKey = entries.MoveNext();
+			while (hasKey) {
+				// Keep the heading and its first row together, including on continuation pages.
+				if (BindingRows - row < 2) { pages.Add(new()); row = 0; }
+				var page = pages[^1];
+				page.Add(new(row++, 0, null, heading));
+				while (hasKey && row < BindingRows) {
+					for (int column = 0; column < 2 && hasKey; column++) {
+						page.Add(new(row, column, entries.Current, null));
+						hasKey = entries.MoveNext();
+					}
+					row++;
+				}
+			}
+		}
+		return pages;
+	}
+
+	private List<List<BindingCell>> ModBindingPages => modBindingPages ??= GroupBindingPages(
+		MobileModKeybinds.Registered.Concat(selectedModKeys), name => ModLoader.TryGetMod(name, out var mod) ? ModDisplayName(mod) : name);
+
 	private void OpenBindingPicker(int radialSlot)
 	{
 		selectedRadialSlot = radialSlot;
+		modBindingPages = null;
 		bindingCategory = BindingCategory.Basic;
 		bindingPage = 0;
 		selectedModKeys.Clear();
@@ -2151,7 +2152,7 @@ public partial class MobileMenuSystem : MobileSystem
 				bindingCategory = BindingCategory.Mod;
 				if (!string.IsNullOrEmpty(key)) selectedModKeys.Add(key);
 				if (selected.AdditionalKeys(radialSlot) is { } additional) selectedModKeys.AddRange(additional);
-				bindingPage = Math.Max(0, Array.IndexOf(MobileModKeybinds.Registered, key)) / BindingsPerPage;
+				bindingPage = Math.Max(0, ModBindingPages.FindIndex(page => page.Any(cell => cell.Key != null && cell.Key == key)));
 			}
 			else bindingPage = Math.Max(0, Array.IndexOf(BindingActions, action)) / BindingsPerPage;
 		}
@@ -2223,13 +2224,10 @@ public partial class MobileMenuSystem : MobileSystem
 		DrawBindingCategory(sb, panel, BindingCategory.Basic, "BasicActions");
 		DrawBindingCategory(sb, panel, BindingCategory.Mod, "ModKeybinds");
 		DrawBindingCategory(sb, panel, BindingCategory.Keyboard, "FullKeyboard");
-		string[] keys = bindingCategory switch {
-			BindingCategory.Mod => MobileModKeybinds.Registered.Concat(selectedModKeys).Distinct(StringComparer.Ordinal).ToArray(),
-			BindingCategory.Keyboard => MobileKeyboardBindings.Names,
-			_ => Array.Empty<string>()
-		};
+		var modPages = bindingCategory == BindingCategory.Mod ? ModBindingPages : null;
+		string[] keys = bindingCategory == BindingCategory.Keyboard ? MobileKeyboardBindings.Names : Array.Empty<string>();
 		int total = bindingCategory == BindingCategory.Basic ? BindingActions.Length : keys.Length;
-		int pages = Math.Max(1, (total + BindingsPerPage - 1) / BindingsPerPage);
+		int pages = modPages?.Count ?? Math.Max(1, (total + BindingsPerPage - 1) / BindingsPerPage);
 		if (released && !consumed && pages > 1 && panel.Contains(clickPressPosition.ToPoint())) {
 			Vector2 swipe = clickReleasePosition - clickPressPosition;
 			if (Math.Abs(swipe.Y) > 32 * layout.Scale && Math.Abs(swipe.Y) > Math.Abs(swipe.X)) {
@@ -2240,7 +2238,8 @@ public partial class MobileMenuSystem : MobileSystem
 		bindingPage = Math.Clamp(bindingPage, 0, pages - 1);
 		const int gridWidth = 566, columnGap = 7;
 		int offset = bindingPage * BindingsPerPage;
-		int count = Math.Min(BindingsPerPage, total - offset);
+		var cells = modPages?[bindingPage];
+		int count = cells?.Count ?? Math.Min(BindingsPerPage, total - offset);
 		if (bindingCategory == BindingCategory.Mod && count == 0) Label(sb, T("NoModKeybindsAreLoaded"), PropertyAt(panel, 10, 110, 570, 60), .75f, true);
 		MobileCustomControl selected = SelectedCustomControl();
 		if (selected == null) return;
@@ -2248,15 +2247,19 @@ public partial class MobileMenuSystem : MobileSystem
 		int columns = BindingColumns;
 		float columnStep = (gridWidth + columnGap) / (float)columns;
 		for (int i = 0; i < count; i++) {
-			int column = i % columns;
-			int row = i / columns;
+			int row = cells?[i].Row ?? i / columns;
+			int column = cells?[i].Column ?? i % columns;
+			if (cells?[i].Heading is string heading) {
+				Label(sb, heading, PropertyAt(panel, 8, 83 + row * 40, gridWidth, 36), .73f, true, Color.Gold);
+				continue;
+			}
 			Rectangle option = PropertyAt(panel, 8 + column * columnStep, 83 + row * 40, columnStep - columnGap, 36);
 			MobileControlAction action = bindingCategory switch {
 				BindingCategory.Mod => MobileControlAction.ModKeybind,
 				BindingCategory.Keyboard => MobileControlAction.KeyboardKey,
 				_ => BindingActions[offset + i]
 			};
-			string key = bindingCategory == BindingCategory.Basic ? string.Empty : keys[offset + i];
+			string key = cells?[i].Key ?? (bindingCategory == BindingCategory.Keyboard ? keys[offset + i] : string.Empty);
 			bool active = action == MobileControlAction.ModKeybind ? selectedModKeys.Contains(key) : selectedAction == action && key == selectedKey;
 			string material = action is MobileControlAction.Grapple or MobileControlAction.QuickMount ? "EditorActionGreen"
 				: action == MobileControlAction.Unbound ? "EditorActionUnbound"
@@ -2270,7 +2273,7 @@ public partial class MobileMenuSystem : MobileSystem
 					int size = Math.Max(17, (int)(27 * layout.Scale));
 					sb.Draw(icon, new Rectangle(option.X + (int)(7 * layout.Scale), option.Center.Y - size / 2, size, size), Color.White);
 				}
-				Label(sb, action == MobileControlAction.ModKeybind ? MobileModKeybinds.Label(key) : ActionLabel(action),
+				Label(sb, action == MobileControlAction.ModKeybind ? MobileModKeybinds.FunctionName(key) : ActionLabel(action),
 					new Rectangle(option.X + (int)(38 * layout.Scale), option.Y, option.Width - (int)(48 * layout.Scale), option.Height), .64f, right: true);
 			}
 			if (Hit(option)) {
@@ -2377,6 +2380,8 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileControlAction.TogglePointerMode => T("TogglePointerMode"),
 		MobileControlAction.PerformanceDisplay => T("PerformanceDisplay"),
 		MobileControlAction.ShowKeyboard => T("ShowKeyboard"),
+		MobileControlAction.KeyboardPanel => T("KeyboardPanel"),
+		MobileControlAction.MousePanel => T("MousePanel"),
 		MobileControlAction.MouseMiddle => T("MouseMiddleClick"),
 		MobileControlAction.MouseLeftAndRight => T("MouseLeftAndRightClick"),
 		MobileControlAction.Dash => T("Dash"),
@@ -2825,9 +2830,10 @@ public partial class MobileMenuSystem : MobileSystem
 		Label(sb, item.Label, new Rectangle(panel.X+8,panel.Y+4,panel.Width-16,(int)(46*layout.Scale)), .8f,true);
 		for (int i = 0; i < item.Choices.Length; i++) {
 			Rectangle r = new(panel.X+(int)(10*layout.Scale),panel.Y+(int)((50+i*rowStep)*layout.Scale),panel.Width-(int)(20*layout.Scale),(int)((rowStep-6)*layout.Scale));
-			Nine(sb, (int)item.Read() == i ? "CreationOptionSelected" : "CreationOption", r, Color.White, 8);
+			bool enabled = item.ChoiceEnabled?.Invoke(i) ?? true;
+			Nine(sb, (int)item.Read() == i ? "CreationOptionSelected" : "CreationOption", r, enabled ? Color.White : Color.Gray, 8);
 			Label(sb, item.Choices[i], r, .8f, true);
-			if (Hit(r)) { Change(item,i); dropdown=null; break; }
+			if (enabled && Hit(r)) { Change(item,i); dropdown=null; break; }
 		}
 		if (!consumed && released && !panel.Contains(pointer.ToPoint())) { dropdown = null; consumed = true; }
 	}

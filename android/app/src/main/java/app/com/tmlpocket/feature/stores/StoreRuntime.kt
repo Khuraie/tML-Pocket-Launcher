@@ -87,6 +87,9 @@ internal object StoreRuntime {
         progress: (String, Int) -> Unit = { _, _ -> },
     ): Any {
         val endpoint = ensureStarted(context.applicationContext)
+        val transferId = if (method in setOf("steam.download", "gog.download", "workshop.download", "gog.import"))
+            UUID.randomUUID().toString() else null
+        if (cancelled()) throw java.io.InterruptedIOException("操作已取消")
         LocalSocket().use { socket ->
             socket.connect(endpoint)
             val output = socket.outputStream.bufferedWriter(Charsets.UTF_8)
@@ -94,6 +97,7 @@ internal object StoreRuntime {
                 JSONObject()
                     .put("secret", secret)
                     .put("method", method)
+                    .put("transferId", transferId)
                     .put("params", params)
                     .toString()
             )
@@ -114,9 +118,8 @@ internal object StoreRuntime {
             var cancelSent = false
             while (SystemClock.elapsedRealtime() < deadline) {
                 if (cancelled() && !cancelSent) {
-                    if (method == "steam.verify") throw java.io.InterruptedIOException("启动已取消")
-                    cancelSent = true
-                    request(context, "cancel")
+                    if (transferId == null) throw java.io.InterruptedIOException("操作已取消")
+                    cancelSent = request(context, "cancel", JSONObject().put("transferId", transferId)) == true
                 }
                 if (Os.poll(poll, 1000) == 0) continue
                 val count = input.read(buffer)

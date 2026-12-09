@@ -285,9 +285,10 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 		Label(item.Label, new Rectangle(panel.X + 8, panel.Y + 4, panel.Width - 16, (int)(46 * layout.Scale)), .8f);
 		for (int i = 0; i < item.Choices.Length; i++) {
 			Rectangle r = new(panel.X + (int)(10 * layout.Scale), panel.Y + (int)((50 + i * rowStep) * layout.Scale), panel.Width - (int)(20 * layout.Scale), (int)((rowStep - 6) * layout.Scale));
-			Nine((int)item.Read() == i ? "CreationOptionSelected" : "CreationOption", r, Color.White, 8);
+			bool enabled = item.ChoiceEnabled?.Invoke(i) ?? true;
+			Nine((int)item.Read() == i ? "CreationOptionSelected" : "CreationOption", r, enabled ? Color.White : Color.Gray, 8);
 			Label(item.Choices[i], r, .8f);
-			if (Hit(r)) { Change(item, i); dropdown = null; break; }
+			if (enabled && Hit(r)) { Change(item, i); dropdown = null; break; }
 		}
 		if (dropdown != null && !consumed && released && !panel.Contains(pointer.ToPoint())) { dropdown = null; consumed = true; }
 	}

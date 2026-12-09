@@ -14,17 +14,22 @@ internal static class MobilePerformanceHud
 	[DllImport("main", EntryPoint = "tml_pocket_bridge_recent_process_pss_kib")]
 	private static extern int RecentProcessPssKiB();
 
-	private static int mode;
+	private enum Style { Off, Circle, Strip }
+	private static Style style;
+	private static readonly Color Accent = new(92, 196, 255);
+	private static readonly Color Surface = new Color(14, 22, 33) * .92f;
+	private static readonly string[] labels = { "FPS", "ms", "1% LOW", "RAM · MiB", "P95 · ms", "MAX · ms", "GC · MiB", "RES" };
+	private static readonly string[] values = new string[labels.Length];
+	private static readonly Vector2[] valueSizes = new Vector2[labels.Length], labelSizes = new Vector2[labels.Length];
 	private static long nextRefresh;
-	private static string[] lines = Array.Empty<string>();
-	private static float cachedLineWidth;
-	private static DynamicSpriteFont cachedLineFont;
+	private static DynamicSpriteFont measuredFont;
+	private static int sampledDetail = -1;
 	internal static readonly PerformanceHudDrag Drag = new();
 	private static ulong lastDraw;
 	private static bool hasBounds;
 	private static Rectangle measuredDefault;
 	private static Point measuredViewport;
-	private static bool ShowInWorld => Visible && !Main.gameMenu && Main.hasFocus
+	private static bool ShowInWorld => Visible && !Main.gameMenu && !Main.hideUI && Main.hasFocus
 		&& (!Main.ingameOptionsWindow || MobileMenuSystem.DrawingEditorHud) && !Main.inFancyUI && !Main.playerInventory && !Main.mapFullscreen
 		&& !Main.drawingPlayerChat && !MobileChatSystem.IsOpen && !Main.editSign && !Main.editChest
 		&& Main.LocalPlayer.talkNPC < 0 && MobileJoystickConfig.Instance?.EnableMobileControls == true;
@@ -34,9 +39,8 @@ internal static class MobilePerformanceHud
 	{
 		if (hasBounds && measuredViewport == new Point(width, height)) return measuredDefault;
 		float scale = Math.Min(width / 1280f, height / 576f);
-		int panelWidth = Math.Max(1, (int)MathF.Round(230 * scale));
-		return new Rectangle((width - panelWidth) / 2, (int)MathF.Round(8 * scale),
-			panelWidth, Math.Max(1, (int)MathF.Round(36 * scale)));
+		int size = Math.Max(1, (int)MathF.Round(64 * scale));
+		return new Rectangle((width - size) / 2, (int)MathF.Round(8 * scale), size, size);
 	}
 
 	internal static void ClearBounds()
@@ -45,12 +49,13 @@ internal static class MobilePerformanceHud
 		Drag.End();
 	}
 
-	internal static bool Visible => mode > 0;
+	internal static bool Visible => style != Style.Off;
 
 	internal static void Cycle()
 	{
-		mode = (mode + 1) % 4;
+		style = style switch { Style.Off => Style.Circle, Style.Circle => Style.Strip, _ => Style.Off };
 		ClearBounds();
+		Drag.ResetAnchor();
 		nextRefresh = 0;
 	}
 
@@ -60,89 +65,120 @@ internal static class MobilePerformanceHud
 			ClearBounds();
 			return;
 		}
-		long now = Environment.TickCount64;
+
+		int w = PlayerInput.RealScreenWidth, h = PlayerInput.RealScreenHeight;
+		var layout = new MobileInventoryLayout(w, h);
+		var safe = layout.SafeViewport;
+		if (safe.Width <= 0 || safe.Height <= 0) { ClearBounds(); return; }
+		var config = MobileJoystickConfig.Instance;
+		int detail = Math.Clamp(config.PerformanceHudDetail, 0, 2);
 		var font = FontAssets.MouseText.Value;
-		bool refreshed = false;
-		if (now >= nextRefresh) {
-			Refresh();
+		long now = Environment.TickCount64;
+		if (now >= nextRefresh || detail != sampledDetail || measuredFont != font) {
+			Refresh(font, detail);
+			sampledDetail = detail;
+			measuredFont = font;
 			nextRefresh = now + 250;
-			refreshed = true;
-		}
-		if (refreshed || !ReferenceEquals(cachedLineFont, font)) {
-			float measured = 0f;
-			foreach (string line in lines) measured = Math.Max(measured, font.MeasureString(line).X);
-			cachedLineWidth = measured;
-			cachedLineFont = font;
 		}
 
-		int screenWidth = PlayerInput.RealScreenWidth, screenHeight = PlayerInput.RealScreenHeight;
-		var safe = new MobileInventoryLayout(screenWidth, screenHeight).SafeViewport;
-		float scale = MathHelper.Clamp(screenHeight / 720f, .75f, 1.5f);
-		float width = cachedLineWidth;
-		int basePadding = (int)(10 * scale);
-		int baseWidth = (int)Math.Ceiling(width * scale) + basePadding * 2;
-		int baseHeight = (int)(font.LineSpacing * scale) * lines.Length + basePadding * 2;
-		measuredDefault = new Rectangle((screenWidth - baseWidth) / 2, basePadding, baseWidth, baseHeight);
-		measuredViewport = new Point(screenWidth, screenHeight);
-		var entry = (MobileMenuSystem.InterfaceLayoutDraft ?? MobileJoystickConfig.Instance?.InterfaceLayout)?.Get(MobileInterfaceRegion.PerformanceHud);
+		bool circle = style == Style.Circle;
+		int count = detail switch { 0 => 1, 1 => 4, _ => labels.Length };
+		int height = circle ? 66 + 16 * detail : 45;
+		int width = circle ? height : 72 * count + (detail == 2 ? 26 : 0);
+		var entry = (MobileMenuSystem.InterfaceLayoutDraft ?? config.InterfaceLayout)?.Get(MobileInterfaceRegion.PerformanceHud);
 		bool edited = entry != null && float.IsFinite(entry.CenterX) && float.IsFinite(entry.CenterY);
-		// Fit the actual translated lines for this mode, including padding.
-		scale *= edited ? entry.Scale : 1f;
-		scale = Math.Min(scale, Math.Min(safe.Width / (width + 20f), safe.Height / (font.LineSpacing * lines.Length + 20f)));
-		int padding = (int)(10 * scale);
-		int lineHeight = (int)(font.LineSpacing * scale);
-		int panelWidth = (int)Math.Ceiling(width * scale) + padding * 2;
-		int panelHeight = lineHeight * lines.Length + padding * 2;
-		int x = edited ? (int)MathF.Round(entry.CenterX * screenWidth - panelWidth / 2f) : (screenWidth - panelWidth) / 2;
-		int y = edited ? (int)MathF.Round(entry.CenterY * screenHeight - panelHeight / 2f) : padding;
-		Rectangle bounds = Drag.Place(new Rectangle(x, y, panelWidth, panelHeight), screenWidth, screenHeight, safe,
-			edited ? new Vector3(entry.CenterX, entry.CenterY, entry.Scale) : null);
+		float scale = MathHelper.Clamp(h / 720f, .75f, 1.5f);
+		Rectangle SizeAt(float factor) {
+			factor = Math.Min(factor, Math.Min((float)safe.Width / width, (float)safe.Height / height));
+			return new Rectangle(0, 0, Math.Clamp((int)MathF.Round(width * factor), 1, safe.Width),
+				Math.Clamp((int)MathF.Round(height * factor), 1, safe.Height));
+		}
+		measuredDefault = SizeAt(scale);
+		measuredDefault.X = safe.Center.X - measuredDefault.Width / 2;
+		measuredDefault.Y = safe.Top + (int)(4 * scale);
+		measuredViewport = new Point(w, h);
+		var desired = SizeAt(scale * (edited ? entry.Scale : 1f));
+		desired.X = edited ? (int)(entry.CenterX * w) - desired.Width / 2 : safe.Center.X - desired.Width / 2;
+		desired.Y = edited ? (int)(entry.CenterY * h) - desired.Height / 2 : measuredDefault.Y;
+		var bounds = Drag.Place(desired, w, h, safe, edited ? new Vector3(entry.CenterX, entry.CenterY, entry.Scale) : null);
+		Drag.SetDisplayedBounds(bounds, circle);
 		if (!edited) measuredDefault = bounds;
 		MobileMenuSystem.RecordHudRegion(MobileInterfaceRegion.PerformanceHud, bounds);
 		lastDraw = Main.GameUpdateCount;
 		hasBounds = true;
-		Texture2D pixel = TextureAssets.MagicPixel.Value;
-		if (!MobileInterfaceSkin.DrawPanel(batch, bounds, Color.White)) {
-			batch.Draw(pixel, bounds, new Color(17, 24, 44) * .9f);
-			batch.Draw(pixel, new Rectangle(bounds.X, bounds.Y, bounds.Width, Math.Max(1, padding / 5)), new Color(109, 188, 200));
-		}
-		Vector2 position = new(bounds.X + padding, bounds.Y + padding);
-		Vector2 shadowOffset = new(1.5f * scale, 1.5f * scale);
-		Color shadowColor = new(0, 0, 0, 200);
-		foreach (string line in lines) {
-			batch.DrawString(font, line, position + shadowOffset, shadowColor, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
-			batch.DrawString(font, line, position, Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
-			position.Y += lineHeight;
+
+		if (circle) DrawCircle(batch, font, bounds, detail);
+		else DrawStrip(batch, font, bounds, count);
+	}
+
+	private static void CenterText(SpriteBatch batch, DynamicSpriteFont font, string text, Vector2 size,
+		float x, float y, float maxWidth, float maxHeight, Color color)
+	{
+		float scale = Math.Min(maxWidth / Math.Max(1, size.X), maxHeight / Math.Max(1, size.Y));
+		batch.DrawString(font, text, new Vector2(x, y), color, 0, size * .5f, scale, SpriteEffects.None, 0);
+	}
+
+	private static readonly string[] circleExtras = new string[2];
+	private static readonly Vector2[] extraSizes = new Vector2[2];
+
+	private static void DrawCircle(SpriteBatch batch, DynamicSpriteFont font, Rectangle box, int detail)
+	{
+		Vector2 center = box.Center.ToVector2();
+		float d = box.Width;
+		NativeControlTheme.DrawMask(batch, "Disc", center, d, Accent);
+		NativeControlTheme.DrawMask(batch, "Disc", center, d * .94f, new Color(16, 26, 39));
+		float row = detail switch { 0 => .49f, 1 => .39f, _ => .33f };
+		CenterText(batch, font, values[0], valueSizes[0], center.X, box.Y + d * row, d * .75f, d * .39f, Color.White);
+		CenterText(batch, font, labels[0], labelSizes[0], center.X, box.Y + d * (row + .21f), d * .55f, d * .16f, Accent);
+		for (int i = 0; i < detail; i++)
+			CenterText(batch, font, circleExtras[i], extraSizes[i], center.X, box.Y + d * (row + .38f + .13f * i),
+				d * (i == 0 ? .8f : .66f), d * .15f, Color.White);
+	}
+
+	private static void DrawStrip(SpriteBatch batch, DynamicSpriteFont font, Rectangle box, int count)
+	{
+		var pixel = TextureAssets.MagicPixel.Value;
+		batch.Draw(pixel, box, Surface);
+		batch.Draw(pixel, new Rectangle(box.X, box.Y, box.Width, Math.Max(1, box.Height / 22)), Accent);
+		float unit = box.Width / (count == labels.Length ? count + 26f / 72 : count);
+		for (int i = 0; i < count; i++) {
+			float x = box.Left + unit * i;
+			float cell = i + 1 == count ? box.Right - x : unit;
+			if (i > 0) batch.Draw(pixel, new Rectangle((int)x, box.Y + box.Height / 5, 1, box.Height * 3 / 5), Color.White * .25f);
+			CenterText(batch, font, labels[i], labelSizes[i], x + cell / 2, box.Y + box.Height * .31f,
+				cell * .9f, box.Height * .32f, Accent);
+			CenterText(batch, font, values[i], valueSizes[i], x + cell / 2, box.Y + box.Height * .7f,
+				cell * .92f, box.Height * .48f, Color.White);
 		}
 	}
 
-	private static void Refresh()
+	private static void Refresh(DynamicSpriteFont font, int detail)
 	{
 		var read = AppContext.GetData("MobileLauncher.FrameStatistics")
 			as Func<(double Fps, double MeanMs, double LowFps, double P95Ms, double WorstMs)>;
 		var sample = read?.Invoke() ?? default;
-		string fps = sample.Fps > 0 ? $"{sample.Fps:F0}" : "—";
-		string T(string key) => MobileSettingsCatalog.Text(key);
-		string FrameTime(double milliseconds) => sample.Fps > 0 ? $"{milliseconds:F1} ms" : "—";
-		int pssKiB = RecentProcessPssKiB();
-		string ram = pssKiB > 0 ? $"{(pssKiB + 512L) / 1024} MiB" : "—";
-		string summary = $"{fps} FPS    RAM {ram}";
-		if (mode == 1) {
-			lines = new[] { summary };
-			return;
+		string Time(double ms) => sample.Fps > 0 ? ms.ToString("F1") : "—";
+		values[0] = sample.Fps > 0 ? sample.Fps.ToString("F0") : "—";
+		values[1] = Time(sample.MeanMs);
+		values[2] = sample.LowFps > 0 ? sample.LowFps.ToString("F0") : "—";
+		if ((detail > 0 && style == Style.Strip) || detail == 2) {
+			int pss = RecentProcessPssKiB();
+			values[3] = pss > 0 ? ((pss + 512L) / 1024).ToString() : "—";
 		}
-		string timing = $"{T("PerformanceMean")} {FrameTime(sample.MeanMs)}    1% Low {(sample.LowFps > 0 ? sample.LowFps.ToString("F0") + " FPS" : "—")}";
-		if (mode == 2) {
-			lines = new[] { summary, timing };
-			return;
+		if (detail == 2 && style == Style.Strip) {
+			values[4] = Time(sample.P95Ms);
+			values[5] = Time(sample.WorstMs);
+			values[6] = (GC.GetGCMemoryInfo().TotalCommittedBytes / (1024L * 1024)).ToString();
+			values[7] = $"{PlayerInput.RealScreenWidth}×{PlayerInput.RealScreenHeight}";
 		}
-		double heapMiB = GC.GetGCMemoryInfo().TotalCommittedBytes / (1024d * 1024d);
-		lines = new[] {
-			summary,
-			timing,
-			$"P95 {FrameTime(sample.P95Ms)}    {T("PerformanceWorst")} {FrameTime(sample.WorstMs)}",
-			$"{T("PerformanceResolution")} {PlayerInput.RealScreenWidth} × {PlayerInput.RealScreenHeight}",
-			$"{T("PerformanceManagedMemory")} {heapMiB:F0} MiB",
-		};
+		if (style == Style.Circle) {
+			circleExtras[0] = $"{values[1]} ms";
+			circleExtras[1] = $"{values[3]} MiB";
+			for (int i = 0; i < detail; i++) extraSizes[i] = font.MeasureString(circleExtras[i]);
+		}
+		for (int i = 0; i < labels.Length; i++) {
+			if (values[i] != null) valueSizes[i] = font.MeasureString(values[i]);
+			if (measuredFont != font) labelSizes[i] = font.MeasureString(labels[i]);
+		}
 	}
 }

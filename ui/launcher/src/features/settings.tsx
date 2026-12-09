@@ -113,7 +113,7 @@ const searchableSettings: SearchableSetting[] = [
   { tab: 'runtime', title: '启动参数', description: '高级命令行启动参数', keywords: 'launch args arguments' },
   { tab: 'rendering', title: '渲染模式', description: 'OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件', keywords: 'renderer vulkan opengl gles mobileglues plugin' },
   { tab: 'rendering', title: '节省纹理内存（实验）', description: 'ASTC 纹理压缩以减少显存和内存占用', keywords: 'astc texture compression memory', nativeOnly: true },
-  { tab: 'rendering', title: '内部渲染分辨率', description: '独立调节渲染分辨率（原始、2400×1080、75%、60%、自定义）', keywords: 'resolution 1080p scale custom' },
+  { tab: 'rendering', title: '内部渲染分辨率', description: '独立调节渲染分辨率（原始、2400×1080、1600×720、75%、60%、自定义）', keywords: 'resolution 1600x720 720p 1080p scale custom' },
   { tab: 'rendering', title: '解锁高刷新率', description: '请求屏幕支持的最高刷新率', keywords: 'refresh rate 90hz 120hz 120fps', nativeOnly: true },
   { tab: 'rendering', title: '游戏帧率上限', description: '按实例保存，重启游戏后生效。', keywords: 'fps cap frame rate 60 120 unlimited', nativeOnly: true },
   { tab: 'rendering', title: '纹理备份存到磁盘（实验）', description: '将纹理备份写入磁盘缓存以节省常驻内存', keywords: 'texture originals disk cache', nativeOnly: true },

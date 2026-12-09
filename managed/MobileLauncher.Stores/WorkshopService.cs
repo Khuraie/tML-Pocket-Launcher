@@ -201,19 +201,32 @@ internal static class WorkshopService
         SteamClient client,
         uint appId,
         ulong publishedFileId,
-        string root,
+        string directory,
         Action<string, int> progress,
         CancellationToken ct)
     {
-        var directory = Path.Combine(Path.GetFullPath(root), "workshop-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        var file = Path.Combine(directory, "content.bin");
+        using var lease = new FileStream(Path.Combine(directory, "active.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        var payload = Path.Combine(directory, "payload");
+        var identity = Path.Combine(directory, "revision");
+        var file = Path.Combine(payload, "content.bin");
         try
         {
             progress("正在读取工坊项目详情…", -1);
             var detail = await GetDetailsAsync(client, appId, publishedFileId, ct);
+            var resource = string.IsNullOrWhiteSpace(detail.file_url) ? "manifest" : new Uri(detail.file_url).GetLeftPart(UriPartial.Path);
+            var revision = $"{appId}/{publishedFileId}/{detail.hcontent_file}/{detail.time_updated}/{detail.file_size}/{resource}";
+            if (!File.Exists(identity) || File.ReadAllText(identity) != revision)
+            {
+                if (Directory.Exists(payload)) Directory.Delete(payload, true);
+                File.WriteAllText(identity, revision);
+            }
+            Directory.CreateDirectory(payload);
+            var complete = Path.Combine(payload, "complete");
             long transferred;
-            if (!string.IsNullOrWhiteSpace(detail.file_url))
+            if (File.Exists(file) && File.Exists(complete) && long.TryParse(File.ReadAllText(complete), out var size) && size > 0)
+                transferred = size;
+            else if (!string.IsNullOrWhiteSpace(detail.file_url))
             {
                 progress("正在下载工坊文件…", -1);
                 if (detail.file_size > (ulong)MaximumFileSize)
@@ -227,6 +240,7 @@ internal static class WorkshopService
             }
             else
                 throw new IOException("Steam 工坊项目没有可下载的内容文件");
+            File.WriteAllText(complete, transferred.ToString(System.Globalization.CultureInfo.InvariantCulture));
             ReportDownload(progress, transferred, transferred);
             progress("下载完成，正在交给安装器校验…", 95);
             return new JsonObject
@@ -241,14 +255,8 @@ internal static class WorkshopService
         }
         catch (HttpRequestException error)
         {
-            Directory.Delete(directory, true);
             var status = error.StatusCode is null ? "网络连接失败" : $"HTTP {(int)error.StatusCode.Value}";
             throw new IOException($"工坊文件下载失败：{status}。请检查网络后重试。", error);
-        }
-        catch
-        {
-            Directory.Delete(directory, true);
-            throw;
         }
     }
 
@@ -291,6 +299,9 @@ internal static class WorkshopService
         if (total == 0) throw new InvalidDataException("Steam 工坊清单没有内容");
 
         ulong downloaded = 0;
+        var cache = Path.Combine(Path.GetDirectoryName(destination)!, "chunks");
+        Directory.CreateDirectory(cache);
+        File.Delete(destination); // The ZIP is rebuilt locally; verified chunks survive interruption.
         using var archive = ZipFile.Open(destination, ZipArchiveMode.Create);
         foreach (var file in files)
         {
@@ -304,10 +315,12 @@ internal static class WorkshopService
                 if (chunk.Offset != offset || chunk.UncompressedLength is 0 or > 16 * 1024 * 1024 ||
                     chunk.UncompressedLength > file.TotalSize - offset)
                     throw new InvalidDataException("工坊文件分块范围无效");
-                var bytes = new byte[chunk.UncompressedLength];
-                var count = await servers.FetchAsync(depot,
-                    (server, auth) => cdn.DownloadDepotChunkAsync(depot, chunk, server, bytes, key.DepotKey, cdnAuthToken: auth), ct);
-                if (count != bytes.Length) throw new InvalidDataException("工坊文件分块下载不完整");
+                if (chunk.ChunkID is not { Length: 20 } digest)
+                    throw new InvalidDataException("工坊文件分块标识无效");
+                var bytes = await ReadChunkAsync(cache, digest, checked((int)chunk.UncompressedLength),
+                    buffer => servers.FetchAsync(depot,
+                        (server, auth) => cdn.DownloadDepotChunkAsync(depot, chunk, server, buffer, key.DepotKey, cdnAuthToken: auth), ct), ct);
+                var count = bytes.Length;
                 await output.WriteAsync(bytes, ct);
                 hash.AppendData(bytes);
                 offset += (uint)count;
@@ -318,6 +331,25 @@ internal static class WorkshopService
                 throw new InvalidDataException("工坊文件 SHA-1 校验失败");
         }
         return (long)downloaded;
+    }
+
+    internal static async Task<byte[]> ReadChunkAsync(string cache, byte[] digest, int length,
+        Func<byte[], Task<int>> fetch, CancellationToken ct)
+    {
+        var path = Path.Combine(cache, Convert.ToHexString(digest));
+        var cached = new FileInfo(path);
+        if (cached.Exists && cached.Length == length)
+        {
+            var saved = await File.ReadAllBytesAsync(path, ct);
+            if (SHA1.HashData(saved).AsSpan().SequenceEqual(digest)) return saved;
+        }
+        var bytes = new byte[length];
+        if (await fetch(bytes) != length || !SHA1.HashData(bytes).AsSpan().SequenceEqual(digest))
+            throw new InvalidDataException("工坊文件分块校验失败");
+        var pending = Path.Combine(cache, "pending");
+        await File.WriteAllBytesAsync(pending, bytes, ct);
+        File.Move(pending, path, true);
+        return bytes;
     }
 
     internal static string WorkshopArchivePath(string path)
@@ -348,10 +380,33 @@ internal static class WorkshopService
             throw new InvalidDataException("Steam 返回了无效的工坊文件地址");
         if (expectedSize < 0 || expectedSize > MaximumFileSize)
             throw new InvalidDataException("工坊文件超过 1 GB");
+        return await DownloadHttpAsync(client, uri, destination, expectedSize, progress, ct);
+    }
+
+    internal static async Task<long> DownloadHttpAsync(HttpClient client, Uri uri, string destination,
+        long expectedSize, Action<string, int> progress, CancellationToken ct)
+    {
+        var validatorFile = destination + ".etag";
+        long offset = File.Exists(destination) ? new FileInfo(destination).Length : 0;
+        var validator = File.Exists(validatorFile) ? File.ReadAllText(validatorFile) : "";
+        if (!System.Net.Http.Headers.RangeConditionHeaderValue.TryParse(validator, out var condition) ||
+            offset > MaximumFileSize || (expectedSize > 0 && offset > expectedSize)) offset = 0;
         for (var redirect = 0; redirect <= 5; redirect++)
         {
             if (!IsSteamContentUri(uri)) throw new InvalidDataException("Steam 返回了不受支持的 UGC 文件地址");
-            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (offset > 0)
+            {
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(offset, null);
+                request.Headers.IfRange = condition;
+            }
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (offset > 0 && response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)
+            {
+                offset = 0;
+                redirect--;
+                continue;
+            }
             if ((int)response.StatusCode is >= 300 and < 400)
             {
                 var location = response.Headers.Location ?? throw new IOException("Steam 文件重定向地址缺失");
@@ -360,14 +415,37 @@ internal static class WorkshopService
             }
             response.EnsureSuccessStatusCode();
             var length = response.Content.Headers.ContentLength;
-            if (length is > MaximumFileSize || (expectedSize > 0 && length.HasValue && length != expectedSize))
-                throw new InvalidDataException("工坊文件长度无效");
-            var declaredSize = expectedSize > 0 ? expectedSize : length;
-            await using (var input = await response.Content.ReadAsStreamAsync(ct))
-            await using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, true))
+            long? declaredSize;
+            if (response.StatusCode == System.Net.HttpStatusCode.PartialContent)
             {
+                var range = response.Content.Headers.ContentRange;
+                if (offset == 0 || range?.Unit != "bytes" || range.From != offset || range.Length is not long total ||
+                    total <= offset || range.To != total - 1 || (length.HasValue && length != total - offset) ||
+                    (condition?.EntityTag is { } tag && response.Headers.ETag is { } actual && !tag.Equals(actual)))
+                    throw new InvalidDataException("工坊文件续传范围无效");
+                declaredSize = total;
+            }
+            else if (response.StatusCode == System.Net.HttpStatusCode.OK)
+            {
+                offset = 0;
+                declaredSize = length;
+            }
+            else throw new IOException("工坊文件响应无效");
+            if (declaredSize is > MaximumFileSize || (expectedSize > 0 && declaredSize.HasValue && declaredSize != expectedSize))
+                throw new InvalidDataException("工坊文件长度无效");
+            if (expectedSize > 0) declaredSize = expectedSize;
+            await using (var input = await response.Content.ReadAsStreamAsync(ct))
+            await using (var output = new FileStream(destination, offset > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, true))
+            {
+                if (offset == 0)
+                {
+                    var nextValidator = response.Headers.ETag is { IsWeak: false } etag ? etag.ToString() :
+                        response.Content.Headers.LastModified?.ToString("R") ?? "";
+                    File.WriteAllText(validatorFile, nextValidator);
+                }
                 var buffer = new byte[64 * 1024];
-                long received = 0;
+                long received = offset;
+                ReportDownload(progress, received, declaredSize);
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();

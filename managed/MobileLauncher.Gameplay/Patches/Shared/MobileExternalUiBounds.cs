@@ -13,7 +13,7 @@ internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, 
 
 public sealed partial class MobileExternalUiSystem
 {
-	internal static void CollectBounds(List<ExternalUiBounds> result, bool forControls = false)
+	internal static void CollectBounds(List<ExternalUiBounds> result)
 	{
 		result.Clear();
 		if (Main.gameMenu || Main.mapFullscreen || Main.hideUI || MobileJoystickConfig.Instance?.EnableMobileControls != true) return;
@@ -21,18 +21,22 @@ public sealed partial class MobileExternalUiSystem
 		if (screen.Width <= 0 || screen.Height <= 0) return;
 
 		foreach (var adapter in ExternalUiLayoutRegistry.Registered)
-			if (!(forControls && (MobileSpriteLayerLayout.IsLayerAdapter(adapter.Id) || observedPanels.ContainsKey(adapter.Id) || legacyPlacements.ContainsKey(adapter.Id)))
-				&& adapter.Visible)
+			if (adapter.Visible)
 				AddBounds(result, adapter.Name, adapter.Bounds, screen, adapter.Id, adapter.ModName);
 		foreach (var panel in drawingLegacyBounds) AddBounds(result, panel.Name, panel.Bounds, screen, modName: panel.ModName);
 
-		foreach (var panel in drawingInterfaces)
-			if (ReferenceEquals(panel.Interface.CurrentState, panel.State))
-				CollectTerrariaChildren(result, panel.State, panel.LayerName, panel.Scale, screen, PanelOwner(panel.State, panel.LayerName));
-		CollectImproveBounds(result, screen);
+		foreach (var panel in drawingRoots) {
+			if (!panel.Available) continue;
+			var root = panel.Root;
+			string owner = PanelOwner(root, panel.LayerName);
+			if (panel.Interface == null && !IsViewportContainer(root, root, panel.Scale)) {
+				var b = root.GetDimensions();
+				AddBounds(result, panel.LayerName, MobileSpriteLayerLayout.ScreenBounds(root, ScreenBounds(b.X, b.Y, b.Width, b.Height, panel.Scale)), screen, modName: owner);
+			} else CollectTerrariaChildren(result, root, panel.LayerName, panel.Scale, screen, owner);
+		}
 		CollectSilkyBounds(result, screen);
 		// Fading messages are useful in the layout preview, but do not own touches.
-		if (!forControls && MobileChatSystem.TryGetClosedHistoryBounds(screen, out var history))
+		if (MobileChatSystem.TryGetClosedHistoryBounds(screen, out var history))
 			result.Add(new ExternalUiBounds("Closed chat history", history));
 	}
 

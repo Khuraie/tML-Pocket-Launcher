@@ -86,6 +86,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
     var news by rememberSaveable { mutableStateOf(false) }
     var homeTab by rememberSaveable { mutableStateOf("dashboard") }
     val visiblePage = ui.page
+    val replayTutorial = LocalReplayTutorial.current
     BackHandler { if (ui.returnToGame != null && visiblePage == "mods") ui.returnToGame?.invoke() else if (ui.pages.size > 1) ui.back() else exit = true }
     if (exit) LauncherAlertDialog(onDismissRequest = { exit = false },title = { Text(ui.t("退出启动器")) },
         text = { if (ui.state.optBoolean("busy")) Text(ui.t("关闭启动器会取消当前操作，请在下载与任务中先完成或取消。")) },
@@ -166,7 +167,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                     Row(capsule, verticalAlignment = Alignment.CenterVertically) {
                     if (!liquid && (visiblePage == "mods" || visiblePage == "textures")) LibraryImportMenu(ui)
                     if (visiblePage == "settings" && ui.settingSection == "游戏补丁") LibraryImportButton(ui, "patch", "导入补丁")
-                    if (visiblePage != "controls" && resource == null) IconButton(onClick = { help = true },modifier = Modifier.size(40.dp)) {
+                    if (replayTutorial != null || (visiblePage != "controls" && resource == null)) IconButton(onClick = { if (replayTutorial != null) replayTutorial() else help = true },modifier = Modifier.size(40.dp)) {
                         Icon(painterResource(R.drawable.launcher_info),ui.t("使用说明"),Modifier.size(19.dp))
                     }
                     if (portrait && visiblePage in setOf("home","mods","settings")) IconButton(onClick = { ui.gameTab = "terraria"; ui.navigate("games") },modifier = Modifier.size(44.dp)) {
@@ -176,7 +177,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                         if (!portrait) IconButton(onClick = { ui.gameTab = "terraria"; ui.navigate("games") }, modifier = Modifier.size(40.dp)) {
                             Icon(painterResource(R.drawable.launcher_user), ui.t("管理 Steam 和 GOG 账户"), Modifier.size(18.dp))
                         }
-                        TextButton(onClick = { ui.navigate("downloads") }) {
+                        TextButton(onClick = { ui.navigate("downloads") }, modifier = Modifier.tutorialTarget(TutorialStep.QueueEntry)) {
                             Icon(painterResource(R.drawable.launcher_download), if (portrait) ui.t("下载") else null, Modifier.size(16.dp))
                             if (!portrait) Text(ui.t("下载"))
                         }
@@ -309,6 +310,11 @@ private fun LauncherRail(ui: LauncherUi, page: String, horizontal: Boolean) {
     val entry: @Composable (Pair<String,String>,Modifier) -> Unit = { (route,label),modifier ->
         Column(
             modifier
+                .then(when (route) {
+                    "mods" -> Modifier.tutorialTarget(TutorialStep.ModsEntry)
+                    "settings" -> Modifier.tutorialTarget(TutorialStep.SettingsEntry)
+                    else -> Modifier
+                })
                 .measureHighlight(route, bounds)
                 .clickable(interactionSource = input, indication = null) { ui.navigate(route) }
                 .padding(horizontal = 4.dp, vertical = 4.dp),

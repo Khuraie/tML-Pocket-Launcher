@@ -229,6 +229,8 @@ const english: Record<string, string> = {
   切换触屏和鼠标: 'Switch between touch and mouse',
   性能显示: 'Performance display',
   弹出输入法: 'Show keyboard',
+  键盘面板: 'Keyboard panel',
+  鼠标面板: 'Mouse panel',
   鼠标滚轮向上: 'Scroll wheel up',
   鼠标滚轮向下: 'Scroll wheel down',
   移动: 'Move',

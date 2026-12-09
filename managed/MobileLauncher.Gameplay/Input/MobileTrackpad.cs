@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
@@ -27,27 +26,21 @@ internal static class MobileTrackpad
     private const int CursorContact = 0;
     private static bool cursorButtonDown, cursorOwnsControl;
     private static long startedAt, lastTapAt = -DoubleTapMilliseconds - 1;
-    private static bool hasLastSdlMouse, lastSdlMousePressed;
-    private static Vector2 lastSdlMousePosition;
-
-    [DllImport("main", EntryPoint = "tml_pocket_bridge_touch_mouse_enabled")]
-    private static extern int TouchMouseEnabled();
 
     // Direct touch normally places the mouse under the finger. A touchpad or wheel button
     // owns its finger but keeps the mouse over the UI the player is operating.
     private static readonly HashSet<int> pointerControlFingers = new();
     private static bool parkDirectPointer;
     private static int directPointerFinger = NoContact;
-    private static bool usingSdlMouse;
-    internal static bool EmulatesTouchMouse => usingSdlMouse && MobileTouchInput.UsingTouch;
     internal static Vector2 WheelPointer => Enabled || parkDirectPointer && directPointerFinger != NoContact
         ? ScreenPosition : MobileMouseButtons.LastPointer;
-    internal static bool Enabled => !usingSdlMouse && !MobileTouchInput.UsingKeyboardMouse && MobileJoystickConfig.Instance?.ShowMouseCursor == true;
-    internal static bool WantsTapMouse => Main.hasFocus && !Enabled &&
-        (usingSdlMouse || MobileJoystickConfig.Instance is { EnableTouchInput: true } config
-            && (Main.gameMenu || config.SingleTapLeftClick)
-            && !MobileMenuSystem.UsesDirectEditorTouch && switchingContacts.Count == 0);
-    internal static bool RefreshTouchMouseMode() => usingSdlMouse = TouchMouseEnabled() != 0;
+    internal static bool Enabled => !MobileTouchInput.UsingKeyboardMouse && MobileJoystickConfig.Instance?.ShowMouseCursor == true;
+    private static bool DirectModPage => MobileExternalUiSystem.IsFullScreenModPage(Main.gameMenu ? Main.MenuUI : Main.InGameUI)
+        && MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true };
+    internal static bool WantsTapMouse => Main.hasFocus && (!Enabled || DirectModPage)
+        && MobileJoystickConfig.Instance is { EnableTouchInput: true } config
+        && (Main.gameMenu || Main.inFancyUI || config.SingleTapLeftClick)
+        && !MobileMenuSystem.UsesDirectEditorTouch && switchingContacts.Count == 0;
     internal static TouchCollection ControlContacts { get; private set; } = EmptyContacts;
     internal static IReadOnlyList<MobileTouchContact> PinchContacts => pinchContacts;
     internal static void CancelMapPress() => mapPressEligible = false;
@@ -68,15 +61,30 @@ internal static class MobileTrackpad
 
     internal static (Vector2 Position, bool Pressed)? Sample()
     {
-        RefreshTouchMouseMode();
+        if (InputDeviceHud.HasTargets || InputDeviceHud.CapturedThisSample) {
+            var remaining = MobileTouchInput.GetState();
+            if (InputDeviceHud.CapturedThisSample && !MobileTouchInput.UsingKeyboardMouse) {
+                if (!Enabled) parkDirectPointer = true;
+                if (remaining.Count == 0) {
+                    MobileTouchInput.SampleTapMouse(WantsTapMouse);
+                    ClearGesture();
+                    SetScreenPosition(MobileMouseButtons.LastPointer);
+                    return (cursor * (Bounds - Vector2.One), InputDeviceHud.TouchLeftDown);
+                }
+            }
+        }
         if (StargazingTouch.Sample() is { } telescope) {
             MobileTouchInput.SampleTapMouse(false);
             ClearGesture();
             cursor = Vector2.Clamp(telescope.Position / Vector2.Max(Bounds - Vector2.One, Vector2.One), Vector2.Zero, Vector2.One);
             return telescope;
         }
-        var directMouse = MobileTouchInput.SampleTapMouse(WantsTapMouse, mirrored: usingSdlMouse);
-        if (!Enabled && Main.hasFocus && !MobileMenuSystem.UsesDirectEditorTouch && !Main.gameMenu) {
+        var directMouse = MobileTouchInput.SampleTapMouse(WantsTapMouse);
+        if (DirectModPage) {
+            ClearGesture();
+            return directMouse;
+        }
+        if (!Enabled && Main.hasFocus && !MobileMenuSystem.UsesDirectEditorTouch && !Main.gameMenu && !Main.inFancyUI) {
             var directTouches = MobileTouchInput.GetState();
             // Keep the release reserved across repeated polls of the same sample.
             pointerControlFingers.RemoveWhere(id => !ContainsContact(directTouches, id));
@@ -92,8 +100,8 @@ internal static class MobileTrackpad
             }
             if (MobileTouchInput.UsingKeyboardMouse || PlayerInput.UsingGamepad) parkDirectPointer = false;
             if (parkDirectPointer && otherTouch is { } other) {
-                if (pointerControlFingers.Count != 0 || other.Id == directPointerFinger) {
-                    // SDL can still mirror the wheel finger. Route the independent UI finger itself.
+                if (InputDeviceHud.CapturedThisSample || pointerControlFingers.Count != 0 || other.Id == directPointerFinger) {
+                    // Keep the UI finger independent of the wheel finger.
                     directPointerFinger = other.Id;
                     SetScreenPosition(MobileJoystickInput.ScaleTouchPosition(other.Position));
                     return (other.Position, other.State is TouchLocationState.Pressed or TouchLocationState.Moved);
@@ -109,30 +117,6 @@ internal static class MobileTrackpad
             pointerControlFingers.Clear();
             directPointerFinger = NoContact;
             parkDirectPointer = false;
-        }
-        if (usingSdlMouse) {
-            ClearGesture();
-            switchingContacts.Clear();
-            // Android mirrors the same primary finger to SDL's mouse. Its state poll can
-            // miss a whole tap or click the world beneath a shortcut that already owns it.
-            if (directMouse.HasValue) return directMouse;
-            // An idle mirrored mouse may still be at its pre-dialog position. Let
-            // the touch adapter poll contacts until a finger or real mouse takes over.
-            if (Main.gameMenu && !MobileTouchInput.UsingKeyboardMouse) return null;
-            var buttons = SDL2.SDL.SDL_GetMouseState(out int x, out int y);
-            var window = SDL2.SDL.SDL_GetMouseFocus();
-            var position = new Vector2(x, y);
-            if (window != IntPtr.Zero) {
-                SDL2.SDL.SDL_GetWindowSize(window, out int width, out int height);
-                position *= Bounds / new Vector2(Math.Max(1, width), Math.Max(1, height));
-            }
-            bool sdlPressed = Main.hasFocus && (buttons & SDL2.SDL.SDL_BUTTON_LMASK) != 0;
-            if (PlayerInput.UsingGamepad && !sdlPressed && hasLastSdlMouse && !lastSdlMousePressed && position == lastSdlMousePosition)
-                return null;
-            hasLastSdlMouse = true;
-            lastSdlMousePosition = position;
-            lastSdlMousePressed = sdlPressed;
-            return (position, sdlPressed);
         }
         if (!Enabled || !Main.hasFocus || MobileMenuSystem.UsesDirectEditorTouch) {
             ClearGesture();
@@ -173,7 +157,8 @@ internal static class MobileTrackpad
             bool down = touch.State is TouchLocationState.Pressed or TouchLocationState.Moved;
             if (down) activeContacts++;
             if (!directControls.TryGetValue(touch.Id, out bool direct) && down) {
-                direct = MobileJoystickInput.StartsOnDirectControl(touch)
+                direct = MobileExternalUiSystem.HitsModPopup(MobileJoystickInput.ScaleTouchPosition(touch.Position))
+                    || MobileJoystickInput.StartsOnDirectControl(touch)
                     || MobileJoystickInput.AimOnlyWorld && Main.LocalPlayer.talkNPC < 0 && !MobileExternalUiSystem.BlocksInventory(MobileJoystickInput.ScaleTouchPosition(touch.Position))
                     && !MobileChatSystem.BlocksControl(MobileJoystickInput.ScaleTouchPosition(touch.Position));
                 directControls[touch.Id] = direct;
@@ -304,8 +289,6 @@ internal static class MobileTrackpad
         pointerControlFingers.Clear();
         directPointerFinger = NoContact;
         parkDirectPointer = false;
-        hasLastSdlMouse = lastSdlMousePressed = false;
-        lastSdlMousePosition = Vector2.Zero;
         cursor = new(.5f, .5f);
     }
 }

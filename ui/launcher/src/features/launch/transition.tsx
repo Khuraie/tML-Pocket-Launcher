@@ -83,7 +83,7 @@ export function LaunchTransitionProvider({ children }: { children: ReactNode }) 
             current && {
               ...current,
               phase: 'failed',
-              error: '本机未检测到 Google Play 版 Terraria PE。',
+              error: '本机未检测到支持的 Terraria 手机版。',
               missingTerrariaPe: true,
             },
           );

@@ -1,116 +1,145 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using MonoMod.RuntimeDetour;
 using Newtonsoft.Json.Linq;
 using Terraria.GameInput;
 using Terraria.Localization;
-using Terraria.ModLoader;
 
 namespace MobileJoystick;
 
 internal sealed class MobileAssignedKeybinds : MobileSystem
 {
-    private delegate List<string> AssignedKeys(ModKeybind key, InputMode mode);
-    private delegate List<string> AssignedKeysHook(AssignedKeys next, ModKeybind key, InputMode mode);
-    private IDisposable hook;
-    private IDictionary<string, ModKeybind> registered;
-    private Dictionary<ModKeybind, List<string>> touchBindings = new();
+    // These are display names for a touch control, outside the physical keyboard/gamepad names.
+    private const string EnglishTouch = "Touch";
+    private const string ChineseTouch = "触摸";
+    private readonly HashSet<string> assigned = new(StringComparer.Ordinal);
+    private readonly HashSet<List<string>> published = new();
+    private IDisposable preferencesHook;
     private string touchLabel;
+    private string dash;
     private readonly record struct LayoutState(MobileCustomPreset Preset, List<MobileCustomControl> Controls,
-        bool BuiltinWheel, int RegisteredCount, GameCulture Culture);
+        int ControlCount, bool BuiltinWheel, int RegisteredCount, string Culture, PlayerInputProfile Profile);
     private LayoutState? layoutState;
+
+    private delegate Dictionary<string, List<string>> WritePreferences(KeyConfiguration config);
 
     public override void Load()
     {
-        registered = (IDictionary<string, ModKeybind>)typeof(KeybindLoader)
-            .GetField("modKeybinds", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-        if (registered == null) {
-            MobileControlsSession.Logger.Warn("Cannot resolve the tModLoader keybind registry for touch bindings.");
-            return;
-        }
-        hook = new Hook(typeof(ModKeybind).GetMethod(nameof(ModKeybind.GetAssignedKeys), new[] { typeof(InputMode) }),
-            (AssignedKeysHook)GetAssignedKeys);
+        preferencesHook = new Hook(typeof(KeyConfiguration).GetMethod(nameof(KeyConfiguration.WritePreferences)),
+            (Func<WritePreferences, KeyConfiguration, Dictionary<string, List<string>>>)WritePhysicalPreferences);
     }
 
     public override void PostSetupContent() => Refresh();
     public override void PostUpdateInput() => Refresh();
-    public override void Unload() => hook?.Dispose();
 
-    private List<string> GetAssignedKeys(AssignedKeys next, ModKeybind key, InputMode mode)
+    public override void Unload()
     {
-        var physical = next(key, mode);
-        if (mode != InputMode.Keyboard || physical.Count != 0) return physical;
-        if (!touchBindings.TryGetValue(key, out var touch)) {
-            // Some mods require a binding before checking JustPressed. Advertise this virtual key
-            // only for the pulse, so equipping a generic Dash button still permits normal double taps.
-            string dash = MobileDashInput.ModKeyThisFrame;
-            return dash != null && registered.TryGetValue(dash, out var dashKey) && dashKey == key
-                ? new List<string>(1) { touchLabel ?? MobileSettingsCatalog.Text("Touch") } : physical;
-        }
-        // Mods receive a mutable List. Keep their edits out of the profile and other bindings.
-        if (touch.Count != 1 || touch[0] != touchLabel) {
-            touch.Clear();
-            touch.Add(touchLabel);
-        }
-        return touch;
+        ClearPublished();
+        preferencesHook?.Dispose();
     }
 
-    private void Refresh()
+    private static bool IsTouch(string name) => name is EnglishTouch or ChineseTouch;
+    private static bool IsPhysical(string name) => !string.IsNullOrWhiteSpace(name) && !IsTouch(name)
+        && !string.Equals(name, "None", StringComparison.OrdinalIgnoreCase);
+
+    // tML returns copies from WritePreferences. Store only the user's physical bindings, including
+    // an explicit None. The saved mobile layout is the source of truth when loading a profile.
+    private static Dictionary<string, List<string>> WritePhysicalPreferences(WritePreferences next, KeyConfiguration config)
     {
-        var config = MobileJoystickConfig.Instance;
-        if (registered == null || config == null) return;
+        var saved = next(config);
+        List<string> empty = null;
+        foreach (var (name, keys) in saved) {
+            if (name.Contains('/') && keys.RemoveAll(IsTouch) > 0 && keys.Count == 0)
+                (empty ??= new()).Add(name);
+        }
+        if (empty != null) foreach (string name in empty) saved.Remove(name);
+        return saved;
+    }
+
+    private void ClearPublished()
+    {
+        foreach (var keys in published) keys.RemoveAll(IsTouch);
+        published.Clear();
+    }
+
+    private void Refresh() => SyncLayout(MobileJoystickConfig.Instance, PlayerInput.CurrentProfile, Language.ActiveCulture.Name);
+
+    private void SyncLayout(MobileJoystickConfig config, PlayerInputProfile profile, string culture)
+    {
+        if (config == null || profile == null) return;
         var preset = MobileJoystickLayout.GetCustomPreset(config);
         bool builtin = preset == null || preset.UseMobileLayoutPositions;
         var controls = config.EnableMobileControls && !builtin ? preset.Controls : null;
-        var state = new LayoutState(preset, controls, config.EnableMobileControls && builtin && config.ShowModHotkeyWheel,
-            PlayerInput.Triggers.Current.KeyStatus.Count, Language.ActiveCulture);
-        if (layoutState == state) return;
-        Rebuild(state);
-        layoutState = state;
-    }
+        var state = new LayoutState(preset, controls, controls?.Count ?? 0,
+            config.EnableMobileControls && builtin && config.ShowModHotkeyWheel,
+            PlayerInput.Triggers.Current.KeyStatus.Count, culture, profile);
+        // The editor commits a cloned preset on Apply, including when rebinding in the same slot.
+        // A generic dash button advertises its selected mod key only during the dispatch frame.
+        string currentDash = MobileDashInput.ModKeyThisFrame;
+        if (layoutState != state || dash != currentDash) {
+            ClearPublished();
+            assigned.Clear();
+            dash = currentDash;
+            if (dash != null) assigned.Add(dash);
+            if (state.BuiltinWheel) assigned.UnionWith(MobileModKeybinds.WheelSlots);
+            if (controls != null) foreach (var control in controls) Collect(control);
+            touchLabel = culture == "zh-Hans" ? ChineseTouch : EnglishTouch;
+            // Profile copies made by the native controls screen may contain a previous layout's label.
+            foreach (var mode in profile.InputModes.Values)
+                foreach (var (name, keys) in mode.KeyStatus)
+                    if (name.Contains('/')) keys.RemoveAll(IsTouch);
+            layoutState = state;
+        }
 
-    private void Rebuild(LayoutState state)
-    {
-        touchLabel = MobileSettingsCatalog.Text("Touch");
-        var bindings = new Dictionary<ModKeybind, List<string>>();
-        void Add(string name) {
-            if (!string.IsNullOrEmpty(name) && registered.TryGetValue(name, out var key) && !bindings.ContainsKey(key))
-                bindings.Add(key, new List<string>(1) { touchLabel });
-        }
-        void AddTrigger(string code) {
-            if (code?.StartsWith("TRIGGER_", StringComparison.Ordinal) == true) Add(code[8..]);
-        }
-        if (state.BuiltinWheel) {
-            foreach (string key in MobileModKeybinds.WheelSlots) Add(key);
-        }
-        if (state.Controls != null) {
-            foreach (var control in state.Controls) {
-                if (control.Launcher is { } launcher) {
-                    if (!launcher.Flag("isVisible", true)) continue;
-                    switch (launcher.Type) {
-                        case "button":
-                            AddTrigger(launcher.String("keycode"));
-                            break;
-                        case "joystick" when launcher.String("mode", "KEYBOARD") != "MOUSE" && launcher.Data["joystickKeys"] is JArray directions && directions.Count >= 4:
-                            for (int i = 0; i < 4; i++) AddTrigger(directions[i].Value<string>());
-                            break;
-                        case "radialmenu" when launcher.Data["sectors"] is JArray sectors:
-                            int count = Math.Min(sectors.Count, (int)launcher.Number("sectorCount", 8));
-                            for (int i = 0; i < count; i++) AddTrigger(sectors[i].Value<string>("keycode"));
-                            break;
-                    }
+        // Publishing at the backing profile also serves inlined GetAssignedKeys calls and mods that
+        // query KeyStatus directly. Recheck assigned slots because tML can rebind them in place.
+        foreach (var mode in profile.InputModes.Values) {
+            foreach (var name in assigned) {
+                if (!mode.KeyStatus.TryGetValue(name, out var keys)) continue;
+                if (keys.Exists(IsPhysical)) {
+                    if (keys.RemoveAll(IsTouch) > 0) published.Remove(keys);
                 }
-                else if (control.Kind == MobileCustomControlKind.Button && control.Action == MobileControlAction.ModKeybind) {
-                    Add(control.ModKeybind);
-                }
-                else if (control.Kind == MobileCustomControlKind.RadialMenu) {
-                    int count = Math.Min(control.RadialActions.Count, control.RadialModKeybinds.Count);
-                    for (int i = 0; i < count; i++)
-                        if (control.RadialActions[i] == MobileControlAction.ModKeybind) Add(control.RadialModKeybinds[i]);
+                else if (keys.Count == 0 || keys[0] != touchLabel) {
+                    keys.RemoveAll(IsTouch);
+                    keys.Insert(0, touchLabel);
+                    published.Add(keys);
                 }
             }
         }
-        touchBindings = bindings;
+    }
+
+    private void Collect(MobileCustomControl control)
+    {
+        void Add(string name, int slot) {
+            if (name?.Contains('/') != true) return;
+            assigned.Add(name);
+            if (control.AdditionalKeys(slot) is { } extra)
+                foreach (string other in extra) if (other?.Contains('/') == true) assigned.Add(other);
+        }
+        void AddTrigger(string code, int slot) {
+            if (MobileModKeybinds.IsModTrigger(code)) Add(code[8..], slot);
+        }
+        if (control.Launcher is { } launcher) {
+            if (!launcher.Flag("isVisible", true)) return;
+            switch (launcher.Type) {
+                case "button":
+                    AddTrigger(launcher.String("keycode"), -1);
+                    break;
+                case "joystick" when launcher.String("mode", "KEYBOARD") != "MOUSE" && launcher.Data["joystickKeys"] is JArray directions && directions.Count >= 4:
+                    for (int i = 0; i < 4; i++) AddTrigger(directions[i].Value<string>(), i);
+                    break;
+                case "radialmenu" when launcher.Data["sectors"] is JArray sectors:
+                    int count = Math.Min(sectors.Count, (int)launcher.Number("sectorCount", 8));
+                    for (int i = 0; i < count; i++) AddTrigger(sectors[i].Value<string>("keycode"), i);
+                    break;
+            }
+        }
+        else if (control.Kind == MobileCustomControlKind.Button && control.Action == MobileControlAction.ModKeybind)
+            Add(control.ModKeybind, -1);
+        else if (control.Kind == MobileCustomControlKind.RadialMenu) {
+            int count = Math.Min(control.RadialActions?.Count ?? 0, control.RadialModKeybinds?.Count ?? 0);
+            for (int i = 0; i < count; i++)
+                if (control.RadialActions[i] == MobileControlAction.ModKeybind) Add(control.RadialModKeybinds[i], i);
+        }
     }
 }

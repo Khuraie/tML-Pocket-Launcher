@@ -31,6 +31,14 @@ internal static class DefaultControlTextures
 		// a partial extraction still supplies all of its usable textures.
 		builtInManifest = ControlTexturePackManifest.Parse(UiTextureAssets.ReadText(BuiltInManifest),
 			Path.GetFullPath("."), _ => true);
+		RefreshArtwork();
+	}
+
+	internal static void RefreshArtwork()
+	{
+		builtInTextures.Clear();
+		warnedMissingDefaults.Clear();
+		if (builtInManifest == null) return;
 		foreach (ControlTextureEntry entry in builtInManifest.Textures.Values) {
 			string name = Path.ChangeExtension(entry.File, null);
 			if (UiTextureAssets.HasAsset(name))

@@ -18,13 +18,18 @@ public partial class MobileMenuSystem
 	private int modPickerPage;
 	private bool ModUiPickerOpen => modChoices != null;
 
+	private static string ModDisplayName(Mod mod)
+	{
+		string display = string.Concat(ChatManager.ParseMessage(mod.DisplayName ?? mod.Name, Color.White).Select(snippet => snippet.Text)).Trim();
+		return string.IsNullOrWhiteSpace(display) ? mod.Name : display;
+	}
+
 	private void OpenModUiPicker()
 	{
 		var choices = new Dictionary<string, ModChoice>(StringComparer.OrdinalIgnoreCase);
 		foreach (var mod in ModLoader.Mods) {
 			if (mod.Name == "ModLoader") continue;
-			string display = string.Concat(ChatManager.ParseMessage(mod.DisplayName ?? mod.Name, Color.White).Select(snippet => snippet.Text));
-			choices[mod.Name] = new ModChoice(mod.Name, string.IsNullOrWhiteSpace(display) ? mod.Name : display, true);
+			choices[mod.Name] = new ModChoice(mod.Name, ModDisplayName(mod), true);
 		}
 		// Read tML's in-memory discovery result so opening the picker never scans storage.
 		var organizer = typeof(ModLoader).Assembly.GetType("Terraria.ModLoader.Core.ModOrganizer");

@@ -515,13 +515,16 @@ function LaunchDock() {
   const { state, navigate, update, instances, notice, showInfo, nativeMode, nativeState, openWorkspace } =
     useGameActions();
   const ready = nativeMode ? nativeState?.ready === true : state.demo;
+  const needsRuntime = nativeMode && nativeState?.tml && nativeState.terraria &&
+    !nativeState.peContentMismatch && !nativeState.runtime;
+  const downloadingRuntime = nativeState?.busy && nativeState.operation === 'runtime.download11';
   const activeInstance = nativeState?.instances?.find((instance) => instance.active);
   const instanceName =
     activeInstance?.id === 'default' && activeInstance.name === '默认实例'
       ? t('默认实例')
       : activeInstance?.name;
   const source = nativeState?.terrariaSource;
-  const sourceName = source === 'android' ? 'Terraria PE' : source === 'gog' ? 'GOG' : 'Steam';
+  const sourceName = source === 'android' ? t('Android 版') : source === 'gog' ? 'GOG' : 'Steam';
   const openGameSources = () => {
     update((current) => ({
       ...current,
@@ -596,6 +599,7 @@ function LaunchDock() {
               if (nativeMode) {
                 if (ready) launchTransition.start(event.currentTarget);
                 else if (!nativeState?.tml || nativeState.peContentMismatch) openWorkspace('resource-versions');
+                else if (needsRuntime) navigate('settings');
                 else openGameSources();
               } else if (state.demo) {
                 notice(
@@ -611,7 +615,7 @@ function LaunchDock() {
             }}
           >
             <Icon name="play" />
-            <span>{ready ? t('启动游戏') : t('准备游戏')}</span>
+            <span>{t(ready ? '启动游戏' : downloadingRuntime ? '下载中' : needsRuntime ? '运行环境' : '准备游戏')}</span>
           </button>
           </LiquidGlass>
         </div>

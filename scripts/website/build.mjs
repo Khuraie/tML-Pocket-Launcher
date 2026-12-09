@@ -6,7 +6,9 @@ if (!outputDirectory) {
     throw new Error('Usage: node scripts/website/build.mjs <output-directory> [releases.json]');
 }
 
-const repository = 'https://github.com/FireworkSky/tML-Pocket-Launcher';
+const repository = process.env.GITHUB_REPOSITORY
+    ? `https://github.com/${process.env.GITHUB_REPOSITORY}`
+    : 'https://github.com/FireworkSky/tML-Pocket-Launcher';
 const site = new URL('../../website/', import.meta.url);
 const output = resolve(outputDirectory);
 const dateFormat = new Intl.DateTimeFormat('en-CA', {
@@ -124,6 +126,8 @@ await mkdir(output, { recursive: true });
 await cp(new URL('assets/', site), resolve(output, 'assets'), { recursive: true });
 await copyFile(new URL('styles.css', site), resolve(output, 'styles.css'));
 await copyFile(new URL('language.js', site), resolve(output, 'language.js'));
+await copyFile(new URL('liquid-glass.js', site), resolve(output, 'liquid-glass.js'));
+await writeFile(resolve(output, '.nojekyll'), '');
 const editorial = JSON.parse(await readFile(new URL('announcements.json', site), 'utf8'));
 for (const edition of editions) {
     const template = await readFile(new URL(edition.file, site), 'utf8');

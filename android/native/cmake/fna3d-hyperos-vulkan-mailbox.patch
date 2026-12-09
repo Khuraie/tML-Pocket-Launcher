@@ -7,7 +7,7 @@
  		if (!SDL_WindowSupportsGPUPresentMode(device, window, *presentMode))
  		{
 -			*presentMode = SDL_GPU_PRESENTMODE_VSYNC;
-+			if (SDL_GetHintBoolean("TML_HYPEROS_VULKAN_MAILBOX", 0) &&
++			if (SDL_GetHintBoolean("TML_VULKAN_MAILBOX", 0) &&
 +				SDL_WindowSupportsGPUPresentMode(device, window, SDL_GPU_PRESENTMODE_MAILBOX))
 +			{
 +				*presentMode = SDL_GPU_PRESENTMODE_MAILBOX;

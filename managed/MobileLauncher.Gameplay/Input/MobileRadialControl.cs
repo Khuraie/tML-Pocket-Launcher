@@ -12,11 +12,13 @@ internal sealed class MobileRadialControl
 	public MobileControlButton Button { get; private set; }
 	public MobileControlAction? Selection { get; private set; }
 	public int SelectedSlot { get; private set; } = -1;
+	private MobileModKeybinds.RadialHold keyHold;
 	public float OuterRadius => Button.Radius * (Button.Action == MobileControlAction.QuickPotions ? 2.7f : 2.8f);
 
 	public void Begin(MobileControlButton button, MobileTouchContact contact)
 	{
 		Button = button;
+		keyHold = default;
 		ContactId = contact.Id;
 		Selection = null;
 		SelectedSlot = -1;
@@ -28,7 +30,13 @@ internal sealed class MobileRadialControl
 		if (!Active || contact.Id != ContactId) return null;
 		if (contact.State == TouchLocationState.Invalid) { Reset(); return null; }
 		Selection = Select(contact.Position - Button.Center);
-		if (contact.State != TouchLocationState.Released) return null;
+		if (contact.State != TouchLocationState.Released) {
+			if (Button.Action == MobileControlAction.RadialMenu) {
+				bool bound = Selection == MobileControlAction.ModKeybind && Button.RadialModKeybinds?.Count > SelectedSlot;
+				keyHold.Update(SelectedSlot, bound ? Button.RadialModKeybinds[SelectedSlot] : null, bound ? Button.CustomControl?.AdditionalKeys(SelectedSlot) : null);
+			}
+			return null;
+		}
 		releasedSlot = SelectedSlot;
 		MobileControlAction? result = Button.Action is MobileControlAction.QuickPotions or MobileControlAction.RadialMenu ? Selection : null;
 		Reset();

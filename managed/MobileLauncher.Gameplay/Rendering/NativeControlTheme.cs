@@ -242,6 +242,9 @@ internal static class NativeControlTheme
 			size / texture.Width, SpriteEffects.None, 0f);
 	}
 
+	internal static void DrawKeycap(SpriteBatch batch, Rectangle bounds, Color color, bool mouseBody = false)
+		=> batch.Draw(Mask(mouseBody ? "MouseBody" : "Keycap"), bounds, color);
+
 	// Compatibility for serialized artwork names and existing editor callbacks.
 	// Resolve pack artwork first, then generated geometry or Terraria assets.
 	internal static Texture2D Texture(string name)
@@ -328,6 +331,8 @@ internal static class NativeControlTheme
 		var canvas = new GlyphCanvas(128);
 		switch (name) {
 			case "Disc": canvas.Circle(.5f, .5f, .5f); break;
+			case "Keycap": canvas.Rounded(.12f); break;
+			case "MouseBody": canvas.Rounded(.38f); break;
 			case "Help": canvas.Circle(.5f,.35f,.24f); canvas.Line(.39f,.55f,.43f,.73f,.08f); canvas.Line(.61f,.55f,.57f,.73f,.08f); canvas.Line(.43f,.78f,.57f,.78f,.07f); break;
 			case "Border": canvas.Ring(.5f, .5f, .48f, .014f); break;
 			case "Ring": canvas.Ring(.5f, .5f, .39f, .045f); break;
@@ -391,6 +396,10 @@ internal static class NativeControlTheme
 			}
 		}
 		internal void Circle(float x,float y,float radius) => Shape(p=>Vector2.Distance(p,new Vector2(x,y))-radius);
+		internal void Rounded(float radius) => Shape(p => {
+			Vector2 d = new(Math.Abs(p.X - .5f) - .5f + radius, Math.Abs(p.Y - .5f) - .5f + radius);
+			return Vector2.Max(d, Vector2.Zero).Length() + Math.Min(Math.Max(d.X, d.Y), 0f) - radius;
+		});
 		internal void Ring(float x,float y,float radius,float width) => Shape(p=>Math.Abs(Vector2.Distance(p,new Vector2(x,y))-radius)-width/2);
 		internal void Line(float x,float y,float xx,float yy,float width)
 		{

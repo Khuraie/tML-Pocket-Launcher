@@ -12,6 +12,11 @@ enum class DotnetRuntime(val major: String, val version: String, val assets: Str
 
     companion object {
         val supported = if (Process.is64Bit()) listOf(NET10, NET11_ARM64) else listOf(NET11_ARM32)
+        fun forLaunch(major: String, optionalRuntimeInstalled: () -> Boolean): DotnetRuntime {
+            val preferred = select(major)
+            return if (preferred == NET11_ARM64 && !optionalRuntimeInstalled()) NET10 else preferred
+        }
+
         fun select(major: String) = supported.firstOrNull { it.major == major } ?: supported.first()
     }
 }

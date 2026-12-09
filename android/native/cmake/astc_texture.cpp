@@ -16,10 +16,11 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
-#include <vector>
 #ifdef __ANDROID__
+#include <pthread.h>
 #include <sys/resource.h>
 #endif
+#include <vector>
 
 struct TmlAstcSpool
 {
@@ -255,6 +256,7 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
             encoder->workers.emplace_back([encoder, tid]() {
 #ifdef __ANDROID__
                 // Background ASTC workers should not preempt the game render thread.
+                pthread_setname_np(pthread_self(), "tml-astc");
                 setpriority(PRIO_PROCESS, 0, 10);
 #endif
                 uint64_t seenGen = 0;

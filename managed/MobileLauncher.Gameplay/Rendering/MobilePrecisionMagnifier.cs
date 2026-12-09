@@ -204,9 +204,10 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		DrawCursorShape(batch, crossCenter, diameter, ring: false);
 	}
 
-	// Both marker modes use the same size units (44 = 56 pixels at 1080p).
+	// Both world markers follow Terraria's cursor pulse around their aim point.
+	// The configured size is the base diameter (44 = 56 pixels at 1080p).
 	private static float CursorDiameter(float? size, float scale) =>
-		(size ?? MobileJoystickConfig.DefaultCursorSize) * (56f / 44f) * scale;
+		(size ?? MobileJoystickConfig.DefaultCursorSize) * (56f / 44f) * scale * Main.cursorScale;
 
 	internal static void DrawRing(SpriteBatch batch, Vector2 marker, float scale)
 	{

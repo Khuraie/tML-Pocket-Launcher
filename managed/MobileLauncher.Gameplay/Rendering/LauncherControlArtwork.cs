@@ -14,7 +14,7 @@ internal static class LauncherControlArtwork
 	private readonly record struct SurfaceKey(long RenderId, Point Size, Vector2 Dimensions, int Sector, int Count, bool Pressed);
 	private sealed record Surface(Texture2D Texture, int PixelCount) { internal long LastUsed, Revision; }
 	private readonly record struct ModLabelKey(string Text, int Width, int Height);
-	private readonly record struct FittedModLabel(bool TwoLines, string Line1, string Line2, float Scale);
+	private readonly record struct FittedModLabel(string Line1, string Line2, float Scale, Vector2 Origin1, Vector2 Origin2);
 	private static readonly Dictionary<SurfaceKey, Surface> surfaces = new();
 	private static readonly Dictionary<ModLabelKey, FittedModLabel> modLabelCache = new();
 	private static ReLogic.Graphics.DynamicSpriteFont modLabelFont;
@@ -251,7 +251,7 @@ internal static class LauncherControlArtwork
 			float Fit(Vector2 measure) => Math.Min(area.X / Math.Max(1, measure.X), area.Y / Math.Max(1, measure.Y));
 			Vector2 measure = font.MeasureString(text);
 			float scale = Fit(measure);
-			cached = new FittedModLabel(false, text, null, scale);
+			string line1 = text, line2 = null;
 			if (text.Length > 3 && measure.X * scale > area.X * .99f) {
 				// Split near the middle only if two lines are more legible in this icon.
 				int mid = text.Length / 2;
@@ -261,19 +261,50 @@ internal static class LauncherControlArtwork
 				var two = font.MeasureString(first + "\n" + second);
 				float larger = Fit(two);
 				if (larger > scale * 1.12f) {
-					cached = new FittedModLabel(true, first, second, larger);
+					line1 = first;
+					line2 = second;
+					scale = larger;
 				}
 			}
+			var firstBounds = GlyphBounds(font, line1);
+			float middleY = (firstBounds.Min.Y + firstBounds.Max.Y) * .5f;
+			Vector2 origin2 = Vector2.Zero;
+			if (line2 != null) {
+				var secondBounds = GlyphBounds(font, line2);
+				float top = Math.Min(firstBounds.Min.Y, font.LineSpacing + secondBounds.Min.Y);
+				float bottom = Math.Max(firstBounds.Max.Y, font.LineSpacing + secondBounds.Max.Y);
+				middleY = (top + bottom) * .5f;
+				origin2 = new Vector2((secondBounds.Min.X + secondBounds.Max.X) * .5f, middleY - font.LineSpacing);
+			}
+			Vector2 origin1 = new((firstBounds.Min.X + firstBounds.Max.X) * .5f, middleY);
+			cached = new FittedModLabel(line1, line2, scale, origin1, origin2);
 			if (modLabelCache.Count >= 256) modLabelCache.Clear();
 			modLabelCache[key] = cached;
 		}
-		if (cached.TwoLines) {
-			float offset = font.LineSpacing * cached.Scale * .5f;
-			Utils.DrawBorderString(batch, cached.Line1, center - new Vector2(0, offset), color, cached.Scale, .5f, .5f);
-			Utils.DrawBorderString(batch, cached.Line2, center + new Vector2(0, offset), color, cached.Scale, .5f, .5f);
-			return;
+		Utils.DrawBorderString(batch, cached.Line1, center - cached.Origin1 * cached.Scale, color, cached.Scale);
+		if (cached.Line2 != null)
+			Utils.DrawBorderString(batch, cached.Line2, center - cached.Origin2 * cached.Scale, color, cached.Scale);
+	}
+
+	private static (Vector2 Min, Vector2 Max) GlyphBounds(ReLogic.Graphics.DynamicSpriteFont font, string text)
+	{
+		Vector2 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+		float x = 0, y = 0;
+		bool first = true;
+		foreach (char c in text) {
+			if (c == '\r') continue;
+			if (c == '\n') { x = 0; y += font.LineSpacing; first = true; continue; }
+			if (!font.SpriteCharacters.TryGetValue(c, out var glyph)) glyph = font.DefaultCharacterData;
+			x += first ? Math.Max(0f, glyph.Kerning.X) : font.CharacterSpacing + glyph.Kerning.X;
+			if (!char.IsWhiteSpace(c) && glyph.Glyph.Width > 0 && glyph.Glyph.Height > 0) {
+				Vector2 corner = new(x + glyph.Padding.X, y + glyph.Padding.Y);
+				min = Vector2.Min(min, corner);
+				max = Vector2.Max(max, corner + new Vector2(glyph.Glyph.Width, glyph.Glyph.Height));
+			}
+			x += glyph.Kerning.Y + glyph.Kerning.Z;
+			first = false;
 		}
-		Utils.DrawBorderString(batch, cached.Line1, center, color, cached.Scale, .5f, .5f);
+		return float.IsPositiveInfinity(min.X) ? (Vector2.Zero, font.MeasureString(text)) : (min, max);
 	}
 
 	internal static void Draw(SpriteBatch batch, MobileControlButton button, Color color, bool selected = false, bool hideLabel = false)

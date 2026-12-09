@@ -54,8 +54,11 @@ internal fun LaunchDock(ui: LauncherUi, narrow: Boolean) {
     val lightTml = LocalLauncherSkin.current == "tml" && colors.background.luminance() > .45f
     val shape = MaterialTheme.shapes.small
     val source = state.libraryString("terrariaSource")
-    val sourceName = when (source) { "android" -> "Terraria PE"; "gog" -> "GOG"; else -> "Steam" }
+    val sourceName = when (source) { "android" -> ui.t("Android 版"); "gog" -> "GOG"; else -> "Steam" }
     val openSources = { ui.gameTab = "terraria"; ui.navigate("games") }
+    val gameReady = state.optBoolean("ready")
+    val canPrepareAssets = !gameReady && version.isNotEmpty() && !state.optBoolean("peContentMismatch") &&
+        state.libraryString("terraria").isEmpty() && ui.terrariaResourceReady
     Row(Modifier.fillMaxWidth().then(if (LocalLauncherSkin.current == "liquid") Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp) else Modifier).heightIn(min = if (narrow) 64.dp else 68.dp)
         .then(if (LocalLauncherSkin.current == "liquid") Modifier.launcherGlass(GlassRole.Dock, 34.dp, capsule = true)
             else Modifier.background(colors.surface,shape).border(2.dp,if (lightTml) Color(0xff8b9bb6) else colors.outline,shape))
@@ -90,11 +93,17 @@ internal fun LaunchDock(ui: LauncherUi, narrow: Boolean) {
             Icon(painterResource(R.drawable.launcher_chevron),null,Modifier.size(13.dp),tint = colors.primary)
         }
         LauncherButton(onClick = {
-            if (state.optBoolean("ready")) ui.action("launch")
+            if (gameReady) ui.action("launch")
             else ui.startGuidedSetup()
-        },enabled = !state.optBoolean("launchBlocked",state.optBoolean("busy")), highlighted = true,modifier = Modifier.width(if(narrow) 128.dp else 140.dp)) {
+        },enabled = canPrepareAssets || !state.optBoolean("launchBlocked",state.optBoolean("busy")), highlighted = true,modifier = Modifier.width(if(narrow) 128.dp else 140.dp).tutorialTarget(TutorialStep.Launch)) {
             Icon(painterResource(R.drawable.launcher_play),null,Modifier.size(15.dp))
-            Text(ui.t(if (state.optBoolean("ready")) "启动游戏" else "准备游戏"),fontWeight = FontWeight.SemiBold,maxLines = 1)
+            val action = when {
+                state.optBoolean("ready") -> "启动游戏"
+                state.optString("operation") == "runtime.download11" && state.optBoolean("busy") -> "下载中"
+                ui.needsRuntimeSetup -> "运行环境"
+                else -> "准备游戏"
+            }
+            Text(ui.t(action),fontWeight = FontWeight.SemiBold,maxLines = 1)
         }
     }
 }
@@ -430,14 +439,14 @@ private fun GameSetupPanel(ui: LauncherUi, modifier: Modifier, fillHeight: Boole
         val captions = listOf(state.libraryString("terraria").takeIf { it.isNotBlank() }?.let { "$it · $source" } ?: ui.t("添加 Steam、GOG 或 Android 版资源"),
             if (state.optBoolean("peContentMismatch")) ui.t("{version} 无法提供转换后的 PE 资源所需文件，请选择其他 tModLoader 版本。").replace("{version}",tml)
             else tml.ifBlank { ui.t("下载官方版本，或导入发行 ZIP") },
-            ui.t(if (ready[2]) "Android 运行时与兼容层已打包" else "正在检查运行时…"))
+            ui.t(ui.runtimeStatus))
         val iconTileShape = if (liquid) GlassSquircleShape(12.dp) else MaterialTheme.shapes.small
         val rowHeight = if (compact) (config.screenHeightDp * .064f).coerceIn(46f, 56f).dp else (config.screenHeightDp * .076f).coerceIn(48f, 70f).dp
         listOf("Terraria","tModLoader","运行环境").forEachIndexed { index,label ->
             val rowMod =
                 if (fillHeight) Modifier.fillMaxWidth().weight(1f)
                 else Modifier.fillMaxWidth().heightIn(min = rowHeight - if (index > 0) 1.dp else 0.dp)
-            Row(rowMod.clickable {
+            Row((if (index == 0) rowMod.tutorialTarget(TutorialStep.AssetsEntry) else rowMod).clickable {
                 when (index) {
                     0 -> { ui.gameTab = "terraria"; ui.navigate("games") }
                     1 -> ui.navigate("versions")
@@ -486,7 +495,7 @@ private fun GameSetupPanel(ui: LauncherUi, modifier: Modifier, fillHeight: Boole
                     val results = listOf(
                         "Terraria" to state.libraryString("terraria").ifBlank { missing },
                         "tModLoader" to state.libraryString("tml").ifBlank { missing },
-                        "Android 运行时" to ui.t(if (state.optBoolean("runtime")) "已就绪" else if (state.optBoolean("net11DownloadSupported") && ui.preferences.optString("dotnetRuntime") == "11") "请在设置 → 游戏与运行中下载 .NET 11 运行时" else "运行时资产缺失"),
+                        "Android 运行时" to ui.t(ui.runtimeStatus),
                         "启动" to ui.t(if (state.optBoolean("ready")) "资源已就绪，启动时再次检查依赖" else "请先完成资源准备")
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

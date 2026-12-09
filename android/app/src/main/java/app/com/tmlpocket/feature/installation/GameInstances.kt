@@ -132,7 +132,26 @@ internal class GameInstances(private val root: File) {
         ModRepository.write(catalog, state.toString(2))
     }
 
-    fun preferences(): JSONObject = activeEntry().optJSONObject("preferences") ?: JSONObject()
+    fun preferences(withControlTextureSource: Boolean = false): JSONObject {
+        val item = activeEntry()
+        val preferences = item.optJSONObject("preferences") ?: JSONObject()
+        if (withControlTextureSource) {
+            val file = controlTextureSourceFile(directory(item.getString("id")))
+            val saved = runCatching {
+                if (Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && file.length() <= 64)
+                    file.readText().trim() else null
+            }.getOrNull()
+            val source = saved?.takeIf { it == "pe" || it == "drawn" }
+                ?: if (preferences.optString("controlTextureSource") == "pe") "pe" else "drawn"
+            preferences.put("controlTextureSource", source)
+        }
+        return preferences
+    }
+
+    fun saveControlTextureSource(source: String) {
+        require(source == "pe" || source == "drawn")
+        ModRepository.write(controlTextureSourceFile(userData()), source)
+    }
 
     fun savePreferences(value: JSONObject) {
         val state = read()
@@ -148,5 +167,9 @@ internal class GameInstances(private val root: File) {
         require(id == DEFAULT || runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) { "无效实例标识" }
     }
 
-    companion object { const val DEFAULT = "default" }
+    companion object {
+        const val DEFAULT = "default"
+
+        fun controlTextureSourceFile(userData: File) = File(userData, "mobile-control-texture-source.txt")
+    }
 }

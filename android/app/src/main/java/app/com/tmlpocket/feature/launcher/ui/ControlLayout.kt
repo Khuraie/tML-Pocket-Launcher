@@ -11,10 +11,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal val gameActions =
-    """Jump Grapple Heal Mana Buff Mount SmartInteract SmartCursor AimModeToggle TargetLockToggle Interact UseItem Inventory Map MapStyle Settings Chat ZoomIn ZoomOut QuickPotions Zoom RadialMenu Unbound SwapUseInteract CycleUseProfile QuickMount AutoSelect Loadout1 Loadout2 Loadout3 SwitchLoadout ModKeybind LauncherControl KeyboardKey ToggleGameControls MapAlphaCycle TogglePointerMode PerformanceDisplay ShowKeyboard PreviousHotbarSlot NextHotbarSlot MouseMiddle MouseLeftAndRight"""
+    """Jump Grapple Heal Mana Buff Mount SmartInteract SmartCursor AimModeToggle TargetLockToggle Interact UseItem Inventory Map MapStyle Settings Chat ZoomIn ZoomOut QuickPotions Zoom RadialMenu Unbound SwapUseInteract CycleUseProfile QuickMount AutoSelect Loadout1 Loadout2 Loadout3 SwitchLoadout ModKeybind LauncherControl KeyboardKey ToggleGameControls MapAlphaCycle TogglePointerMode PerformanceDisplay ShowKeyboard PreviousHotbarSlot NextHotbarSlot MouseMiddle MouseLeftAndRight MapAlphaDown MapAlphaUp Dash KeyboardPanel MousePanel"""
         .split(" ")
 internal val actionLabels =
-    "跳跃|钩爪|治疗|魔力|增益|坐骑|智能互动|智能光标|瞄准模式|锁定|互动|使用物品|背包|地图|地图样式|设置|聊天|放大|缩小|药水|缩放|轮盘|无绑定|使用／互动|切换使用模式|快速坐骑|自动选择|装备配置 1|装备配置 2|装备配置 3|切换装备配置|模组按键|扩展控件|键盘按键|隐藏／显示游戏控制|循环地图透明度|切换触屏和鼠标|性能显示|弹出输入法|鼠标滚轮向上|鼠标滚轮向下|鼠标中键|鼠标左右键同按"
+    "跳跃|钩爪|治疗|魔力|增益|坐骑|智能互动|智能光标|瞄准模式|锁定|互动|使用物品|背包|地图|地图样式|设置|聊天|放大|缩小|药水|缩放|轮盘|无绑定|使用／互动|切换使用模式|快速坐骑|自动选择|装备配置 1|装备配置 2|装备配置 3|切换装备配置|模组按键|扩展控件|键盘按键|隐藏／显示游戏控制|循环地图透明度|切换触屏和鼠标|性能显示|弹出输入法|鼠标滚轮向上|鼠标滚轮向下|鼠标中键|鼠标左右键同按|降低地图透明度|提高地图透明度|冲刺|键盘面板|鼠标面板"
         .split('|')
 private val controlKinds = mapOf("Joystick" to 0, "Button" to 1, "RadialMenu" to 2, "Touchpad" to 4)
 internal val stickRoles = listOf("Move", "Aim", "Grapple", "Unbound")
@@ -244,28 +244,8 @@ internal fun visibleControls(profile: JSONObject, aspect: Float = 16f / 9, uiSca
             )
     }
     if (mode != 2 || saved == null) return controls
-    if (!preset.optBoolean("UseMobileLayoutPositions")) {
-        val preview = customPreviewControls(saved.objects(), controls).toMutableList()
-        val row = preview.indices.filter { preview[it].buttonBinding() in toolbarActions &&
-            preview[it].launcherData?.optBoolean("isVisible", true) != false }
-            .map { it to controlBounds(preview[it], profile, aspect, uiScale) }
-            .filter { (_, b) -> b.x >= .5f && b.y < .25f }.sortedByDescending { it.second.x }
-        if (row.isEmpty()) return preview
-        val last = row.first().second
-        var rightEdge = min(1f, last.x + last.width / 2)
-        val centerY = max(toolbarY / height, row.maxOf { it.second.height } / 2)
-        for ((index, b) in row) {
-            val control = preview[index]
-            val centerX = max(b.width / 2, rightEdge - b.width / 2)
-            val imported = control.launcherData != null
-            preview[index] = control.merged(
-                "X" to if (imported) centerX - b.width / 2 else centerX,
-                "Y" to if (imported) centerY - b.height / 2 else centerY,
-            )
-            rightEdge -= b.width
-        }
-        return preview
-    }
+    if (!preset.optBoolean("UseMobileLayoutPositions"))
+        return customPreviewControls(saved.objects(), controls)
     val skins = saved.objects().associateBy { it.optString("Id") }
     return controls.map { c ->
         skins[c.optString("Id")]?.let { skin ->

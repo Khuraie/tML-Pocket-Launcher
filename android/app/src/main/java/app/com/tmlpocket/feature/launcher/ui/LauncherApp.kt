@@ -47,19 +47,14 @@ internal fun LauncherApp(ui: LauncherUi, accepted: Boolean, crash: GameCrashRepo
                 StoreDownloadHost(ui) {
                     if (ui.launching && ui.launchError.isEmpty()) {
                         GameLoadingScreen(ui)
-                    } else if (ui.guidedSetupStage == GuidedSetupStage.ConvertingPe) {
-                        FullScreenPeConversionScreen(ui)
                     } else {
-                        workspace.SaveableStateProvider("launcher") { LauncherWindow(ui) }
+                        workspace.SaveableStateProvider("launcher") { LauncherTutorialHost(ui) { LauncherWindow(ui) } }
                         if (ui.launchError.isNotEmpty()) {
                             LaunchErrorDialog(ui)
                         } else {
                             LauncherUpdateDialog(ui)
                             if (crash != null) key(crash.session) { CrashReportDialog(ui, crash) }
                             ui.lowRamWarning?.let { LowRamDialog(ui, it) }
-                            if (ui.guidedSetupStage == GuidedSetupStage.PromptPeConvert) {
-                                ui.guidedSetupPePackage?.let { GuidedSetupPeDialog(ui, it) }
-                            }
                         }
                     }
                 }

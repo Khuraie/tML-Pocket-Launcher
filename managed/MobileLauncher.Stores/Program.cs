@@ -12,7 +12,7 @@ Directory.CreateDirectory(root);
 var steam = new SteamSession();
 var gog = new GogSession();
 var gate = new SemaphoreSlim(1);
-CancellationTokenSource? download = null;
+var transfers = new Dictionary<string, (CancellationTokenSource Source, bool LocalImport)>();
 using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
 File.Delete(endpoint); // A stopped Android process can leave its filesystem socket behind.
 listener.Bind(new UnixDomainSocketEndPoint(endpoint));
@@ -42,9 +42,20 @@ async Task HandleAsync(Socket socket)
             if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(supplied))) return;
             var method = request["method"]!.GetValue<string>();
             var data = request["params"]?.AsObject() ?? [];
-            if (method == "cancel") { download?.Cancel(); await ReplyAsync(true); return; }
-            // Per-request sockets and Steam job IDs let these read-only calls run during a transfer.
-            if (method is not ("steam.verify" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "gog.installers"))
+            if (method == "cancel")
+            {
+                bool found;
+                lock (transfers)
+                {
+                    found = transfers.TryGetValue(data["transferId"]!.GetValue<string>(), out var target);
+                    if (found) target.Source.Cancel();
+                }
+                await ReplyAsync(found);
+                return;
+            }
+            var isTransfer = method is "steam.download" or "workshop.download" or "gog.download" or "gog.import";
+            // Each transfer owns a socket, cancellation source and staging directory.
+            if (!isTransfer && method is not ("steam.verify" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "gog.installers"))
             {
                 await gate.WaitAsync();
                 entered = true;
@@ -100,7 +111,14 @@ async Task HandleAsync(Socket socket)
                 case "gog.import":
                     using (var task = new CancellationTokenSource(TimeSpan.FromHours(2)))
                     {
-                        download = task;
+                        var transferId = request["transferId"]!.GetValue<string>();
+                        lock (transfers)
+                        {
+                            var localImport = method == "gog.import";
+                            var active = transfers.Values.Count(transfer => transfer.LocalImport == localImport);
+                            if (active >= (localImport ? 1 : 5) || !transfers.TryAdd(transferId, (task, localImport)))
+                                throw new InvalidOperationException("下载任务已存在或已达到同时下载上限");
+                        }
                         var last = Environment.TickCount64;
                         void Progress(string text, int percent)
                         {
@@ -123,7 +141,7 @@ async Task HandleAsync(Socket socket)
                                 result = new { archive };
                             }
                         }
-                        finally { download = null; }
+                        finally { lock (transfers) transfers.Remove(transferId); }
                     }
                     break;
                 default: throw new ArgumentException("未知商店操作");
@@ -166,6 +184,9 @@ async Task<JsonObject> DownloadWorkshopAsync(JsonObject data, Action<string, int
             id = item.publishedfileid;
         }
         else id = ulong.Parse(data["id"]!.GetValue<string>());
-        return await WorkshopService.DownloadAsync(connection.Client, appId, id, root, progress, token);
+        var taskId = data["taskId"]!.GetValue<long>();
+        if (taskId <= 0) throw new ArgumentException("无效的下载任务编号");
+        var directory = Path.Combine(Path.GetDirectoryName(endpoint)!, "downloads", $"workshop-{taskId}");
+        return await WorkshopService.DownloadAsync(connection.Client, appId, id, directory, progress, token);
     }, ct);
 }

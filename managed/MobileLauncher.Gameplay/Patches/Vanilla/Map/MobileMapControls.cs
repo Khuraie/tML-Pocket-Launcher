@@ -57,32 +57,8 @@ internal static partial class MobileJoystickInput
 		return new(Vector2.Zero, 0, Vector2.Zero, 0, buttons, scale);
 	}
 
-	private static readonly HashSet<int> minimapZoomFingers = new();
-
-	private static bool ReadMinimapZoomContacts()
-	{
-		bool consumed = false;
-		for (int i = Contacts.Count - 1; i >= 0; i--) {
-			var contact = Contacts[i];
-			if (contact.State == TouchLocationState.Pressed) {
-				minimapZoomFingers.Remove(contact.Id);
-				int button = MobileMinimapSystem.ZoomButtonAt(contact.Position);
-				if (button < 0 || ButtonOwnsContact(contact.Id) || MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)) continue;
-				minimapZoomFingers.Add(contact.Id);
-				MobileMinimapSystem.ActivateZoomButton(button);
-			}
-			if (!minimapZoomFingers.Contains(contact.Id)) continue;
-			if (contact.IsReleased) minimapZoomFingers.Remove(contact.Id);
-			Contacts.RemoveAt(i);
-			consumed = true;
-		}
-		minimapZoomFingers.RemoveWhere(id => id == MouseContactId ? !mouseWasDown : !currentTouchFingerIds.Contains(id));
-		return consumed;
-	}
-
 	private static void ResetMapInteraction()
 	{
-		minimapZoomFingers.Clear();
 		ResetFullscreenMapGesture();
 		ResetScreenPinch();
 	}

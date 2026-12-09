@@ -56,11 +56,23 @@ internal class MobileControlsSettings(val userData: File) {
             val preset = presets.optJSONObject(index) ?: continue
             val controls = preset.optJSONArray("Controls") ?: continue
             val supported = JSONArray()
+            var legacyDeviceShortcuts = 0
             for (position in 0 until controls.length()) {
                 val control = controls.optJSONObject(position) ?: continue
                 val kind = control.optString("Kind", "0").lowercase()
                 if (kind !in SUPPORTED_KINDS) continue
                 val launcher = control.optJSONObject("Launcher")
+                val action = control.optString("Action")
+                if (launcher == null && kind in setOf("1", "button") &&
+                    when (control.optString("Id")) {
+                        "button-KeyboardPanel" -> action == "KeyboardPanel" || action == "46"
+                        "button-MousePanel" -> action == "MousePanel" || action == "47"
+                        else -> false
+                    }
+                ) {
+                    legacyDeviceShortcuts++
+                    continue
+                }
                 val data = launcher?.optJSONObject("Data")
                 if (launcher != null && (data == null || data.optString("type") !in SUPPORTED_TYPES)) continue
                 launcher?.remove("Assets")
@@ -85,7 +97,8 @@ internal class MobileControlsSettings(val userData: File) {
             }
             // The gameplay loader repairs a retired-only preset in its original slot.
             // Keep the original entries until then so an intentionally empty preset stays distinct.
-            if (supported.length() > 0) preset.put("Controls", supported)
+            if (supported.length() > 0 || legacyDeviceShortcuts == controls.length())
+                preset.put("Controls", supported)
         }
         return profile
     }

@@ -12,6 +12,7 @@ export interface FileSelection {
 export type FileKind =
   | 'terraria-steam'
   | 'terraria-gog'
+  | 'vulkan-driver'
   | 'tml'
   | 'mod'
   | 'texture'
@@ -56,6 +57,7 @@ interface BrowseOptions {
 const labels: Record<FileKind, string> = {
   'terraria-steam': 'Steam 资源 · ZIP',
   'terraria-gog': 'GOG 安装包 · .sh',
+  'vulkan-driver': 'Vulkan 驱动 · ZIP',
   tml: 'tModLoader · ZIP',
   mod: '游戏模组',
   texture: '材质包 · ZIP',

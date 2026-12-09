@@ -67,7 +67,7 @@ export interface NativePreferences extends Partial<Preferences> {
   steadyCores?: boolean;
   gpuHighClock?: boolean;
   turnipSysmem?: boolean;
-  vulkanDriver?: 'system' | 'turnip';
+  vulkanDriver?: string;
   renderResolutionPercent?: number;
   fixed1080p?: boolean;
   customResolutionEnabled?: boolean;
@@ -131,11 +131,13 @@ export interface NativeSnapshot {
   peContentMismatch?: boolean;
   storageGranted?: boolean;
   runtime: boolean;
+  effectiveRuntime?: '10' | '11';
   dotnetRuntimes?: ('10' | '11')[];
   net11DownloadSupported?: boolean;
   net11Installed?: boolean;
   modDevelopmentInstalled?: boolean;
   terraria: string | null;
+  androidPackage?: string;
   packageRevision?: number;
   terrariaSource?: TerrariaSource | null;
   installedTerraria?: NativeInstalledTerraria[];
@@ -147,6 +149,8 @@ export interface NativeSnapshot {
   packs: NativePack[];
   patches: NativePatch[];
   renderers?: NativeRenderer[];
+  customVulkanSupported?: boolean;
+  customVulkanDrivers?: { id: string; name: string }[];
   engineEffects?: { tier?: string };
   deviceInfo?: {
     model: string;

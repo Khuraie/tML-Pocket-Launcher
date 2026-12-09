@@ -207,7 +207,7 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 	{
 		Main.clrInput();
 		editingField = field; editText = initial; saveEdit = save; secretEdit = secret;
-		MobileTextInputSystem.Focus(this);
+		MobileTextInputSystem.Focus(this, fieldClick: true);
 		PlayerInput.WritingText = true;
 	}
 	private void FinishEdit(bool save)

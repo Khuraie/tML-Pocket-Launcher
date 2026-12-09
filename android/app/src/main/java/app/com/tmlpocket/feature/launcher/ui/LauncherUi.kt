@@ -25,9 +25,7 @@ internal enum class GuidedSetupStage {
     ChooseTml,
     DownloadingTml,
     CheckingPe,
-    PromptPeConvert,
     ManualAssets,
-    ConvertingPe,
 }
 
 internal interface ControlUi {
@@ -41,6 +39,8 @@ internal class LauncherUi(
     private val dispatch: suspend (String, JSONObject) -> Any,
 ) : ControlUi {
     var state by mutableStateOf(initial)
+    val terrariaResourceReady get() = state.optBoolean("terrariaResourceReady")
+    fun operationRunning(name: String) = state.optBoolean("operationBusy") && state.optString("operation") == name
     var loadingBackgroundVersion by mutableIntStateOf(0)
     var loadingArtworkVersion by mutableIntStateOf(0)
     var wallpaperVersion by mutableIntStateOf(0)
@@ -75,45 +75,57 @@ internal class LauncherUi(
     }
     var gameTab by mutableStateOf("terraria")
     var guidedSetupStage by mutableStateOf(GuidedSetupStage.Idle)
-    var guidedSetupPePackage by mutableStateOf<JSONObject?>(null)
     val guidedSetupActive get() = guidedSetupStage != GuidedSetupStage.Idle
 
     fun goHome() {
         while (pages.size > 1) pages.removeAt(pages.lastIndex)
     }
 
+    val needsRuntimeSetup get() = state.has("runtimeAvailability") && !state.optBoolean("runtime") &&
+        state.libraryString("tml").isNotEmpty() && state.libraryString("terraria").isNotEmpty() &&
+        !state.optBoolean("peContentMismatch")
+    val runtimeStatus get() = when {
+        !state.has("runtimeAvailability") -> "正在检查运行时…"
+        state.optBoolean("runtime") -> ".NET " + state.optString("effectiveRuntime")
+        else -> "运行时资产缺失"
+    }
+
     fun startGuidedSetup() {
         val tml = state.libraryString("tml")
         val mismatch = state.optBoolean("peContentMismatch")
         when {
-            tml.isEmpty() || mismatch -> {
-                guidedSetupPePackage = null
-                guidedSetupStage = GuidedSetupStage.ChooseTml
-                navigate("versions")
-            }
+            tml.isEmpty() || mismatch -> chooseGuidedTml()
             state.libraryString("terraria").isEmpty() -> advanceGuidedSetupToAssets()
+            needsRuntimeSetup -> {
+                guidedSetupStage = GuidedSetupStage.Idle
+                settingSection = "性能与运行"
+                navigate("settings")
+                notify(runtimeStatus)
+            }
             else -> {
-                guidedSetupPePackage = null
                 guidedSetupStage = GuidedSetupStage.Idle
                 goHome()
             }
         }
     }
 
+    fun chooseGuidedTml() {
+        guidedSetupStage = GuidedSetupStage.ChooseTml
+        navigate("versions")
+    }
+
     fun onGuidedTmlReady() {
         if (guidedSetupStage != GuidedSetupStage.ChooseTml && guidedSetupStage != GuidedSetupStage.DownloadingTml) return
         if (state.libraryString("terraria").isNotEmpty() && !state.optBoolean("peContentMismatch")) {
-            guidedSetupPePackage = null
             guidedSetupStage = GuidedSetupStage.Idle
             goHome()
-            notify("游戏准备完成，可以开始游玩！")
+            notify(if (state.optBoolean("ready")) "游戏准备完成，可以开始游玩！" else runtimeStatus)
         } else {
             advanceGuidedSetupToAssets()
         }
     }
 
     fun advanceGuidedSetupToAssets() {
-        guidedSetupPePackage = null
         guidedSetupStage = GuidedSetupStage.CheckingPe
         gameTab = "terraria"
         navigate("games")
@@ -122,14 +134,13 @@ internal class LauncherUi(
                 val inspection = request("terraria.mobile.inspect") as JSONObject
                 if (guidedSetupStage != GuidedSetupStage.CheckingPe) return@run
                 val packages = inspection.optJSONArray("packages").objects()
-                val detected = packages.firstOrNull { it.optString("status") == "unity" }
-                val targetTml = inspection.libraryString("targetTml")
-                if (detected != null && targetTml.isNotEmpty()) {
-                    guidedSetupPePackage = detected
-                    guidedSetupStage = GuidedSetupStage.PromptPeConvert
+                val compatible = packages.filter { it.optString("status") == "unity" }
+                val detected = compatible.singleOrNull()
+                if (detected != null && inspection.libraryString("targetTml").isNotEmpty()) {
+                    startGuidedAndroidSetup(detected)
                 } else {
                     guidedSetupStage = GuidedSetupStage.ManualAssets
-                    notify("未检测到兼容的 Terraria PE，请选择 Steam、GOG 或本地导入游戏资源。")
+                    if (compatible.isEmpty()) notify("未检测到兼容的 Terraria PE，请选择 Steam、GOG 或本地导入游戏资源。")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -141,40 +152,18 @@ internal class LauncherUi(
         }
     }
 
-    fun startGuidedPeConvert(pkg: JSONObject?) {
-        val pkgName = pkg?.optString("packageName")?.takeIf { it.isNotBlank() }
-        guidedSetupPePackage = null
-        guidedSetupStage = GuidedSetupStage.ConvertingPe
+    fun startGuidedAndroidSetup(pkg: JSONObject) {
+        guidedSetupStage = GuidedSetupStage.ManualAssets
         run {
-            try {
-                request("terraria.mobile.convert", if (pkgName != null) params("packageName" to pkgName) else JSONObject())
-                if (guidedSetupStage == GuidedSetupStage.ConvertingPe) {
-                    if (state.libraryString("terraria").isNotEmpty()) {
-                        guidedSetupStage = GuidedSetupStage.Idle
-                        goHome()
-                        notify("Terraria PE 资源转换完成！")
-                    } else {
-                        guidedSetupStage = GuidedSetupStage.ManualAssets
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (guidedSetupStage == GuidedSetupStage.ConvertingPe) {
-                    guidedSetupStage = GuidedSetupStage.ManualAssets
-                }
-                notify(failure.localizedMessage ?: failure.javaClass.simpleName)
+            request("terraria.mobile.use", params("packageName" to pkg.getString("packageName")))
+            if (guidedSetupStage == GuidedSetupStage.ManualAssets) {
+                guidedSetupStage = GuidedSetupStage.Idle
+                goHome()
             }
         }
     }
 
-    fun dismissGuidedPePromptToManual() {
-        guidedSetupPePackage = null
-        guidedSetupStage = GuidedSetupStage.ManualAssets
-    }
-
     fun cancelGuidedSetup() {
-        guidedSetupPePackage = null
         guidedSetupStage = GuidedSetupStage.Idle
     }
     var patchScope by mutableStateOf("game")
@@ -293,7 +282,7 @@ internal class LauncherUi(
                 if (!launching) return@run
                 missingPe = result?.optBoolean("missingTerrariaPe") == true
                 if (missingPe) {
-                    launchError = "本机未检测到 Google Play 版 Terraria PE。"
+                    launchError = "本机未检测到支持的 Terraria 手机版。"
                     launchDetail = launchError
                     launching = false
                 } else {

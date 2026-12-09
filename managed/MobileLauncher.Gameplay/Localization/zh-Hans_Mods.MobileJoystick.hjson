@@ -627,6 +627,10 @@ UI: {
 	LauncherLayerSector: 扇区
 	LauncherLayerSectorSelected: 选中扇区
 	LauncherLayerIndicator: 触摸指示器
+	ControlTextureSource: 材质切换
+	DefaultTextures: 默认材质
+	MobileTextures: 手机版材质
+	MobileTexturesUnavailable: 手机版材质（需先转换 PE 资源）
 	LauncherControlPacks: 启动器控件包
 	PackOpenFolder: 打开控件包文件夹
 	PackRefresh: 刷新来源列表
@@ -647,6 +651,7 @@ UI: {
 	Advanced: 高级
 	Aim: 瞄准
 	AimAndUse: 瞄准并使用
+	AimByCategory: 按类别
 	MouseLeftClick: 左键
 	MouseRightClick: 右键
 	MouseMiddleClick: 鼠标中键
@@ -884,6 +889,10 @@ UI: {
 	ItemNames: 物品名称
 	Join: 加入
 	Journey: 旅行
+	JourneyResearch: "研究"
+	JourneyDuplicate: "复制"
+	JourneyPowers: "旅途能力"
+	JourneyNoCopies: "完成物品研究后即可在这里复制。"
 	Joystick: 摇杆
 	JoystickRole: 摇杆类型
 	Jump: 跳跃
@@ -935,6 +944,12 @@ UI: {
 	PreviousHotbarSlot: 鼠标滚轮向上
 	NextHotbarSlot: 鼠标滚轮向下
 	PerformanceDisplay: 性能显示
+	KeyboardPanel: 键盘面板
+	MousePanel: 鼠标面板
+	PerformanceHudDetail: 性能显示详细程度
+	HudMinimal: 精简
+	HudStandard: 标准
+	HudDetailed: 详细
 	PerformanceMean: 平均帧时间
 	PerformanceWorst: 最慢帧
 	PerformanceResolution: 渲染分辨率
@@ -1066,6 +1081,8 @@ UI: {
 	OpaqueTooltips: 不透明提示框
 	Open: 打开
 	OpenUse: 打开 / 使用
+	DepositSelected: 存放
+	TakeSelected: 拿走
 	Other: 其他
 	Pants: 裤子
 	Parallax: 背景视差
@@ -1172,6 +1189,7 @@ UI: {
 		'''
 	UIFontSize: 界面字体大小
 	UIScale: 界面比例
+	ModUIScale: 模组界面比例
 	UnableToSaveSettings: 无法保存设置
 	Unbind: 取消绑定
 	Unbound: 未绑定

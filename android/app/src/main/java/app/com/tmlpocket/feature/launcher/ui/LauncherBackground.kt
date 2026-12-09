@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -170,7 +171,7 @@ internal fun LauncherBackground(ui: LauncherUi) {
     val surface = MaterialTheme.colorScheme.surface
     val background = p.optString("background")
     val version = ui.wallpaperVersion
-    val glass = p.optString("themeStyle", "liquid") == "liquid"
+    val glass = p.launcherThemeStyle == "liquid"
     val scene = LocalGlassScene.current
     val dark = surface.luminance() < .4f
     val view = LocalView.current
@@ -294,7 +295,7 @@ internal fun LauncherBackground(ui: LauncherUi) {
                         }
                     }
             }
-            else -> if (glass) LiquidBackdrop(dark) else if (p.optString("themeStyle","liquid") == "tml") TmlBackdrop(dark)
+            else -> if (glass) LiquidBackdrop(dark) else if (p.launcherThemeStyle == "tml") TmlBackdrop(dark)
         }
         val clearGlass = glass && p.optString("liquidVariant", "clear") != "regular"
         if (background == "custom" || (background == "diy" && !glass) || (background == "video" && clearGlass))

@@ -161,7 +161,7 @@ internal class CodePatchStore(private val directory: File) {
         return File(packages, parts[1] + ".json")
     }
 
-    fun plan(version: String): String {
+    fun plan(version: String, bundled: List<JSONObject> = emptyList()): String {
         val installed = list()
         // A launch starts after the previous game exited, so old payloads can be retired here.
         val revisions = installed.mapTo(mutableSetOf()) { it.getString("revision") }
@@ -169,7 +169,9 @@ internal class CodePatchStore(private val directory: File) {
             .forEach { it.deleteRecursively() }
         val reports = installed.mapTo(mutableSetOf()) { it.getString("statusFile") }
         status.listFiles().orEmpty().filter { it.extension == "json" && it.absolutePath !in reports }.forEach { it.delete() }
-        val selected = installed.filter { it.optBoolean("enabled") }
+        // An enabled built-in takes precedence over its previously imported standalone package.
+        val bundledImports = bundled.mapTo(mutableSetOf()) { it.getString("importId") }
+        val selected = bundled + installed.filter { it.optBoolean("enabled") && it.getString("id") !in bundledImports }
         if (selected.isEmpty()) return ""
         status.mkdirs()
         val active = selected.filter { item ->

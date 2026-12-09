@@ -66,7 +66,6 @@ constexpr std::size_t kMaxEditorCommands = 128;
 constexpr int kMaxEditorCommandBytes = 4095;
 std::deque<std::string> g_editor_commands;
 std::atomic<std::size_t> g_editor_command_count{0};
-std::atomic_bool g_touch_mouse_enabled{false};
 // World-scoped state published by the managed game thread, not Activity state.
 std::atomic_bool g_inventory_open{false};
 std::atomic_bool g_back_requested{false};
@@ -857,15 +856,6 @@ extern "C" int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int c
     }
     mobile_launcher_detach_current_thread();
     return size;
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeSetTouchMouseEnabled(JNIEnv*, jclass, jboolean enabled) {
-    g_touch_mouse_enabled.store(enabled == JNI_TRUE);
-}
-
-extern "C" int tml_pocket_bridge_touch_mouse_enabled() {
-    return g_touch_mouse_enabled.load() ? 1 : 0;
 }
 
 extern "C" int tml_pocket_bridge_take_keyboard_request() {

@@ -175,7 +175,8 @@ bool ensure_gl_initialized_locked(ANativeWindow* native_window) {
         return false;
     }
 
-    // Keep hardware VSync/presentation pacing without auto-halving 60 -> 30 FPS on transient spikes.
+    // Keep hardware VSync/presentation pacing without auto-halving 60 -> 30 FPS on transient spikes
+    // or auto-enabling extra pipeline latency.
     SwappyGL_setAutoSwapInterval(false);
     SwappyGL_setAutoPipelineMode(false);
     SwappyGL_setMaxAutoSwapIntervalNS(kSwappyMaxAutoSwapIntervalNs);
@@ -356,7 +357,8 @@ extern "C" int tml_swappy_vk_init_swapchain(
         return 0;
     }
 
-    // Keep hardware VSync/presentation pacing without auto-halving 60 -> 30 FPS on transient spikes.
+    // Keep hardware VSync/presentation pacing without auto-halving 60 -> 30 FPS on transient spikes
+    // or auto-enabling extra pipeline latency.
     SwappyVk_setAutoSwapInterval(false);
     SwappyVk_setAutoPipelineMode(false);
     SwappyVk_setMaxAutoSwapIntervalNS(mobile_launcher::kSwappyMaxAutoSwapIntervalNs);

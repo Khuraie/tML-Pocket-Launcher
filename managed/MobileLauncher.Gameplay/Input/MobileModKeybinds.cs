@@ -14,6 +14,23 @@ internal static class MobileModKeybinds
 {
     private static readonly HashSet<string> current = new(StringComparer.Ordinal);
     private static readonly HashSet<string> previous = new(StringComparer.Ordinal);
+    internal static readonly HashSet<string> HoldableRadialKeys = new(StringComparer.Ordinal);
+
+    internal struct RadialHold
+    {
+        private int lastSlot;
+        private long started;
+        internal void Update(int slot, string primary, IReadOnlyList<string> additional)
+        {
+            // A brief pass over a sector still leaves the release gesture free to choose another key.
+            long now = Environment.TickCount64;
+            if (started == 0 || slot != lastSlot) { lastSlot = slot; started = now; return; }
+            if (slot < 0 || now - started < 250 || HoldableRadialKeys.Count == 0) return;
+            if (HoldableRadialKeys.Contains(primary)) Hold(primary);
+            if (additional != null) foreach (var key in additional)
+                if (HoldableRadialKeys.Contains(key)) Hold(key);
+        }
+    }
     private static bool handledRecipeQuery;
     private static int cachedKeyCount = -1;
     private static string[] cachedWheelSlots = Array.Empty<string>();
@@ -162,8 +179,6 @@ internal static class MobileModKeybinds
         if (!triggers.Current.KeyStatus.TryGetValue(key, out bool physical)) return;
         bool down = physical || heldNow;
         bool old = triggers.Old.KeyStatus.TryGetValue(key, out bool value) && value;
-        if (heldNow && !previous.Contains(key))
-            ImproveGameKeybinds.OnTouchPress(key);
         triggers.Current.KeyStatus[key] = down;
         triggers.JustPressed.KeyStatus[key] = down && !old;
         triggers.JustReleased.KeyStatus[key] = !down && old;

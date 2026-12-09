@@ -125,10 +125,11 @@ public sealed partial class MobileExternalUiSystem
 		}
 	}
 
-	private static bool HitsLegacyView(Vector2 point)
+	private static bool HitsLegacyView(Vector2 point, int minLayer = -1)
 	{
-		foreach (var panel in drawingLegacyBounds) if (panel.Bounds.Contains(point.ToPoint())) return true;
-		foreach (var panel in visibleLegacyBounds) if (panel.Bounds.Contains(point.ToPoint())) return true;
+		bool Hit(ExternalUiBounds panel) => layerOrder.TryGetValue(panel.Name, out int order) && order >= minLayer && panel.Bounds.Contains(point.ToPoint());
+		foreach (var panel in drawingLegacyBounds) if (Hit(panel)) return true;
+		foreach (var panel in visibleLegacyBounds) if (!finishedLayers.Contains(panel.Name) && Hit(panel)) return true;
 		return false;
 	}
 }

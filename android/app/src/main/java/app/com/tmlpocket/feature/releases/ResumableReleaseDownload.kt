@@ -16,8 +16,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.UUID
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -35,11 +34,12 @@ internal class ResumableReleaseDownload(
     private val pendingMetadata = File(cacheDir, "tml-$cacheKey.json.tmp")
 
     fun download(): File {
-        // Shared across clients, with cancellation while waiting. Import owns only the returned ZIP.
+        // Only writers of the same resumable checkpoint need to wait for one another.
+        val checkpoint = partial.canonicalPath
         try {
-            while (true) {
+            while (!activeCheckpoints.add(checkpoint)) {
                 checkCancelled()
-                if (downloadLock.tryLock(100, TimeUnit.MILLISECONDS)) break
+                Thread.sleep(100)
             }
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -48,7 +48,7 @@ internal class ResumableReleaseDownload(
         try {
             checkCancelled()
             storage {
-                if (!cacheDir.isDirectory && !cacheDir.mkdirs()) throw IOException("无法创建下载缓存")
+                Files.createDirectories(cacheDir.toPath())
             }
             return transfer()
         } catch (error: DownloadException) {
@@ -65,7 +65,7 @@ internal class ResumableReleaseDownload(
         } catch (error: IOException) {
             throw DownloadException(DownloadError.NETWORK, "下载中断，可重试继续下载", cause = error)
         } finally {
-            downloadLock.unlock()
+            activeCheckpoints.remove(checkpoint)
         }
     }
 
@@ -366,7 +366,7 @@ internal class ResumableReleaseDownload(
     private fun invalid(message: String): Nothing = throw DownloadException(DownloadError.VALIDATION, message)
 
     companion object {
-        private val downloadLock = ReentrantLock()
+        private val activeCheckpoints = ConcurrentHashMap.newKeySet<String>()
         private const val MAX_METADATA_BYTES = 16 * 1024
         private const val MAX_HEADER_LENGTH = 2048
     }

@@ -519,7 +519,7 @@ private fun ControlKeyMapping(
                             "MOUSE_MIDDLE" to "鼠标中键",
                         ) +
                             gameActions.mapIndexedNotNull { i, name ->
-                                if (i in setOf(21, 22, 32, 33)) null
+                                if (name in setOf("RadialMenu", "Unbound", "LauncherControl", "KeyboardKey", "MapAlphaDown", "MapAlphaUp", "Dash")) null
                                 else ("ACTION_" + name) to actionLabels[i]
                             }
                     options.forEach { (code, text) ->

@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,7 +44,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun LoadingAnimation(ui: LauncherUi, modifier: Modifier = Modifier, background: Boolean = false) {
-    val theme = ui.preferences.optString("themeStyle", "liquid")
+    val theme = ui.preferences.launcherThemeStyle
     val motion = ui.preferences.optBoolean("motion", true)
     val context = androidx.compose.ui.platform.LocalContext.current
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
@@ -98,7 +99,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "launchProgress",
     )
-    val skin = ui.preferences.optString("themeStyle", "liquid")
+    val skin = ui.preferences.launcherThemeStyle
     val liquid = skin == "liquid"
     val colors = MaterialTheme.colorScheme
     val trackShape = RoundedCornerShape(if (skin == "tml") 2.dp else 999.dp)

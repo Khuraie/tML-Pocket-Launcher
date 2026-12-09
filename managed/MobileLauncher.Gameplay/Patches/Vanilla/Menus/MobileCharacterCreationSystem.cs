@@ -81,7 +81,7 @@ public sealed class MobileCharacterCreationSystem : MobileSystem
 		if (editing) FinishInput(true);
 		if (id < 11) { tab = id; return; }
 		if (id == 20) Click("Click_GoBack"); else if (id == 21) Click("Click_RandomizePlayer"); else if (id == 22) Click("Click_NamingAndCreating");
-		else if (id == 24) { editing = true; input = player.name ?? ""; Main.clrInput(); MobileTextInputSystem.Focus(this, R(542, 264, 358, 46)); }
+		else if (id == 24) { editing = true; input = player.name ?? ""; Main.clrInput(); MobileTextInputSystem.Focus(this, R(542, 264, 358, 46), fieldClick: true); }
 		else if (id == 25) popup = true;
 		else if (id >= 50 && id < 60) { player.skinVariant = Styles[id - 50]; Invoke("Click_CharClothStyle", null, null); }
 		else if (id >= 100 && id < 121) { int index = hairRow * 7 + id - 100; if (index < Main.Hairstyles.AvailableHairstyles.Count) player.hair = Main.Hairstyles.AvailableHairstyles[index]; }

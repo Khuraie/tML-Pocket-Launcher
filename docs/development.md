@@ -71,10 +71,10 @@ from the installed release. The converter assembles UI locally from PE sprites
 and programmatic drawings. The APK contains the mobile control recipes and
 `lib/arm64-v8a/libterraria_converter.so`. Run `check-apk.ps1` to verify the package.
 
-To convert the installed PE resources, select tModLoader `2026.09.3.1` and use
-**Games → Add game → Terraria PE → Convert resources**. The launcher
-stores and selects the resulting files in `games/terraria-android`. Start the
-game from **Home → Launch game**. The Installed tab can select desktop
+To use an installed Android edition, select tModLoader `2026.09.3.1` and
+use **Home → Launch game** with the international or Japanese Android edition installed.
+With no desktop source selected, the launcher detects the mobile package and
+prepares its assets in `games/terraria-android` during the first launch. The Installed tab can select desktop
 Terraria resources again.
 
 Keep at least 2 GiB free on the device during conversion. The converter uses the installed Terraria PE APK as the

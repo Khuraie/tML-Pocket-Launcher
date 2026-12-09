@@ -5,7 +5,9 @@
 #include <charconv>
 #include <exception>
 #include <list>
+#include <lz4.h>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <unordered_set>
 #include <zlib.h>
@@ -33,8 +35,6 @@ constexpr std::array<std::string_view, 8> fontReaders{
     "Microsoft.Xna.Framework.Content.CharReader",
     "Microsoft.Xna.Framework.Content.Vector3Reader",
 };
-std::unordered_set<uint32_t> audioSetupIds;
-
 void purgeNativeHeap()
 {
 #if defined(__ANDROID__) && defined(M_PURGE)
@@ -219,7 +219,7 @@ std::vector<int> musicOrder(View soundBank)
 }
 
 int music(const UnityResources &unity, const fs::path &workspace, const fs::path &content,
-    const Progress &progress)
+    const Progress &progress, std::unordered_set<uint32_t> &audioSetupIds)
 {
     constexpr uint32_t alignment = 2048, headerSize = 52, bankInfoSize = 96, entrySize = 24;
     const std::array<uint8_t, alignment> zeros{};
@@ -560,7 +560,7 @@ constexpr CanvasAdjustment canvasAdjustments[] = {
     {"Images/Tiles_552.xnb", 214, 36, 208, 36, 0, 0, 0x49d474e8},
 };
 
-Bytes adjustedTexture(const Required &item, const Image &image)
+Bytes adjustedTexture(const Required &item, const Image &image, TextureFormat format)
 {
     const auto rule = std::ranges::find(canvasAdjustments, item.path, &CanvasAdjustment::path);
     require(rule != std::end(canvasAdjustments) && image.width == rule->sourceWidth &&
@@ -573,34 +573,67 @@ Bytes adjustedTexture(const Required &item, const Image &image)
         std::copy_n(image.rgba.data() + image.offset(0, y), size_t(width) * 4,
             canvas.rgba.data() + canvas.offset(rule->x, y + rule->y));
     }
-    auto payload = texturePayload(std::move(canvas));
-    const auto pixels = View(payload).subspan(20);
+    const size_t pixelBytes = canvas.rgba.size();
+    auto payload = texturePayload(std::move(canvas), format);
+    const auto pixels = View(payload).last(pixelBytes);
     require(crc32(0, pixels.data(), pixels.size()) == rule->pixelCrc,
         "Adjusted texture pixels differ from the target profile");
     return payload;
 }
 
+struct TexturePack {
+    std::ofstream data, index;
+    Bytes compressed;
+    uint64_t offset = 0;
 
+    explicit TexturePack(const fs::path &output)
+        : data(outputFile(output / "textures.bin")), index(outputFile(output / "textures.tsv")) {}
+
+    void add(const Required &item, View raw) {
+        require(item.width > 0 && item.height > 0 && raw.size() == 12 + uint64_t(item.width) * item.height * 4 &&
+            raw.size() <= LZ4_MAX_INPUT_SIZE, "Invalid raw texture length");
+        require(item.path.ends_with(".xnb") && item.path.find_first_of("\t\r\n") == std::string::npos,
+            "Invalid texture inventory path");
+        compressed.resize(raw.size() - 1);
+        const int size = LZ4_compress_default(reinterpret_cast<const char *>(raw.data()),
+            reinterpret_cast<char *>(compressed.data()), static_cast<int>(raw.size()), static_cast<int>(compressed.size()));
+        const View record = size > 0 ? View(compressed).first(size) : raw;
+        write(data, record);
+        index << std::string_view(item.path).substr(0, item.path.size() - 4) << '\t' << offset << '\t'
+            << record.size() << '\t' << raw.size() << '\n';
+        offset += record.size();
+    }
+
+    void close() {
+        data.close();
+        index.close();
+    }
+};
 }
 
 std::string convert(const fs::path &workspace, const fs::path &output, const Progress &progress,
-    const char **stageOut)
+    const char **stageOut, ConversionMode mode)
 {
     const auto setStage = [&](const char *stage) {
         if (stageOut != nullptr) *stageOut = stage;
     };
-    audioSetupIds.clear();
+    require(mode == ConversionMode::Legacy || mode == ConversionMode::Install || mode == ConversionMode::TexturePack,
+        "Unknown Terraria conversion mode");
+    const bool packing = mode == ConversionMode::TexturePack;
     setStage("inventory");
-    const auto required = inventory(workspace / "inventory.tsv");
+    auto required = inventory(workspace / "inventory.tsv");
+    if (mode != ConversionMode::Legacy)
+        std::erase_if(required, [&](const Required &item) { return item.path.starts_with("Images/") != packing; });
+    if (packing) require(!required.empty(), "Texture inventory is empty");
     const auto content = output / "Content";
-    fs::create_directories(content);
+    fs::create_directories(packing ? output : content);
     setStage("extract");
-    UnityResources unity(workspace, progress);
+    UnityResources unity(workspace, progress, !packing);
     setStage("atlas-index");
     auto regions = readAtlasRegions(unity);
     const auto controlRecipes = workspace / "control-recipes";
     int controlSprites = 0;
-    if (fs::is_regular_file(controlRecipes)) {
+    if (!packing && fs::is_regular_file(controlRecipes)) {
         setStage("control-art");
         controlSprites = extractControlArt(unity, regions, controlRecipes, output / "mobile-controls");
         purgeNativeHeap();
@@ -714,6 +747,9 @@ std::string convert(const fs::path &workspace, const fs::path &output, const Pro
         return unpackSprite(sheets.front().second, *chosen);
     };
     int images = 0, sounds = 0, fonts = 0;
+    std::optional<TexturePack> pack;
+    if (packing) pack.emplace(output);
+    const auto format = packing ? TextureFormat::RawImage : TextureFormat::Xnb;
     std::vector<int> silentItemSounds;
     for (size_t step = 0; step < order.size(); ++step) {
         progress("assets", step, order.size());
@@ -755,9 +791,10 @@ std::string convert(const fs::path &workspace, const fs::path &output, const Pro
                     }
                 }
                 const auto payload = image.width == item.width && image.height == item.height
-                    ? texturePayload(std::move(image))
-                    : adjustedTexture(item, image);
-                writeXnb(content / item.path, textureReaders, payload);
+                    ? texturePayload(std::move(image), format)
+                    : adjustedTexture(item, image, format);
+                if (pack) pack->add(item, payload);
+                else writeXnb(content / item.path, textureReaders, payload);
                 ++images;
             } else if (item.path.starts_with("Sounds/")) {
                 Audio audio;
@@ -793,8 +830,13 @@ std::string convert(const fs::path &workspace, const fs::path &output, const Pro
     Regions().swap(regions);
     unity.releaseUnpacked(workspace);
     purgeNativeHeap();
+    if (pack) {
+        pack->close();
+        return "{\"complete\":true,\"converted\":{\"Images\":" + std::to_string(images) + "}}";
+    }
     setStage("music");
-    const auto tracks = music(unity, workspace, content, progress);
+    std::unordered_set<uint32_t> audioSetupIds;
+    const auto tracks = music(unity, workspace, content, progress, audioSetupIds);
     setStage("report");
     std::string report = "{\"complete\":true,\"missing\":[],\"required_files\":" +
         std::to_string(required.size() + 3) + ",\"converted\":{\"Images\":" + std::to_string(images) +

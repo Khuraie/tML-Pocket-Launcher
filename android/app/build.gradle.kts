@@ -86,6 +86,11 @@ val preparePatchCatalog by tasks.registering(MobileControlAssets::class) {
         include("Game/manifest.json", "Mods/*/manifest.json")
         into("patches")
     }
+    for (name in listOf("Calamity", "Fargo", "Wrath")) {
+        from(zipTree(file("../../plugins/BossEffects/$name.tmlpatch"))) {
+            into("patches/BossEffects/$name")
+        }
+    }
     into(assetsDirectory)
     assetsDirectory.set(layout.buildDirectory.dir("generated/patchCatalog"))
 }

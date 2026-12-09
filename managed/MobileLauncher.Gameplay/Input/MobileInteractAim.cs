@@ -9,34 +9,46 @@ internal static partial class MobileJoystickInput
 {
     private static int interactFingerId = int.MinValue, interactContactThisFrame = int.MinValue;
     private static MobileControlButton interactButton;
-    private static Vector2 interactStart;
-    private static bool interactDragging, interactCommitted;
+    internal static Vector2? DrawnCursor { get; set; }
+    private static Vector2 interactStart, interactTapPosition;
+    internal static bool InteractTapUsesCursor { get; private set; }
+    private static bool interactDragging, interactCommitted, interactHoldInWorld, interactStartedInBag;
+    private static int inventoryRepeatCountdown;
+    internal static bool InventoryInteractRepeat { get; private set; }
+    internal static bool InventoryInteractRepeated { get; set; }
+    private const int InventoryHoldDelay = 20, InventoryRepeatDelay = 7;
+    private static bool CanHoldInteractInWorld => CanUseWorldItem && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0;
     internal static Vector2 InteractKnobOffset { get; private set; }
     internal static MobileControlButton InteractButton => interactButton;
     internal static bool InteractHeld => interactFingerId != int.MinValue;
     internal static bool InteractDragging => InteractHeld && interactDragging;
     internal static bool InteractDragCommitted => interactCommitted && interactDragging;
-    internal static bool HasInteractAim => InteractDragging || interactCommitted;
+    internal static bool WorldInteractHeld => InteractHeld && interactHoldInWorld;
+    internal static bool HasInteractAim => InteractDragging || interactCommitted || WorldInteractHeld;
     private static bool IsInteractContact(int id) => id == interactFingerId || id == interactContactThisFrame;
 
     private static void ResetInteractAim()
     {
+        DrawnCursor = null;
+        InteractTapUsesCursor = false;
         interactFingerId = interactContactThisFrame = int.MinValue;
-        interactDragging = interactCommitted = false;
+        interactDragging = interactCommitted = interactHoldInWorld = interactStartedInBag = false;
+        InventoryInteractRepeat = InventoryInteractRepeated = false;
         InteractKnobOffset = Vector2.Zero;
     }
 
     private static void UpdateInteractAim()
     {
         interactContactThisFrame = int.MinValue;
-        interactCommitted = false;
+        interactCommitted = InventoryInteractRepeat = false;
         if (InteractHeld) {
             bool found = false;
             foreach (MobileTouchContact contact in Contacts) {
                 if (contact.Id != interactFingerId) continue;
                 found = true;
                 interactContactThisFrame = contact.Id;
-                if (contact.State == TouchLocationState.Invalid || !IsButtonAvailable(interactButton) || (!Main.mouseItem.IsAir && !MobileInventorySystem.Active)) {
+                if (contact.State == TouchLocationState.Invalid || !IsButtonAvailable(interactButton) || (!Main.mouseItem.IsAir && !MobileInventorySystem.Active)
+                    || interactHoldInWorld && !CanHoldInteractInWorld || interactStartedInBag && !MobileInventorySystem.Active) {
                     interactFingerId = int.MinValue;
                     break;
                 }
@@ -50,8 +62,14 @@ internal static partial class MobileJoystickInput
                 }
                 if (contact.IsReleased) {
                     interactFingerId = int.MinValue;
-                    interactCommitted = true;
-                    CurrentActions.Add(MobileControlAction.Interact);
+                    if (!interactHoldInWorld && !InventoryInteractRepeated) {
+                        interactCommitted = true;
+                        CurrentActions.Add(MobileControlAction.Interact);
+                    }
+                }
+                else if (interactStartedInBag && !interactDragging && --inventoryRepeatCountdown == 0) {
+                    InventoryInteractRepeat = true;
+                    inventoryRepeatCountdown = InventoryRepeatDelay;
                 }
                 break;
             }
@@ -68,6 +86,14 @@ internal static partial class MobileJoystickInput
                     interactFingerId = interactContactThisFrame = contact.Id;
                     interactButton = button;
                     interactStart = contact.Position;
+                    // Choose once so opening a panel cannot turn this hold into a release click.
+                    interactHoldInWorld = CanHoldInteractInWorld;
+                    interactStartedInBag = MobileInventorySystem.Active;
+                    InventoryInteractRepeated = false;
+                    inventoryRepeatCountdown = InventoryHoldDelay;
+                    // The HUD finger can hide or move the native cursor before its release.
+                    InteractTapUsesCursor = DrawnCursor.HasValue;
+                    interactTapPosition = DrawnCursor ?? SelectedInteractPosition();
                     interactDragging = false;
                     InteractKnobOffset = Vector2.Zero;
                     break;
@@ -75,12 +101,26 @@ internal static partial class MobileJoystickInput
                 if (InteractHeld) break;
             }
         }
+        if (WorldInteractHeld) CurrentActions.Add(PlaceButtonUsesLeft ? MobileControlAction.UseItem : MobileControlAction.Interact);
         if (interactContactThisFrame != int.MinValue) HasAnyControlTouch = true;
     }
 
     internal static Vector2 InteractAimPosition => interactDragging
         ? ClampCursor(MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) + InteractKnobOffset * CharacterAimRadius)
-        : new Vector2(PlayerInput.RealScreenWidth * .5f, PlayerInput.RealScreenHeight * .5f);
+        : WorldInteractHeld && AimOnlyWorld ? AimOnlyCursor : interactTapPosition;
+
+    private static Vector2 SelectedInteractPosition()
+    {
+        if (!Main.playerInventory) {
+            Vector2? target = MobileInteractionTarget.NativeTapTarget();
+            if (target.HasValue) return MobileWorldInteraction.ToScreen(target.Value);
+            if (Main.SmartCursorShowing && WorldGen.InWorld(Main.SmartCursorX, Main.SmartCursorY))
+                return MobileWorldInteraction.ToScreen(new Point(Main.SmartCursorX, Main.SmartCursorY).ToWorldCoordinates());
+            if (LockOnHelper.Enabled && LockOnHelper.AimedTarget is { active: true } npc)
+                return MobileWorldInteraction.ToScreen(npc.Center);
+        }
+        return new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight) * .5f;
+    }
 
     internal static float CharacterAimRadius => 80f * MobileJoystickLayout.GetControlScale(
         MobileJoystickConfig.Instance, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);

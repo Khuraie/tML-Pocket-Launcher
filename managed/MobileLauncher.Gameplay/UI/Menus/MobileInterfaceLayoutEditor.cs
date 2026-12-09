@@ -409,7 +409,7 @@ internal sealed class MobileInterfaceLayoutEditor
 	{
 		if (region == MobileInterfaceRegion.PauseMenu) {
 			int rows = MobilePauseMenu.Create(Terraria.Social.SocialAPI.Network?.CanInvite() == true, Terraria.Main.LocalPlayer.difficulty == 3).Length;
-			var layout = new MobileMenuLayout(width, height, false, MobileMenuSystem.PauseButtonCount(rows), editing: true);
+			var layout = new MobileMenuLayout(width, height, false, rows, editing: true);
 			return layout.VisibleBounds;
 		}
 		if (!MobileMenuPanelGeometry.Design(region).IsEmpty) return MobileMenuPanelGeometry.DefaultBounds(region, width, height);

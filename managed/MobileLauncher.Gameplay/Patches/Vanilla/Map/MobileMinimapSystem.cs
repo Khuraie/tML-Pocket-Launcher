@@ -91,9 +91,6 @@ public partial class MobileMinimapSystem : MobileSystem
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_frameOffset")]
 	private static extern ref Vector2 FrameOffset(MinimapFrame frame);
 
-	private static readonly System.Reflection.FieldInfo ZoomInButtonField = typeof(MinimapFrame).GetField("_zoomInButton",
-		System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-
 	public override void Load()
 	{
 		if (Main.dedServ) {
@@ -264,7 +261,6 @@ public partial class MobileMinimapSystem : MobileSystem
 		if (!UseMobileMap) { orig(frame, batch); return; }
 		if (NativeFrame != null) orig(frame, batch);
 		else DrawMobileFrame(frame, batch);
-		if (ShowZoomButtons) DrawZoomButtons(batch);
 	}
 
 	private void DrawMobileFrame(MinimapFrame frame, SpriteBatch batch)

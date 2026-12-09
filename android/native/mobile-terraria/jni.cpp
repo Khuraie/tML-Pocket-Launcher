@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <jni.h>
+#include <lz4.h>
 #include <new>
 
 namespace {
@@ -17,7 +18,7 @@ std::string path(JNIEnv *env, jstring value)
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_app_com_tmlpocket_feature_installation_MobileTerrariaConverter_convertNative(
-    JNIEnv *env, jobject, jstring workspace, jstring output, jobject callback)
+    JNIEnv *env, jobject, jstring workspace, jstring output, jobject callback, jint mode)
 {
     const char *stage = "init";
     try {
@@ -33,7 +34,7 @@ Java_app_com_tmlpocket_feature_installation_MobileTerrariaConverter_convertNativ
                 env->DeleteLocalRef(label);
                 if (env->ExceptionCheck()) throw std::runtime_error("Conversion progress callback failed");
                 if (!active) throw std::runtime_error("Mobile Terraria conversion cancelled");
-            }, &stage);
+            }, &stage, static_cast<terraria::ConversionMode>(mode));
         return env->NewStringUTF(report.c_str());
     } catch (const std::bad_alloc &) {
         if (!env->ExceptionCheck()) {
@@ -47,4 +48,11 @@ Java_app_com_tmlpocket_feature_installation_MobileTerrariaConverter_convertNativ
         if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/io/IOException"), failure.what());
         return nullptr;
     }
+}
+
+extern "C" JNIEXPORT int tml_pe_decode_lz4(const void *source, int sourceLength, void *output, int outputLength)
+{
+    if (!source || !output || sourceLength <= 0 || outputLength <= 0) return -1;
+    return LZ4_decompress_safe(static_cast<const char *>(source), static_cast<char *>(output),
+        sourceLength, outputLength);
 }
