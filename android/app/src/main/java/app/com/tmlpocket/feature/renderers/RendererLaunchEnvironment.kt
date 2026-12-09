@@ -38,7 +38,10 @@ object RendererLaunchEnvironment {
                     val mgDir = File(renderer.libraryDirectory, "mg-data").apply { mkdirs() }
                     put("MG_DIR_PATH", mgDir.absolutePath)
                 }
-                RendererBackend.DXVK, RendererBackend.ANGLE -> Unit
+                RendererBackend.ANGLE -> {
+                    put("FNA3D_OPENGL_LIBRARY", File(renderer.libraryDirectory, "libGLESv2_angle.so").absolutePath)
+                }
+                RendererBackend.DXVK -> Unit
             }
         }
 }

@@ -53,7 +53,7 @@ index f030b02..6487738 100644
  #define VULKAN_INSTANCE_FUNCTION(func) \
      PFN_##func func;
  #define VULKAN_DEVICE_FUNCTION(func) \
-@@ -4922,6 +4959,517 @@ static bool VULKAN_INTERNAL_EndCommandBuffer(
+@@ -4922,6 +4959,491 @@ static bool VULKAN_INTERNAL_EndCommandBuffer(
      return true;
  }
  
@@ -396,27 +396,6 @@ index f030b02..6487738 100644
 +    return true;
 +}
 +
-+static bool VULKAN_INTERNAL_IsAdreno8xx(const char *deviceName)
-+{
-+    const char *p;
-+    int model = 0;
-+    if (deviceName == NULL) {
-+        return false;
-+    }
-+    p = SDL_strstr(deviceName, "Adreno");
-+    if (p == NULL) {
-+        return false;
-+    }
-+    while (*p != '\0' && (*p < '0' || *p > '9')) {
-+        p += 1;
-+    }
-+    while (*p >= '0' && *p <= '9') {
-+        model = model * 10 + (*p - '0');
-+        p += 1;
-+    }
-+    return model >= 800 && model < 900;
-+}
-+
 +static void VULKAN_INTERNAL_InitPipelineCache(VulkanRenderer *renderer)
 +{
 +    VkPipelineCacheCreateInfo cacheCreateInfo;
@@ -437,11 +416,6 @@ index f030b02..6487738 100644
 +    renderer->pipelineCacheLastSavedCrc = 0;
 +    renderer->pipelineCacheShutdown = false;
 +    renderer->pipelineCacheWatchRegistered = false;
-+
-+    if (SDL_GetHint("TML_VULKAN_FORCE_LOADOP_LOAD") == NULL) {
-+        SDL_SetHint("TML_VULKAN_FORCE_LOADOP_LOAD",
-+            VULKAN_INTERNAL_IsAdreno8xx(renderer->physicalDeviceProperties.properties.deviceName) ? "1" : "0");
-+    }
 +
 +    SDL_zero(cacheCreateInfo);
 +    cacheCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;

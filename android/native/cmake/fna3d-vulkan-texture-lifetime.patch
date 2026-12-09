@@ -19,7 +19,7 @@
 @@ -360,6 +362,8 @@
  	SDL_GPUBuffer *buffer;
  	uint32_t size;
- 	uint64_t lastDrawGeneration;
+ 	SDL_AtomicInt lastDrawGeneration;
 +	struct SDLGPU_BufferHandle *nextDisposal;
 +	uint8_t isIndexBuffer;
  } SDLGPU_BufferHandle;
@@ -227,7 +227,7 @@
 @@ -4045,6 +4130,8 @@
  	);
  	bufferHandle->size = sizeInBytes;
- 	bufferHandle->lastDrawGeneration = 0;
+ 	SDL_SetAtomicInt(&bufferHandle->lastDrawGeneration, 0);
 +	bufferHandle->nextDisposal = NULL;
 +	bufferHandle->isIndexBuffer = 0;
  
@@ -236,7 +236,7 @@
 @@ -4069,29 +4156,38 @@
  	);
  	bufferHandle->size = (uint32_t) sizeInBytes;
- 	bufferHandle->lastDrawGeneration = 0;
+ 	SDL_SetAtomicInt(&bufferHandle->lastDrawGeneration, 0);
 +	bufferHandle->nextDisposal = NULL;
 +	bufferHandle->isIndexBuffer = 1;
  

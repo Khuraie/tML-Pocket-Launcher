@@ -2,6 +2,8 @@
 #include <android/log.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <link.h>
+#include <sys/stat.h>
 #include <SDL3/SDL_hints.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -18,7 +20,18 @@ PFN_vkGetInstanceProcAddr turnipProc = nullptr;
 // for every instance and surface created during the game process lifetime.
 void* turnipLoader = nullptr;
 
-bool checkDevice(PFN_vkGetInstanceProcAddr proc, bool requireTurnipName) {
+bool libraryLoaded(const std::string& path) {
+    struct stat wanted{};
+    if (stat(path.c_str(), &wanted) != 0) return false;
+    return dl_iterate_phdr([](dl_phdr_info* lib, size_t, void* data) {
+        const auto& expected = *static_cast<const struct stat*>(data);
+        struct stat loaded{};
+        return lib->dlpi_name && stat(lib->dlpi_name, &loaded) == 0 &&
+            loaded.st_dev == expected.st_dev && loaded.st_ino == expected.st_ino ? 1 : 0;
+    }, &wanted) != 0;
+}
+
+bool checkDevice(PFN_vkGetInstanceProcAddr proc, const std::string& path, bool requireTurnipName) {
     auto create = reinterpret_cast<PFN_vkCreateInstance>(proc(nullptr, "vkCreateInstance"));
     if (!create) return false;
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -48,7 +61,10 @@ bool checkDevice(PFN_vkGetInstanceProcAddr proc, bool requireTurnipName) {
                 properties(devices[i], &gpu);
                 __android_log_print(ANDROID_LOG_INFO, tag, "Driver reports %s (vendor %#x)", gpu.deviceName, gpu.vendorID);
                 // The SDK can return the system driver when a custom driver fails.
-                if (gpu.vendorID == 0x5143 && (!requireTurnipName || strstr(gpu.deviceName, "Turnip"))) found = true;
+                if (gpu.vendorID == 0x5143 && libraryLoaded(path) &&
+                    (!requireTurnipName || strstr(gpu.deviceName, "Turnip"))) {
+                    found = true;
+                }
             }
         }
     }
@@ -116,12 +132,15 @@ Java_app_com_tmlpocket_feature_renderers_TurnipDriver_prepare(
         return false;
     }
     if (!turnipLoader) {
+        const std::string driverPath = (!driverDirectory.empty() && driverDirectory.back() == '/')
+            ? (driverDirectory + soname)
+            : (driverDirectory + "/" + soname);
         void* handle = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL, ADRENOTOOLS_DRIVER_CUSTOM,
             driverDirectory.c_str(), libDirectory.c_str(), driverDirectory.c_str(),
             soname.c_str(), nullptr, nullptr);
         if (!handle) return false;
         auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(handle, "vkGetInstanceProcAddr"));
-        if (!proc || !checkDevice(proc, requireTurnipName != JNI_FALSE)) {
+        if (!proc || !checkDevice(proc, driverPath, requireTurnipName != JNI_FALSE)) {
             dlclose(handle);
             return false;
         }

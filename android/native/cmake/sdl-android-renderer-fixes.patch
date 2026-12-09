@@ -1,0 +1,181 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index cba02d8..d6df08b 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -6855,16 +6855,16 @@ static void VULKAN_INTERNAL_CycleActiveTexture(
+         false,
+         &container->header.info);
+ 
++    if (!texture) {
++        return;
++    }
++
+     VULKAN_INTERNAL_TextureTransitionToDefaultUsage(
+         renderer,
+         commandBuffer,
+         VULKAN_TEXTURE_USAGE_MODE_UNINITIALIZED,
+         texture);
+ 
+-    if (!texture) {
+-        return;
+-    }
+-
+     EXPAND_ARRAY_IF_NEEDED(
+         container->textures,
+         VulkanTexture *,
+@@ -12173,6 +12173,19 @@ static Uint8 VULKAN_INTERNAL_CreateInstance(VulkanRenderer *renderer)
+     appInfo.pEngineName = "SDLGPU";
+     appInfo.engineVersion = SDL_VERSION;
+     appInfo.apiVersion = VK_MAKE_VERSION(1, 0, 0);
++#ifdef SDL_PLATFORM_ANDROID
++    if (vkGetInstanceProcAddr != NULL) {
++        PFN_vkEnumerateInstanceVersion enumerateInstanceVersion =
++            (PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion");
++        if (enumerateInstanceVersion != NULL) {
++            uint32_t instanceVersion = VK_MAKE_VERSION(1, 0, 0);
++            if (enumerateInstanceVersion(&instanceVersion) == VK_SUCCESS &&
++                instanceVersion >= VK_API_VERSION_1_1) {
++                appInfo.apiVersion = VK_API_VERSION_1_1;
++            }
++        }
++    }
++#endif
+ 
+     createFlags = 0;
+ 
+diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
+index e3d0fc6..990fdac 100644
+--- a/src/video/SDL_egl.c
++++ b/src/video/SDL_egl.c
+@@ -365,6 +365,14 @@ static bool SDL_EGL_LoadLibraryInternal(SDL_VideoDevice *_this, const char *egl_
+ #if !defined(SDL_VIDEO_STATIC_ANGLE) && !defined(SDL_VIDEO_DRIVER_VITA)
+     /* A funny thing, loading EGL.so first does not work on the Raspberry, so we load libGL* first */
+     path = SDL_GetHint(SDL_HINT_OPENGL_LIBRARY);
++#ifdef SDL_PLATFORM_ANDROID
++    if (!path || !*path) {
++        const char *fna3d_gl_lib = SDL_getenv("FNA3D_OPENGL_LIBRARY");
++        if (fna3d_gl_lib && *fna3d_gl_lib) {
++            path = fna3d_gl_lib;
++        }
++    }
++#endif
+     if (path) {
+         opengl_dll_handle = SDL_LoadObject(path);
+     }
+diff --git a/src/video/android/SDL_androidgl.c b/src/video/android/SDL_androidgl.c
+index 05e6398..82a236f 100644
+--- a/src/video/android/SDL_androidgl.c
++++ b/src/video/android/SDL_androidgl.c
+@@ -34,22 +34,8 @@
+ #include <android/log.h>
+ #include <android/native_window.h>
+ #include <dlfcn.h>
+-#include <time.h>
+ #include <unistd.h>
+ 
+-#define FPS_SAMPLE_COUNT 5
+-#define FPS_UPDATE_INTERVAL_NS 100000000LL
+-
+-static Uint64 frame_times[FPS_SAMPLE_COUNT];
+-static int frame_index;
+-static int frame_count;
+-static Uint64 last_update_ns;
+-static float fps_current;
+-static float fps_smoothed;
+-static float frame_time_ms;
+-static char fps_env_buffer[64];
+-static bool fps_initialized;
+-
+ typedef bool (*OSMesaIsAvailableFn)(void);
+ typedef bool (*OSMesaIsInitializedFn)(void);
+ typedef bool (*OSMesaInitFn)(ANativeWindow *);
+@@ -188,70 +174,6 @@ static bool Android_IsOSMesaInitialized(void)
+     return osm_is_initialized ? osm_is_initialized() : false;
+ }
+ 
+-static Uint64 Android_GetTimeNS(void)
+-{
+-    struct timespec ts;
+-    clock_gettime(CLOCK_MONOTONIC, &ts);
+-    return (Uint64)ts.tv_sec * 1000000000ULL + (Uint64)ts.tv_nsec;
+-}
+-
+-static void Android_InitFPSTracking(void)
+-{
+-    if (fps_initialized) {
+-        return;
+-    }
+-
+-    fps_initialized = true;
+-    SDL_zeroa(frame_times);
+-    frame_index = 0;
+-    frame_count = 0;
+-    last_update_ns = Android_GetTimeNS();
+-    fps_current = 0.0f;
+-    fps_smoothed = 0.0f;
+-    frame_time_ms = 0.0f;
+-    SDL_setenv_unsafe("RAL_FPS", "0", 1);
+-    SDL_setenv_unsafe("RAL_FRAME_TIME", "0", 1);
+-}
+-
+-static void Android_UpdateFPS(void)
+-{
+-    Uint64 current_ns = Android_GetTimeNS();
+-    Uint64 elapsed_ns;
+-
+-    frame_times[frame_index] = current_ns;
+-    frame_index = (frame_index + 1) % FPS_SAMPLE_COUNT;
+-    if (frame_count < FPS_SAMPLE_COUNT) {
+-        ++frame_count;
+-    }
+-
+-    elapsed_ns = current_ns - last_update_ns;
+-    if (elapsed_ns < FPS_UPDATE_INTERVAL_NS) {
+-        return;
+-    }
+-    last_update_ns = current_ns;
+-
+-    if (frame_count >= 2) {
+-        int oldest_index = (frame_index - frame_count + FPS_SAMPLE_COUNT) % FPS_SAMPLE_COUNT;
+-        int newest_index = (frame_index - 1 + FPS_SAMPLE_COUNT) % FPS_SAMPLE_COUNT;
+-        Uint64 oldest_time = frame_times[oldest_index];
+-        Uint64 newest_time = frame_times[newest_index];
+-
+-        if (newest_time > oldest_time) {
+-            Uint64 window_duration_ns = newest_time - oldest_time;
+-            int frame_intervals = frame_count - 1;
+-
+-            fps_current = (float)frame_intervals * 1000000000.0f / (float)window_duration_ns;
+-            frame_time_ms = (float)window_duration_ns / (float)frame_intervals / 1000000.0f;
+-            fps_smoothed = (fps_smoothed <= 0.0f) ? fps_current : (fps_smoothed * 0.5f + fps_current * 0.5f);
+-        }
+-    }
+-
+-    SDL_snprintf(fps_env_buffer, sizeof(fps_env_buffer), "%.1f", fps_smoothed);
+-    SDL_setenv_unsafe("RAL_FPS", fps_env_buffer, 1);
+-    SDL_snprintf(fps_env_buffer, sizeof(fps_env_buffer), "%.2f", frame_time_ms);
+-    SDL_setenv_unsafe("RAL_FRAME_TIME", fps_env_buffer, 1);
+-}
+-
+ static bool Android_InitOSMesaContext(SDL_Window *window)
+ {
+     void *main_lib = Android_GetMainLibrary();
+@@ -355,9 +277,6 @@ bool Android_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
+ {
+     bool result;
+ 
+-    Android_InitFPSTracking();
+-    Android_UpdateFPS();
+-
+     Android_LockActivityMutex();
+ 
+     if (Android_IsOSMesaInitialized()) {
+@@ -548,7 +467,7 @@ SDL_FunctionPointer Android_GLES_GetProcAddress(SDL_VideoDevice *_this, const ch
+ 
+     retval = SDL_EGL_GetProcAddressInternal(_this, proc);
+ 
+-    if (!retval) {
++    if (!retval && !Android_IsCustomEGLRenderer()) {
+         static bool gles2_init_attempted;
+         static void *gles2_lib;
+ 

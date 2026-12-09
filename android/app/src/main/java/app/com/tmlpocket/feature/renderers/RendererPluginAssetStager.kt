@@ -1,5 +1,7 @@
 package app.com.tmlpocket.feature.renderers
 
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -19,6 +21,9 @@ class RendererPluginAssetStager(private val root: File) {
                 val cached = File(target, library.fileName)
                 cached.isFile && sha256(cached) == library.sha256
             }) {
+            plugin.libraries.forEach { library ->
+                lockLibraryPermissions(File(target, library.fileName))
+            }
             return StagedRenderer(plugin.identity, plugin.backend, target)
         }
         if (target.exists()) target.deleteRecursively()
@@ -42,12 +47,24 @@ class RendererPluginAssetStager(private val root: File) {
                 }
                 val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 require(actual == library.sha256) { "SHA-256 mismatch for ${library.fileName}" }
+                lockLibraryPermissions(output)
             }
             if (!target.exists()) require(temporary.renameTo(target)) { "Unable to publish renderer libraries" }
             return StagedRenderer(plugin.identity, plugin.backend, target)
         } catch (failure: Throwable) {
             temporary.deleteRecursively()
             throw failure
+        }
+    }
+
+    private fun lockLibraryPermissions(file: File) {
+        if (!file.name.endsWith(".so")) return
+        try {
+            Os.chmod(file.absolutePath, OsConstants.S_IRUSR or OsConstants.S_IXUSR)
+        } catch (_: Throwable) {
+            file.setWritable(false, false)
+            file.setReadable(true, true)
+            file.setExecutable(true, true)
         }
     }
 

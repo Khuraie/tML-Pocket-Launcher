@@ -114,6 +114,7 @@ object GameRuntime {
         setEnvironment("TML_GPU_HIGH_CLOCK", if (preferences.optBoolean("gpuHighClock")) "1" else "0")
         setEnvironment("TML_PERF_ADPF", if (adpfEnabled) "1" else "0")
         setEnvironment("TML_PERF_SWAPPY", if (swappyEnabled) "1" else "0")
+        setEnvironment("TML_PERF_SWAPPY_VK", "1")
         setEnvironment("TML_FAST_MOD_LOAD", if (preferences.optBoolean("fastModLoad", false)) "1" else "0")
         setEnvironment("TML_PERF_MOD_LOAD", if (preferences.optBoolean("modLoadFastPath", true)) "1" else "0")
         AndroidBridge.setPerformanceProfile(performanceProfile)
@@ -424,8 +425,9 @@ object GameRuntime {
         if (identity == RendererSelection.VULKAN) {
             if (selectedDriver != "system") {
                 if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
-                    // Swappy resolves device functions from Android's system Vulkan loader.
-                    setEnvironment("TML_PERF_SWAPPY", "0")
+                    // SwappyVk resolves device functions from Android's system Vulkan loader.
+                    // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL.
+                    setEnvironment("TML_PERF_SWAPPY_VK", "0")
                     if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                     Log.i(TAG, "Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo, SDL presentation)")
                 } else Log.w(TAG, "Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
@@ -445,25 +447,30 @@ object GameRuntime {
                 RendererPluginRepository.processAbis(),
             )
             val staged = repository.stage(identity)
+            RendererLaunchEnvironment.forRenderer(staged).forEach { (name, value) ->
+                setEnvironment(name, value)
+            }
             if (staged.backend == RendererBackend.DXVK) {
-                // Load in SONAME dependency order from the verified staging directory.
-                for (library in staged.backend.requiredLibraries) {
-                    System.load(File(staged.libraryDirectory, library).absolutePath)
-                }
                 if (selectedDriver != "system") {
                     if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
-                        setEnvironment("TML_PERF_SWAPPY", "0")
+                        setEnvironment("TML_PERF_SWAPPY_VK", "0")
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                     }
                 }
-            }
-            RendererLaunchEnvironment.forRenderer(staged).forEach { (name, value) ->
-                setEnvironment(name, value)
+                // Load in SONAME dependency order from the verified staging directory
+                // after renderer environment variables and custom Vulkan loader are configured.
+                for (library in staged.backend.requiredLibraries) {
+                    System.load(File(staged.libraryDirectory, library).absolutePath)
+                }
             }
             Log.i(TAG, "Using renderer plugin $identity from ${staged.libraryDirectory.absolutePath}")
             return staged.backend == RendererBackend.ANGLE
         } catch (failure: Throwable) {
             Log.e(TAG, "Renderer plugin $identity unavailable; using native OpenGL ES 3", failure)
+            setEnvironment("FNA3D_FORCE_DRIVER", "OpenGL")
+            setEnvironment("FNA3D_OPENGL_FORCE_ES3", "1")
+            setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
+            setEnvironment("TML_PERF_SWAPPY_VK", "1")
             AndroidBridge.setStartupStatus(
                 "使用系统渲染器",
                 "所选渲染器不可用，已回退到 OpenGL ES 3：${failure.message ?: "未知错误"}",

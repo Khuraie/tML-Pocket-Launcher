@@ -1,3 +1,5 @@
+diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
+index b7ed4ed..a745900 100644
 --- a/src/FNA3D_Driver_D3D11.c
 +++ b/src/FNA3D_Driver_D3D11.c
 @@ -65,6 +65,9 @@
@@ -10,7 +12,7 @@
  
  #ifndef DXGI_PRESENT_ALLOW_TEARING
  #define DXGI_PRESENT_ALLOW_TEARING 0x00000200UL
-@@ -5235,7 +5238,23 @@
+@@ -5235,7 +5238,36 @@ static uint8_t D3D11_PrepareWindowAttributes(uint32_t *flags)
  		return 0;
  	}
  #ifdef USE_SDL3
@@ -20,8 +22,21 @@
 +#ifdef __ANDROID__
 +    const char *loaderName = SDL_GetHint(SDL_HINT_VULKAN_LIBRARY);
 +    static void *loader;
-+    if (!loader) loader = dlopen(loaderName ? loaderName : "libvulkan.so", RTLD_NOW | RTLD_LOCAL);
-+    void *proc = loader ? dlsym(loader, "vkGetInstanceProcAddr") : NULL;
++    void *proc = NULL;
++    if (!loader && loaderName && *loaderName) {
++        loader = dlopen(loaderName, RTLD_NOW | RTLD_LOCAL);
++        proc = loader ? dlsym(loader, "vkGetInstanceProcAddr") : NULL;
++        if (!proc && loader) {
++            dlclose(loader);
++            loader = NULL;
++        }
++    }
++    if (!loader) {
++        loader = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
++    }
++    if (!proc && loader) {
++        proc = dlsym(loader, "vkGetInstanceProcAddr");
++    }
 +    if (!proc) return 0;
 +    char address[2 + sizeof(void *) * 2 + 1];
 +    SDL_snprintf(address, sizeof(address), "%p", loader);

@@ -95,10 +95,9 @@ object TurnipDriver {
         return File(dir, ".launch-pending")
     }
 
-    fun markFirstFrame(context: Context) {
+    fun markFirstFrame(@Suppress("UNUSED_PARAMETER") context: Context) {
         runCatching { activePendingMarker?.delete() }
         activePendingMarker = null
-        runCatching { pendingMarker(context, "turnip").delete() }
     }
 
     fun clearCrashFallback(context: Context, selection: String = "turnip") {

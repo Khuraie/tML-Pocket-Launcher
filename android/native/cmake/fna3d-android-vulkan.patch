@@ -1,6 +1,8 @@
+diff --git a/src/FNA3D.c b/src/FNA3D.c
+index e4af093..bd42bd1 100644
 --- a/src/FNA3D.c
 +++ b/src/FNA3D.c
-@@ -142,13 +142,29 @@
+@@ -142,13 +142,29 @@ uint32_t FNA3D_LinkedVersion(void)
  /* Driver Functions */
  
  static int32_t selectedDriver = -1;
@@ -31,7 +33,7 @@
  
  	/* Also check environment variable if SDL hint is not set */
  	if (hint == NULL)
-@@ -197,6 +213,9 @@
+@@ -197,6 +213,9 @@ uint32_t FNA3D_PrepareWindowAttributes(void)
  	}
  #endif
  
@@ -41,7 +43,7 @@
  	FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: hint=%s, iterating drivers...", hint ? hint : "(null)");
  	for (i = 0; drivers[i] != NULL; i += 1)
  	{
-@@ -219,7 +238,10 @@
+@@ -219,7 +238,10 @@ uint32_t FNA3D_PrepareWindowAttributes(void)
  	}
  	if (drivers[i] == NULL)
  	{
@@ -53,7 +55,7 @@
  	}
  	else
  	{
-@@ -247,10 +269,30 @@
+@@ -247,10 +269,33 @@ FNA3D_Device* FNA3D_CreateDevice(
  		return NULL;
  	}
  
@@ -80,7 +82,10 @@
 +				return NULL;
 +			}
 +			SDL_DestroyRenderer(bootstrap);
-+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++			if (!drivers[selectedDriver]->PrepareWindowAttributes(&flags))
++			{
++				return NULL;
++			}
 +		}
 +		device = drivers[selectedDriver]->CreateDevice(presentationParameters, debugMode);
 +	}
@@ -88,9 +93,11 @@
  }
  
  void FNA3D_DestroyDevice(FNA3D_Device *device)
+diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
+index 2e7e338..54e0695 100644
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
-@@ -533,6 +533,13 @@
+@@ -533,6 +533,13 @@ typedef struct SDLGPU_Renderer
  
  	SDL_GPUCopyPass *copyPass;
  	SDL_Mutex *copyPassMutex;
@@ -104,7 +111,7 @@
  
  	uint8_t shouldClearColorOnBeginPass;
  	uint8_t shouldClearDepthOnBeginPass;
-@@ -948,7 +955,6 @@
+@@ -948,7 +955,6 @@ static void SDLGPU_INTERNAL_ResetUploadCommandBufferState(
  	SDLGPU_Renderer *renderer
  ) {
  	renderer->uploadCommandBuffer = SDL_AcquireGPUCommandBuffer(renderer->device);
@@ -112,7 +119,7 @@
  
  	/* Reset state */
  	renderer->textureUploadCycleCount = 0;
-@@ -1019,7 +1025,11 @@
+@@ -1019,7 +1025,11 @@ static void SDLGPU_INTERNAL_FlushUploadCommands(
  	SDLGPU_Renderer *renderer
  ) {
  	SDL_LockMutex(renderer->copyPassMutex);
@@ -125,7 +132,7 @@
  	SDLGPU_INTERNAL_EndCopyPass(renderer);
  	SDL_SubmitGPUCommandBuffer(renderer->uploadCommandBuffer);
  	SDLGPU_INTERNAL_ResetUploadCommandBufferState(renderer);
-@@ -1118,6 +1128,33 @@
+@@ -1118,6 +1128,33 @@ static bool SDLGPU_INTERNAL_ClaimWindow(
  	return true;
  }
  
@@ -159,15 +166,14 @@
  static void SDLGPU_SwapBuffers(
  	FNA3D_Renderer *driverData,
  	FNA3D_Rect *sourceRectangle,
-@@ -1129,26 +1166,32 @@
+@@ -1129,26 +1166,32 @@ static void SDLGPU_SwapBuffers(
  	SDL_GPUBlitInfo blitInfo;
  	uint32_t width, height;
  	uint32_t i;
--
++	Uint64 start;
+ 
 -	SDL_LockMutex(renderer->copyPassMutex);
 -	SDLGPU_INTERNAL_EndCopyPass(renderer);
-+	Uint64 start;
-+
 +	SDL_LockMutex(renderer->presentMutex);
  	SDLGPU_INTERNAL_EndRenderPass(renderer);
  
@@ -198,7 +204,7 @@
  		blitInfo.source.texture = renderer->fauxBackbufferColorTexture->texture;
  		blitInfo.source.mip_level = 0;
  		blitInfo.source.layer_or_depth_plane = 0;
-@@ -1202,6 +1245,8 @@
+@@ -1202,6 +1245,8 @@ static void SDLGPU_SwapBuffers(
  		);
  	}
  
@@ -207,7 +213,7 @@
  	SDLGPU_INTERNAL_FlushCommands(renderer);
  
  	/* Reset bound RT state */
-@@ -1219,6 +1264,7 @@
+@@ -1219,6 +1264,7 @@ static void SDLGPU_SwapBuffers(
  	renderer->boundRenderTargetCount = 0;
  
  	SDL_UnlockMutex(renderer->copyPassMutex);
@@ -215,7 +221,7 @@
  }
  
  /* GDK Support */
-@@ -2587,11 +2633,11 @@
+@@ -2587,11 +2633,11 @@ static void SDLGPU_INTERNAL_DestroyFauxBackbuffer(
  		renderer->fauxBackbufferColorRenderbuffer = NULL;
  	}
  
@@ -232,7 +238,7 @@
  
  	if (renderer->fauxBackbufferDepthStencil != NULL)
  	{
-@@ -2741,6 +2787,7 @@
+@@ -2741,6 +2787,7 @@ static void SDLGPU_ResetBackbuffer(
  	SDL_GPUSwapchainComposition swapchainComposition;
  	SDL_GPUPresentMode presentMode;
  
@@ -240,7 +246,7 @@
  	SDL_LockMutex(renderer->copyPassMutex);
  	SDLGPU_INTERNAL_FlushCommandsAndStall(renderer);
  
-@@ -2782,7 +2829,9 @@
+@@ -2782,7 +2829,9 @@ static void SDLGPU_ResetBackbuffer(
  		presentationParameters->presentationInterval,
  		&presentMode
  	)) {
@@ -251,7 +257,7 @@
  		return;
  	}
  
-@@ -2794,6 +2843,7 @@
+@@ -2794,6 +2843,7 @@ static void SDLGPU_ResetBackbuffer(
  	);
  
  	SDL_UnlockMutex(renderer->copyPassMutex);
@@ -259,12 +265,10 @@
  }
  
  static void SDLGPU_GetBackbufferSize(
-@@ -3000,6 +3050,17 @@
- 	SDLGPU_INTERNAL_FreeTextureHandle(renderer, renderbufferHandle->textureHandle);
- 
+@@ -3002,6 +3052,17 @@ static void SDLGPU_AddDisposeRenderbuffer(
  	SDL_free(renderbufferHandle);
-+}
-+
+ }
+ 
 +static void SDLGPU_INTERNAL_LockForUpload(SDLGPU_Renderer *renderer, Uint32 bytes)
 +{
 +	Uint64 start = renderer->diagnostics ? SDL_GetTicksNS() : 0;
@@ -274,10 +278,12 @@
 +		renderer->uploadLockWaitNs += SDL_GetTicksNS() - start;
 +		renderer->uploadBytes += bytes;
 +	}
- }
- 
++}
++
  static void SDLGPU_INTERNAL_SetTextureData(
-@@ -3018,7 +3079,7 @@
+ 	SDLGPU_Renderer *renderer,
+ 	SDL_GPUTexture *texture,
+@@ -3018,7 +3079,7 @@ static void SDLGPU_INTERNAL_SetTextureData(
  	uint32_t dataLength,
  	bool cycleTexture
  ) {
@@ -286,7 +292,7 @@
  
  	SDL_GPUTextureRegion textureRegion;
  	SDL_GPUTextureTransferInfo textureCopyParams;
-@@ -3088,6 +3149,7 @@
+@@ -3088,6 +3149,7 @@ static void SDLGPU_INTERNAL_SetTextureData(
  	textureCopyParams.pixels_per_row = 0;	/* default, assume tightly packed */
  	textureCopyParams.rows_per_layer = 0;	/* default, assume tightly packed */
  
@@ -294,7 +300,7 @@
  	SDL_UploadToGPUTexture(
  		renderer->copyPass,
  		&textureCopyParams,
-@@ -3367,7 +3429,7 @@
+@@ -3367,7 +3429,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
  	uint32_t dataLength,
  	bool cycle
  ) {
@@ -303,7 +309,7 @@
  
  	SDL_GPUTransferBufferCreateInfo transferBufferCreateInfo;
  	SDL_GPUTransferBufferLocation transferLocation;
-@@ -3423,6 +3485,7 @@
+@@ -3423,6 +3485,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
  	bufferRegion.offset = dstOffset;
  	bufferRegion.size = dataLength;
  
@@ -311,7 +317,7 @@
  	SDL_UploadToGPUBuffer(
  		renderer->copyPass,
  		&transferLocation,
-@@ -3537,6 +3600,7 @@
+@@ -3537,6 +3600,7 @@ static void SDLGPU_INTERNAL_GetTextureData(
  	SDL_GPUTransferBufferCreateInfo transferBufferCreateInfo;
  	uint8_t *src;
  
@@ -319,7 +325,7 @@
  	SDL_LockMutex(renderer->copyPassMutex);
  
  	/* Create transfer buffer if necessary */
-@@ -3590,6 +3654,7 @@
+@@ -3590,6 +3654,7 @@ static void SDLGPU_INTERNAL_GetTextureData(
  	/* Flush rendering so the target data is up-to-date */
  	SDLGPU_INTERNAL_FlushCommands(renderer);
  
@@ -327,7 +333,7 @@
  	SDL_DownloadFromGPUTexture(
  		renderer->copyPass,
  		&region,
-@@ -3605,6 +3670,7 @@
+@@ -3605,6 +3670,7 @@ static void SDLGPU_INTERNAL_GetTextureData(
  	SDL_UnmapGPUTransferBuffer(renderer->device, renderer->textureDownloadBuffer);
  
  	SDL_UnlockMutex(renderer->copyPassMutex);
@@ -335,7 +341,7 @@
  }
  
  static void SDLGPU_INTERNAL_GetBufferData(
-@@ -3659,6 +3725,7 @@
+@@ -3659,6 +3725,7 @@ static void SDLGPU_INTERNAL_GetBufferData(
  	transferLocation.transfer_buffer = renderer->bufferDownloadBuffer;
  	transferLocation.offset = 0;
  
@@ -343,7 +349,7 @@
  	SDL_DownloadFromGPUBuffer(
  		renderer->copyPass,
  		&bufferRegion,
-@@ -4164,6 +4231,7 @@
+@@ -4164,6 +4231,7 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
  	int32_t i, j;
  
  	// Completely flush command buffers and stall
@@ -351,7 +357,7 @@
  	SDL_LockMutex(renderer->copyPassMutex);
  
  	/* Ignore any pending render passes, they're getting canceled anyway */
-@@ -4176,7 +4244,9 @@
+@@ -4176,7 +4244,9 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
  	SDL_WaitForGPUIdle(renderer->device);
  
  	SDL_UnlockMutex(renderer->copyPassMutex);
@@ -361,7 +367,7 @@
  
  	if (renderer->textureDownloadBuffer != NULL)
  	{
-@@ -4331,6 +4401,9 @@
+@@ -4331,6 +4401,9 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  
  	renderer->device = device;
  	renderer->copyPassMutex = SDL_CreateMutex();
@@ -371,7 +377,7 @@
  
  	result->driverData = (FNA3D_Renderer*) renderer;
  
-@@ -4353,9 +4426,7 @@
+@@ -4353,9 +4426,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  		renderer,
  		(SDL_Window*) presentationParameters->deviceWindowHandle
  	)) {
@@ -382,7 +388,7 @@
  	}
  
  	if (!XNAToSDL_PresentMode(
-@@ -4364,10 +4435,8 @@
+@@ -4364,10 +4435,8 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  		presentationParameters->presentationInterval,
  		&desiredPresentMode
  	)) {
@@ -395,7 +401,7 @@
  	}
  
  	if (!SDL_SetGPUSwapchainParameters(
-@@ -4376,10 +4445,8 @@
+@@ -4376,10 +4445,8 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  		swapchainComposition,
  		desiredPresentMode
  	)) {
@@ -408,7 +414,7 @@
  	}
  
  	SDLGPU_INTERNAL_CreateFauxBackbuffer(
-@@ -4389,10 +4456,8 @@
+@@ -4389,10 +4456,8 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  
  	if (renderer->fauxBackbufferColorTexture == NULL)
  	{
@@ -421,7 +427,7 @@
  	}
  
  	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-@@ -4406,10 +4471,8 @@
+@@ -4406,10 +4471,8 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  
  	if (renderer->textureUploadBuffer == NULL)
  	{
@@ -434,7 +440,7 @@
  	}
  
  	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-@@ -4421,6 +4484,12 @@
+@@ -4421,6 +4484,12 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  		&transferBufferCreateInfo
  	);
  
@@ -447,7 +453,7 @@
  	/*
  	 * Initialize renderer members not covered by SDL_memset('\0')
  	 */
-@@ -4442,9 +4511,7 @@
+@@ -4442,9 +4511,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	if (renderer->mojoshaderContext == NULL)
  	{
  		FNA3D_LogError("Could not create MojoShader context: %s", MOJOSHADER_sdlGetError(NULL));
@@ -458,7 +464,7 @@
  	}
  
  	/* Determine capabilities */
-@@ -4627,6 +4694,20 @@
+@@ -4627,6 +4694,20 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  #endif
  
  	return result;

@@ -389,9 +389,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeSetAdpfPaused(
     }
 #endif
     mobile_launcher::adpf_set_paused(paused == JNI_TRUE);
-    if (paused == JNI_FALSE) {
-        mobile_launcher::swappy_request_reset();
-    }
+    mobile_launcher::swappy_set_paused(paused == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT void JNICALL

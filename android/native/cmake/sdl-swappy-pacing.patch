@@ -1,5 +1,34 @@
+diff --git a/src/core/android/SDL_android.c b/src/core/android/SDL_android.c
+index e80e1c0..fd2ffcc 100644
+--- a/src/core/android/SDL_android.c
++++ b/src/core/android/SDL_android.c
+@@ -1286,6 +1286,10 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(onNativeSurfaceChanged)(JNIEnv *env, j
+     SDL_UnlockMutex(Android_ActivityMutex);
+ }
+ 
++#if defined(SDL_VIDEO_DRIVER_ANDROID) && defined(SDL_VIDEO_OPENGL_EGL)
++extern bool Android_IsSwappyGLSwapInFlight(void);
++#endif
++
+ // Called from surfaceDestroyed()
+ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(onNativeSurfaceDestroyed)(JNIEnv *env, jclass jcls)
+ {
+@@ -1298,8 +1302,12 @@ retry:
+     if (Android_Window) {
+         SDL_WindowData *data = Android_Window->internal;
+ 
+-        // Wait for Main thread being paused and context un-activated to release 'egl_surface'
++        // Wait for Main thread being paused and context un-activated (and any SwappyGL swap finished) to release 'egl_surface'
++#if defined(SDL_VIDEO_DRIVER_ANDROID) && defined(SDL_VIDEO_OPENGL_EGL)
++        if ((Android_Window->flags & SDL_WINDOW_OPENGL) && (!data->backup_done || Android_IsSwappyGLSwapInFlight())) {
++#else
+         if ((Android_Window->flags & SDL_WINDOW_OPENGL) && !data->backup_done) {
++#endif
+             nb_attempt -= 1;
+             if (nb_attempt == 0) {
+                 SDL_SetError("Try to release egl_surface with context probably still active");
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index b4fe30f..321b87d 100644
+index 6487738..fb80185 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
 @@ -34,6 +34,80 @@
@@ -118,7 +147,7 @@ index b4fe30f..321b87d 100644
 +#ifdef SDL_PLATFORM_ANDROID
 +    windowData->swappyActive = false;
 +    bool wantSwappy = false;
-+    if (windowData->presentMode != SDL_GPU_PRESENTMODE_IMMEDIATE) {
++    if (windowData->presentMode == SDL_GPU_PRESENTMODE_VSYNC) {
 +        const VulkanSwappyBridge *swappy = VULKAN_INTERNAL_GetSwappyBridge();
 +        if (swappy != NULL && swappy->isEnabledConfig()) {
 +            wantSwappy = true;
@@ -352,10 +381,10 @@ index b4fe30f..321b87d 100644
  }
  
 diff --git a/src/video/android/SDL_androidgl.c b/src/video/android/SDL_androidgl.c
-index 46dcc9e..4fd7ac5 100644
+index 20ba62e..05e6398 100644
 --- a/src/video/android/SDL_androidgl.c
 +++ b/src/video/android/SDL_androidgl.c
-@@ -55,6 +55,19 @@ typedef bool (*OSMesaIsInitializedFn)(void);
+@@ -55,6 +55,27 @@ typedef bool (*OSMesaIsInitializedFn)(void);
  typedef bool (*OSMesaInitFn)(ANativeWindow *);
  typedef void (*OSMesaSwapBuffersFn)(void);
  typedef SDL_FunctionPointer (*OSMesaGetProcAddressFn)(const char *);
@@ -372,10 +401,18 @@ index 46dcc9e..4fd7ac5 100644
 +    TmlSwappyGlSetBypassedFn setGlBypassed;
 +    TmlSwappyGlDestroyFn destroy;
 +} AndroidSwappyGLBridge;
++
++static SDL_AtomicInt Android_SwappyGLSwapInFlight;
++
++bool Android_IsSwappyGLSwapInFlight(void);
++bool Android_IsSwappyGLSwapInFlight(void)
++{
++    return SDL_GetAtomicInt(&Android_SwappyGLSwapInFlight) > 0;
++}
  
  static bool Android_IsOSMesaRequested(void)
  {
-@@ -71,17 +84,82 @@ static bool Android_IsOSMesaRequested(void)
+@@ -71,17 +92,82 @@ static bool Android_IsOSMesaRequested(void)
  
  static void *Android_GetMainLibrary(void)
  {
@@ -462,7 +499,7 @@ index 46dcc9e..4fd7ac5 100644
  static bool Android_IsOSMesaInitialized(void)
  {
      static bool lookup_attempted;
-@@ -243,9 +321,25 @@ SDL_GLContext Android_GLES_CreateContext(SDL_VideoDevice *_this, SDL_Window *win
+@@ -243,9 +329,25 @@ SDL_GLContext Android_GLES_CreateContext(SDL_VideoDevice *_this, SDL_Window *win
      }
  
      result = SDL_EGL_CreateContext(_this, window->internal->egl_surface);
@@ -488,7 +525,7 @@ index 46dcc9e..4fd7ac5 100644
      return result;
  }
  
-@@ -277,7 +371,43 @@ bool Android_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
+@@ -277,7 +379,44 @@ bool Android_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
          }
      }
  
@@ -497,6 +534,8 @@ index 46dcc9e..4fd7ac5 100644
 +        const AndroidSwappyGLBridge *swappy = Android_IsCustomEGLRenderer() ? NULL : Android_GetSwappyGLBridge();
 +        int swappy_rc = 0;
 +        const bool can_use_swappy = swappy && _this->egl_data && window && window->internal &&
++            !window->internal->backup_done &&
++            window->internal->native_window != NULL &&
 +            _this->egl_data->egl_swapinterval != 0 &&
 +            _this->egl_data->egl_display != EGL_NO_DISPLAY &&
 +            window->internal->egl_surface != EGL_NO_SURFACE;
@@ -507,15 +546,13 @@ index 46dcc9e..4fd7ac5 100644
 +            EGLDisplay display = _this->egl_data->egl_display;
 +            EGLSurface surface = window->internal->egl_surface;
 +            ANativeWindow *native_window = window->internal->native_window;
-+            if (native_window) {
-+                ANativeWindow_acquire(native_window);
-+            }
++            ANativeWindow_acquire(native_window);
++            SDL_AddAtomicInt(&Android_SwappyGLSwapInFlight, 1);
 +            // Release ActivityMutex before SwappyGL_swap (may invoke JNI/Choreographer or wait on VSync).
 +            Android_UnlockActivityMutex();
 +            swappy_rc = swappy->swap(display, surface, native_window);
-+            if (native_window) {
-+                ANativeWindow_release(native_window);
-+            }
++            SDL_AddAtomicInt(&Android_SwappyGLSwapInFlight, -1);
++            ANativeWindow_release(native_window);
 +            if (swappy_rc > 0) {
 +                return true;
 +            }
@@ -524,7 +561,8 @@ index 46dcc9e..4fd7ac5 100644
 +            }
 +            Android_LockActivityMutex();
 +        }
-+        if (window && window->internal && window->internal->egl_surface != EGL_NO_SURFACE) {
++        if (window && window->internal && !window->internal->backup_done &&
++            window->internal->egl_surface != EGL_NO_SURFACE) {
 +            result = SDL_EGL_SwapBuffers(_this, window->internal->egl_surface);
 +        } else {
 +            result = false;
@@ -533,7 +571,7 @@ index 46dcc9e..4fd7ac5 100644
  
      Android_UnlockActivityMutex();
  
-@@ -450,6 +580,13 @@ bool Android_GLES_DestroyContext(SDL_VideoDevice *_this, SDL_GLContext context)
+@@ -450,6 +589,13 @@ bool Android_GLES_DestroyContext(SDL_VideoDevice *_this, SDL_GLContext context)
          return true;
      }
  

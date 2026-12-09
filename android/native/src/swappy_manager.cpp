@@ -30,6 +30,7 @@ namespace {
 std::mutex g_swappy_mutex;
 std::atomic<bool> g_any_swappy_active{false};
 std::atomic<bool> g_shutting_down{false};
+std::atomic<bool> g_paused{false};
 std::atomic<std::int32_t> g_target_fps{kSwappyDefaultTargetFps};
 std::atomic<bool> g_vk_interval_dirty{false};
 std::atomic<bool> g_gl_interval_dirty{false};
@@ -43,8 +44,10 @@ std::uint64_t g_vk_refresh_ns = 0;
 std::vector<std::uint64_t> g_vk_supported_refresh_ns;
 std::uint64_t g_vk_applied_swap_ns = 0;
 
+constexpr int kGlMaxConsecutiveFailures = 3;
 bool g_gl_active = false;
 bool g_gl_swap_failed = false;
+std::atomic<int> g_gl_consecutive_failures{0};
 std::atomic<bool> g_gl_bypassed{false};
 bool g_gl_unavailable = false;
 ANativeWindow* g_gl_window = nullptr;
@@ -74,6 +77,11 @@ bool is_enabled_by_env() {
     const char* frame_cap = std::getenv("TML_GAME_FRAME_RATE_CAP");
     return (frame_cap == nullptr || std::strcmp(frame_cap, "0") != 0) &&
         !swappy_is_disabled_env_value(std::getenv("TML_PERF_SWAPPY"));
+}
+
+bool is_vk_enabled_by_env() {
+    return is_enabled_by_env() &&
+        !swappy_is_disabled_env_value(std::getenv("TML_PERF_SWAPPY_VK"));
 }
 
 void update_any_active_locked() {
@@ -127,12 +135,15 @@ void apply_gl_swap_interval_locked() {
 
 bool ensure_gl_initialized_locked(ANativeWindow* native_window) {
     if (g_gl_active) {
-        if (g_gl_swap_failed) {
-            return false;
-        }
         if (native_window != nullptr && native_window != g_gl_window) {
             SwappyGL_setWindow(native_window);
             g_gl_window = native_window;
+            g_gl_swap_failed = false;
+            g_gl_consecutive_failures.store(0, std::memory_order_release);
+            update_any_active_locked();
+        }
+        if (g_gl_swap_failed) {
+            return false;
         }
         return true;
     }
@@ -183,6 +194,8 @@ bool ensure_gl_initialized_locked(ANativeWindow* native_window) {
     }
 
     g_gl_active = true;
+    g_gl_swap_failed = false;
+    g_gl_consecutive_failures.store(0, std::memory_order_release);
     g_gl_applied_swap_ns = 0;
     g_gl_interval_dirty.store(false, std::memory_order_release);
     g_gl_reset_requested.store(false, std::memory_order_release);
@@ -211,6 +224,19 @@ bool swappy_is_active() {
     return g_any_swappy_active.load(std::memory_order_acquire);
 }
 
+void swappy_set_paused(bool paused) {
+    g_paused.store(paused, std::memory_order_release);
+    if (!paused) {
+        {
+            std::lock_guard lock(g_swappy_mutex);
+            g_gl_swap_failed = false;
+            g_gl_consecutive_failures.store(0, std::memory_order_release);
+            update_any_active_locked();
+        }
+        swappy_request_reset();
+    }
+}
+
 void swappy_request_reset() {
     g_vk_reset_requested.store(true, std::memory_order_release);
     g_gl_reset_requested.store(true, std::memory_order_release);
@@ -219,7 +245,10 @@ void swappy_request_reset() {
 void swappy_reset_for_activity() {
     std::lock_guard lock(g_swappy_mutex);
     g_shutting_down.store(false, std::memory_order_release);
+    g_paused.store(false, std::memory_order_release);
     g_gl_unavailable = false;
+    g_gl_swap_failed = false;
+    g_gl_consecutive_failures.store(0, std::memory_order_release);
     g_gl_bypassed.store(false, std::memory_order_release);
     update_any_active_locked();
 }
@@ -236,7 +265,7 @@ extern "C" int tml_swappy_is_enabled_config() {
     if (mobile_launcher::g_shutting_down.load(std::memory_order_acquire)) {
         return 0;
     }
-    return mobile_launcher::is_enabled_by_env() ? 1 : 0;
+    return mobile_launcher::is_vk_enabled_by_env() ? 1 : 0;
 }
 
 extern "C" void tml_swappy_vk_determine_device_extensions(
@@ -248,7 +277,7 @@ extern "C" void tml_swappy_vk_determine_device_extensions(
     if (required_extension_count == nullptr) {
         return;
     }
-    if (!mobile_launcher::is_enabled_by_env() || physical_device == nullptr) {
+    if (!mobile_launcher::is_vk_enabled_by_env() || physical_device == nullptr) {
         *required_extension_count = 0;
         return;
     }
@@ -264,7 +293,7 @@ extern "C" void tml_swappy_vk_set_queue_family_index(
     void* device,
     void* queue,
     std::uint32_t queue_family_index) {
-    if (!mobile_launcher::is_enabled_by_env() || device == nullptr || queue == nullptr) {
+    if (!mobile_launcher::is_vk_enabled_by_env() || device == nullptr || queue == nullptr) {
         return;
     }
     SwappyVk_setQueueFamilyIndex(
@@ -279,7 +308,7 @@ extern "C" int tml_swappy_vk_init_swapchain(
     std::uint64_t swapchain_raw,
     void* native_window) {
     if (mobile_launcher::g_shutting_down.load(std::memory_order_acquire) ||
-        !mobile_launcher::is_enabled_by_env() ||
+        !mobile_launcher::is_vk_enabled_by_env() ||
         physical_device == nullptr ||
         device == nullptr ||
         swapchain_raw == 0) {
@@ -427,6 +456,8 @@ extern "C" void tml_swappy_vk_destroy_device(void* device) {
 extern "C" int tml_swappy_gl_init(void* native_window) {
     std::lock_guard lock(mobile_launcher::g_swappy_mutex);
     mobile_launcher::g_gl_bypassed.store(false, std::memory_order_release);
+    mobile_launcher::g_gl_swap_failed = false;
+    mobile_launcher::g_gl_consecutive_failures.store(0, std::memory_order_release);
     const bool ok = mobile_launcher::ensure_gl_initialized_locked(static_cast<ANativeWindow*>(native_window));
     mobile_launcher::update_any_active_locked();
     return ok ? 1 : 0;
@@ -449,7 +480,8 @@ extern "C" int tml_swappy_gl_swap(void* egl_display, void* egl_surface, void* na
     if (egl_display == nullptr || egl_surface == nullptr) {
         return 0;
     }
-    if (mobile_launcher::g_shutting_down.load(std::memory_order_acquire)) {
+    if (mobile_launcher::g_shutting_down.load(std::memory_order_acquire) ||
+        mobile_launcher::g_paused.load(std::memory_order_acquire)) {
         return 0;
     }
 
@@ -470,11 +502,23 @@ extern "C" int tml_swappy_gl_swap(void* egl_display, void* egl_surface, void* na
         static_cast<EGLDisplay>(egl_display),
         static_cast<EGLSurface>(egl_surface));
     if (!ok) {
-        std::lock_guard lock(mobile_launcher::g_swappy_mutex);
-        mobile_launcher::g_gl_swap_failed = true;
-        mobile_launcher::update_any_active_locked();
-        mobile_launcher::log_info("SwappyGL swap failed; using standard EGL for this context");
+        if (mobile_launcher::g_paused.load(std::memory_order_acquire) ||
+            mobile_launcher::g_shutting_down.load(std::memory_order_acquire)) {
+            return 0;
+        }
+        const int failures =
+            mobile_launcher::g_gl_consecutive_failures.fetch_add(1, std::memory_order_acq_rel) + 1;
+        if (failures >= mobile_launcher::kGlMaxConsecutiveFailures) {
+            std::lock_guard lock(mobile_launcher::g_swappy_mutex);
+            mobile_launcher::g_gl_swap_failed = true;
+            mobile_launcher::update_any_active_locked();
+            mobile_launcher::log_info(
+                "SwappyGL swap failed repeatedly on active surface; using standard EGL until resume");
+        }
         return 0;
+    }
+    if (mobile_launcher::g_gl_consecutive_failures.load(std::memory_order_relaxed) != 0) {
+        mobile_launcher::g_gl_consecutive_failures.store(0, std::memory_order_relaxed);
     }
     return 1;
 }
@@ -482,6 +526,7 @@ extern "C" int tml_swappy_gl_swap(void* egl_display, void* egl_surface, void* na
 extern "C" void tml_swappy_gl_destroy() {
     std::lock_guard lock(mobile_launcher::g_swappy_mutex);
     mobile_launcher::g_gl_bypassed.store(false, std::memory_order_release);
+    mobile_launcher::g_gl_consecutive_failures.store(0, std::memory_order_release);
     if (!mobile_launcher::g_gl_active) {
         mobile_launcher::update_any_active_locked();
         return;

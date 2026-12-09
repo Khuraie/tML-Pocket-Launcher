@@ -66,6 +66,8 @@ struct TmlAstcOriginal
     std::shared_ptr<TmlAstcSpool> spool;
     std::string cachePath;
     long offset = 0;
+    long cacheOffset = 0;
+    uint64_t contentHash[2] = { 0, 0 };
 };
 
 namespace
@@ -117,7 +119,34 @@ void computeContentHash(const uint8_t *data, size_t size, int width, int height,
     out[1] = mix64(h2 ^ (h1 >> 17));
 }
 
-bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *blocks, size_t blockSize, uLong *compressedSizeOut)
+bool isFullHashCacheStem(const std::string &stem)
+{
+    const auto dash = stem.rfind('-');
+    return dash != std::string::npos && (stem.size() - dash - 1) == 32;
+}
+
+bool appendToSpool(TmlAstcEncoder &encoder, TmlAstcOriginal &original,
+    const uint8_t *zipped, uLong compressedSize)
+{
+    if (!encoder.spool || !zipped || compressedSize == 0) return false;
+    auto &spool = *encoder.spool;
+    std::lock_guard<std::mutex> spoolLock(spool.mutex);
+    if (spool.end >= kSpoolBudget || compressedSize > static_cast<uLong>(kSpoolBudget - spool.end))
+        return false;
+    std::clearerr(spool.file);
+    if (std::fseek(spool.file, spool.end, SEEK_SET) == 0 &&
+        std::fwrite(zipped, 1, compressedSize, spool.file) == compressedSize)
+    {
+        original.spool = encoder.spool;
+        original.offset = spool.end;
+        spool.end += static_cast<long>(compressedSize);
+        return true;
+    }
+    return false;
+}
+
+bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *blocks, size_t blockSize,
+    uLong *compressedSizeOut, std::unique_ptr<uint8_t[]> *zippedOut)
 {
     FILE *file = std::fopen(path, "rb");
     if (!file) return false;
@@ -134,9 +163,17 @@ bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *block
         storedCompressedSize > 0 &&
         std::fread(blocks, 1, blockSize, file) == blockSize && !std::ferror(file) &&
         checksum == crc32(0, blocks, static_cast<uInt>(blockSize));
+    std::unique_ptr<uint8_t[]> zipped;
     if (valid)
     {
-        if (std::fseek(file, 0, SEEK_END) != 0)
+        if (zippedOut != nullptr)
+        {
+            zipped.reset(new (std::nothrow) uint8_t[storedCompressedSize]);
+            valid = zipped != nullptr &&
+                std::fread(zipped.get(), 1, storedCompressedSize, file) == storedCompressedSize &&
+                std::fgetc(file) == EOF && !std::ferror(file);
+        }
+        else if (std::fseek(file, 0, SEEK_END) != 0)
         {
             valid = false;
         }
@@ -148,7 +185,11 @@ bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *block
         }
     }
     std::fclose(file);
-    if (valid) *compressedSizeOut = static_cast<uLong>(storedCompressedSize);
+    if (valid)
+    {
+        *compressedSizeOut = static_cast<uLong>(storedCompressedSize);
+        if (zippedOut != nullptr) *zippedOut = std::move(zipped);
+    }
     return valid;
 }
 
@@ -164,7 +205,7 @@ bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t conten
 
     // The game owns one device on one render thread. Publish complete files
     // atomically so a killed process leaves a usable cache on the next launch.
-    char temporary[1152];
+    char temporary[1160];
     int len = std::snprintf(temporary, sizeof(temporary), "%s.tmp", path);
     if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
     FILE *file = std::fopen(temporary, "wb");
@@ -242,13 +283,24 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
     if (cacheDirectory && *cacheDirectory && std::strlen(cacheDirectory) < sizeof(encoder->directory))
     {
         std::error_code error;
+        std::vector<std::filesystem::path> legacyFiles;
         const std::filesystem::directory_iterator end;
         for (std::filesystem::directory_iterator entry(cacheDirectory, error); !error && entry != end; entry.increment(error))
         {
             if (entry->path().extension() != ".ta6") continue;
+            if (!isFullHashCacheStem(entry->path().stem().string()))
+            {
+                legacyFiles.push_back(entry->path());
+                continue;
+            }
             std::error_code sizeError;
             auto size = entry->file_size(sizeError);
             if (!sizeError) encoder->cacheBytes += static_cast<size_t>(size);
+        }
+        for (const auto &legacy : legacyFiles)
+        {
+            std::error_code rmError;
+            std::filesystem::remove(legacy, rmError);
         }
         if (!error) std::strcpy(encoder->directory, cacheDirectory);
     }
@@ -308,7 +360,7 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
     *blockSize = tileCount * 16;
     if (*blockSize + sizeof(TmlAstcOriginal) >= rgbaSize) return nullptr;
 
-    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}, {}, 0};
+    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}, {}, 0, 0, { 0, 0 }};
     if (!original) return nullptr;
 
     *blocks = static_cast<uint8_t *>(std::malloc(*blockSize));
@@ -319,24 +371,34 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
     }
 
     uint64_t contentHash[2] = { 0, 0 };
-    char path[1100];
+    char path[1120];
     bool cache = encoder->directory[0] != '\0';
     if (cache)
     {
         computeContentHash(static_cast<const uint8_t *>(rgba), rgbaSize, width, height, contentHash);
-        auto crc = static_cast<unsigned long>(contentHash[0] & 0xffffffffULL);
-        int len = std::snprintf(path, sizeof(path), "%s/%dx%d-%08lx.ta6", encoder->directory, width, height, crc);
+        int len = std::snprintf(path, sizeof(path), "%s/%dx%d-%016llx%016llx.ta6",
+            encoder->directory, width, height,
+            static_cast<unsigned long long>(contentHash[0]),
+            static_cast<unsigned long long>(contentHash[1]));
         cache = len > 0 && static_cast<size_t>(len) < sizeof(path);
     }
 
     uLong cachedCompressedSize = 0;
-    if (cache && loadBlocks(path, contentHash, *blocks, *blockSize, &cachedCompressedSize))
+    std::unique_ptr<uint8_t[]> cachedZipped;
+    if (cache && loadBlocks(path, contentHash, *blocks, *blockSize, &cachedCompressedSize,
+            encoder->spool ? &cachedZipped : nullptr))
     {
-        // Fast warm-cache hit: skip zlib compress2, spool write, and fflush;
-        // read lossless pixels on demand from the .ta6 file if GetData() is ever called.
+        // Fast warm-cache hit: skip zlib compress2; mirror compressed original into
+        // the unlinked spool when enabled so live textures survive cacheDir eviction.
         original->compressedSize = cachedCompressedSize;
+        original->contentHash[0] = contentHash[0];
+        original->contentHash[1] = contentHash[1];
         original->cachePath = path;
-        original->offset = static_cast<long>(kHeaderSize + *blockSize);
+        original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
+        if (cachedZipped)
+        {
+            appendToSpool(*encoder, *original, cachedZipped.get(), cachedCompressedSize);
+        }
         return original;
     }
 
@@ -407,33 +469,26 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
             return nullptr;
         }
 
+        bool offloaded = false;
         if (cache && saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
         {
             original->cachePath = path;
-            original->offset = static_cast<long>(kHeaderSize + *blockSize);
+            original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
+            original->contentHash[0] = contentHash[0];
+            original->contentHash[1] = contentHash[1];
+            offloaded = true;
+        }
+
+        if (appendToSpool(*encoder, *original, original->zipped, original->compressedSize))
+        {
+            offloaded = true;
+        }
+
+        if (offloaded)
+        {
             std::free(original->zipped);
             original->zipped = nullptr;
             return original;
-        }
-
-        if (encoder->spool)
-        {
-            auto &spool = *encoder->spool;
-            std::lock_guard<std::mutex> spoolLock(spool.mutex);
-            if (original->compressedSize <= static_cast<uLong>(kSpoolBudget - spool.end))
-            {
-                std::clearerr(spool.file);
-                if (std::fseek(spool.file, spool.end, SEEK_SET) == 0 &&
-                    std::fwrite(original->zipped, 1, original->compressedSize, spool.file) == original->compressedSize)
-                {
-                    original->spool = encoder->spool;
-                    original->offset = spool.end;
-                    spool.end += original->compressedSize;
-                    std::free(original->zipped);
-                    original->zipped = nullptr;
-                    return original;
-                }
-            }
         }
     }
 
@@ -471,26 +526,40 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
     if (!zipped && original->spool)
     {
         stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
-        if (!stored) return 0;
-        std::lock_guard<std::mutex> spoolLock(original->spool->mutex);
-        FILE *file = original->spool->file;
-        std::clearerr(file);
-        if (std::fflush(file) != 0 || std::fseek(file, original->offset, SEEK_SET) != 0 ||
-            std::fread(stored.get(), 1, original->compressedSize, file) != original->compressedSize)
-            return 0;
-        zipped = stored.get();
+        if (stored)
+        {
+            std::lock_guard<std::mutex> spoolLock(original->spool->mutex);
+            FILE *file = original->spool->file;
+            std::clearerr(file);
+            if (std::fflush(file) == 0 && std::fseek(file, original->offset, SEEK_SET) == 0 &&
+                std::fread(stored.get(), 1, original->compressedSize, file) == original->compressedSize)
+            {
+                zipped = stored.get();
+            }
+        }
     }
-    else if (!zipped && !original->cachePath.empty())
+    if (!zipped && !original->cachePath.empty())
     {
-        stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
+        if (!stored) stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
         FILE *file = std::fopen(original->cachePath.c_str(), "rb");
         if (!stored || !file)
         {
             if (file) std::fclose(file);
             return 0;
         }
-        bool readOk = std::fseek(file, original->offset, SEEK_SET) == 0 &&
-            std::fread(stored.get(), 1, original->compressedSize, file) == original->compressedSize;
+        std::array<char, 4> magic;
+        uint64_t storedHash[2] = { 0, 0 };
+        uint32_t checksum = 0;
+        uint32_t storedCompressedSize = 0;
+        bool readOk = std::fread(magic.data(), 1, magic.size(), file) == magic.size() && magic == kMagic &&
+            std::fread(storedHash, sizeof(uint64_t), 2, file) == 2 &&
+            storedHash[0] == original->contentHash[0] && storedHash[1] == original->contentHash[1] &&
+            std::fread(&checksum, sizeof(checksum), 1, file) == 1 &&
+            std::fread(&storedCompressedSize, sizeof(storedCompressedSize), 1, file) == 1 &&
+            storedCompressedSize == static_cast<uint32_t>(original->compressedSize) &&
+            std::fseek(file, original->cacheOffset, SEEK_SET) == 0 &&
+            std::fread(stored.get(), 1, original->compressedSize, file) == original->compressedSize &&
+            !std::ferror(file);
         std::fclose(file);
         if (!readOk) return 0;
         zipped = stored.get();

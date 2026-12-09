@@ -1,99 +1,22 @@
---- a/src/FNA3D_Driver_OpenGL.c
-+++ b/src/FNA3D_Driver_OpenGL.c
-@@ -263,6 +263,8 @@
- 	GLuint currentReadFramebuffer;
- 	GLuint currentDrawFramebuffer;
- 	GLuint targetFramebuffer;
-+	uint8_t discardTargetOnBind;
-+	uint8_t loggedTargetDiscard;
- 	GLuint resolveFramebufferRead;
- 	GLuint resolveFramebufferDraw;
- 	GLuint currentAttachments[MAX_RENDERTARGET_BINDINGS];
-@@ -1946,13 +1948,14 @@
- 		renderer->glTexEnvi(GL_POINT_SPRITE, GL_COORD_REPLACE, GL_TRUE);
- 	}
- 
--	/* Draw! */
-+	/* TileBatch can pass a per-run vertex count with batch-wide indices.
-+	 * Draw from the index buffer without promising a narrower GL range. */
-+	(void) minVertexIndex;
-+	(void) numVertices;
- 	if (renderer->supports_ARB_draw_elements_base_vertex)
- 	{
--		renderer->glDrawRangeElementsBaseVertex(
-+		renderer->glDrawElementsBaseVertex(
- 			XNAToGL_Primitive[primitiveType],
--			minVertexIndex,
--			minVertexIndex + numVertices - 1,
- 			PrimitiveVerts(primitiveType, primitiveCount),
- 			XNAToGL_IndexType[indexElementSize],
- 			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
-@@ -1961,10 +1964,8 @@
- 	}
- 	else
- 	{
--		renderer->glDrawRangeElements(
-+		renderer->glDrawElements(
- 			XNAToGL_Primitive[primitiveType],
--			minVertexIndex,
--			minVertexIndex + numVertices - 1,
- 			PrimitiveVerts(primitiveType, primitiveCount),
- 			XNAToGL_IndexType[indexElementSize],
- 			(void*) (size_t) (startIndex * IndexSize(indexElementSize))
-@@ -3159,6 +3160,24 @@
- 		}
- 		renderer->currentRenderbuffer = handle;
- 	}
-+
-+	/* The managed API supplies the first target's usage. With multiple
-+	 * attachments their individual load requirements are unknown. */
-+	if (renderer->discardTargetOnBind && !preserveTargetContents && numRenderTargets == 1)
-+	{
-+		GLenum discard[3] = { GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
-+		GLsizei count = 1;
-+		if (handle != 0)
-+		{
-+			count = depthFormat == FNA3D_DEPTHFORMAT_D24S8 ? 3 : 2;
-+		}
-+		renderer->glInvalidateFramebuffer(GL_FRAMEBUFFER, count, discard);
-+		if (!renderer->loggedTargetDiscard)
-+		{
-+			FNA3D_LogInfo("GLES offscreen target discard active");
-+			renderer->loggedTargetDiscard = 1;
-+		}
-+	}
- }
- 
- static void OPENGL_ResolveTarget(
-@@ -6520,6 +6539,11 @@
- 		FNA3D_LogInfo("glMapBufferRange optimization disabled via FNA3D_OPENGL_USE_MAP_BUFFER_RANGE=0");
- 	}
- 
-+	renderer->discardTargetOnBind = renderer->useES3 &&
-+		renderer->supports_ARB_invalidate_subdata &&
-+		SDL_GetHintBoolean("TML_GLES_DISCARD_TARGETS", 0);
-+	renderer->loggedTargetDiscard = 0;
-+
- 	/* Runtime diagnostics for FPS overlay */
- 	{
- 		const char *perfDiagnosticsStr = SDL_getenv("RAL_GL_DIAGNOSTICS");
+diff --git a/MojoShader/mojoshader_opengl.c b/MojoShader/mojoshader_opengl.c
+index d4ac441..90e5936 100644
 --- a/MojoShader/mojoshader_opengl.c
 +++ b/MojoShader/mojoshader_opengl.c
-@@ -45,6 +45,13 @@
- #ifndef GL_HALF_FLOAT_OES
+@@ -46,6 +46,13 @@
  #define GL_HALF_FLOAT_OES 0x8D61
  #endif
-+
+ 
 +/* Each GL program owns six packed uniform arrays. Only dirty arrays
 + * need a driver call, even when both shader stages share an effect. */
 +enum {
 +    VS_FLOAT_DIRTY = 1, VS_INT_DIRTY = 2, VS_BOOL_DIRTY = 4,
 +    PS_FLOAT_DIRTY = 8, PS_INT_DIRTY = 16, PS_BOOL_DIRTY = 32
 +};
- 
++
  // this happens to be the same value for ARB1 and GLSL.
  #ifndef GL_PROGRAM_POINT_SIZE
-@@ -302,7 +309,7 @@
+ #define GL_PROGRAM_POINT_SIZE 0x8642
+@@ -302,7 +309,7 @@ struct MOJOSHADER_glContext
      void (*profileFinalInitProgram)(MOJOSHADER_glProgram *program);
      void (*profileUseProgram)(MOJOSHADER_glProgram *program);
      void (*profilePushConstantArray)(MOJOSHADER_glProgram *, const MOJOSHADER_uniform *, const GLfloat *);
@@ -102,7 +25,7 @@
      void (*profilePushSampler)(GLint loc, GLuint sampler);
      int (*profileMustPushConstantArrays)(void);
      int (*profileMustPushSamplers)(void);
-@@ -860,48 +867,48 @@
+@@ -860,48 +867,48 @@ static void impl_GLSL_PushConstantArray(MOJOSHADER_glProgram *program,
  } // impl_GLSL_PushConstantArray
  
  
@@ -112,10 +35,9 @@
      const MOJOSHADER_glProgram *program = ctx->bound_program;
  
 -    assert(program->uniform_count > 0);  // don't call with nothing to do!
--
--    if (program->vs_float4_loc != -1)
 +    assert(program->uniform_count || program->texbem_count);  // don't call with nothing to do!
-+
+ 
+-    if (program->vs_float4_loc != -1)
 +    if ((changed & VS_FLOAT_DIRTY) && program->vs_float4_loc != -1)
      {
          ctx->glUniform4fv(program->vs_float4_loc,
@@ -160,7 +82,7 @@
      {
          ctx->glUniform1iv(program->ps_bool_loc,
                            program->ps_uniforms_bool_count,
-@@ -1050,7 +1057,7 @@
+@@ -1050,7 +1057,7 @@ static void impl_ARB1_PushConstantArray(MOJOSHADER_glProgram *program,
  } // impl_ARB1_PushConstantArray
  
  
@@ -169,16 +91,16 @@
  {
      // vertex shader uniforms come first in program->uniforms array.
      MOJOSHADER_shaderType shader_type = MOJOSHADER_TYPE_VERTEX;
-@@ -1065,6 +1072,8 @@
-     uint32 i;
+@@ -1066,6 +1073,8 @@ static void impl_ARB1_PushUniforms(void)
  
      assert(count > 0);  // shouldn't call this with nothing to do!
-+
-+    (void) changed;  // This legacy profile uploads the whole register file.
  
++    (void) changed;  // This legacy profile uploads the whole register file.
++
      for (i = 0; i < count; i++)
      {
-@@ -2855,7 +2864,7 @@
+         UniformMap *map = &program->uniforms[i];
+@@ -2855,7 +2864,7 @@ void MOJOSHADER_glProgramReady(void)
                  if (memcmp(dstf, f, sizeof (GLfloat) * count) != 0)
                  {
                      memcpy(dstf, f, sizeof (GLfloat) * count);
@@ -187,7 +109,7 @@
                  }
                  dstf += count;
              } // if
-@@ -2866,7 +2875,7 @@
+@@ -2866,7 +2875,7 @@ void MOJOSHADER_glProgramReady(void)
                  if (memcmp(dsti, i, sizeof (GLint) * count) != 0)
                  {
                      memcpy(dsti, i, sizeof (GLint) * count);
@@ -196,7 +118,7 @@
                  } // if
                  dsti += count;
              } // else if
-@@ -2879,7 +2888,7 @@
+@@ -2879,7 +2888,7 @@ void MOJOSHADER_glProgramReady(void)
                      if (dstb[i] != b[i])
                      {
                          dstb[i] = (GLint) b[i];
@@ -205,7 +127,7 @@
                      } // if
                  dstb += count;
              } // else if
-@@ -2906,8 +2915,12 @@
+@@ -2906,8 +2915,12 @@ void MOJOSHADER_glProgramReady(void)
                  {
                      assert(samps[i].index > 0);
                      assert(samps[i].index <= MAX_TEXBEMS);
@@ -220,7 +142,7 @@
                      dstf[6] = 0.0f;
                      dstf[7] = 0.0f;
                      dstf += 8;
-@@ -2921,7 +2934,7 @@
+@@ -2921,7 +2934,7 @@ void MOJOSHADER_glProgramReady(void)
          program->generation = ctx->generation;
  
          if (uniforms_changed)
@@ -229,9 +151,120 @@
      } // if
  } // MOJOSHADER_glProgramReady
  
+diff --git a/MojoShader/profiles/mojoshader_profile_glsl.c b/MojoShader/profiles/mojoshader_profile_glsl.c
+index 5beb73b..1120fc3 100644
+--- a/MojoShader/profiles/mojoshader_profile_glsl.c
++++ b/MojoShader/profiles/mojoshader_profile_glsl.c
+@@ -1094,7 +1094,8 @@ void emit_GLSL_attribute(Context *ctx, RegisterType regtype, int regnum,
+             // syntax, so let's use it.
+             if (support_glsles3(ctx))
+             {
+-                usage_str = "_gl_FragData";
++                // MobileGL scans for the legacy gl_FragData token before parsing GLSL.
++                usage_str = "mojo_FragOutput";
+                 snprintf(index_str, sizeof (index_str), "_%u", (uint) regnum );
+ 
+                 push_output(ctx, &ctx->globals);
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+index 87bedb0..053dfe2 100644
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -263,6 +263,8 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
+ 	GLuint currentReadFramebuffer;
+ 	GLuint currentDrawFramebuffer;
+ 	GLuint targetFramebuffer;
++	uint8_t discardTargetOnBind;
++	uint8_t loggedTargetDiscard;
+ 	GLuint resolveFramebufferRead;
+ 	GLuint resolveFramebufferDraw;
+ 	GLuint currentAttachments[MAX_RENDERTARGET_BINDINGS];
+@@ -1946,13 +1948,14 @@ static void OPENGL_DrawIndexedPrimitives(
+ 		renderer->glTexEnvi(GL_POINT_SPRITE, GL_COORD_REPLACE, GL_TRUE);
+ 	}
+ 
+-	/* Draw! */
++	/* TileBatch can pass a per-run vertex count with batch-wide indices.
++	 * Draw from the index buffer without promising a narrower GL range. */
++	(void) minVertexIndex;
++	(void) numVertices;
+ 	if (renderer->supports_ARB_draw_elements_base_vertex)
+ 	{
+-		renderer->glDrawRangeElementsBaseVertex(
++		renderer->glDrawElementsBaseVertex(
+ 			XNAToGL_Primitive[primitiveType],
+-			minVertexIndex,
+-			minVertexIndex + numVertices - 1,
+ 			PrimitiveVerts(primitiveType, primitiveCount),
+ 			XNAToGL_IndexType[indexElementSize],
+ 			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
+@@ -1961,10 +1964,8 @@ static void OPENGL_DrawIndexedPrimitives(
+ 	}
+ 	else
+ 	{
+-		renderer->glDrawRangeElements(
++		renderer->glDrawElements(
+ 			XNAToGL_Primitive[primitiveType],
+-			minVertexIndex,
+-			minVertexIndex + numVertices - 1,
+ 			PrimitiveVerts(primitiveType, primitiveCount),
+ 			XNAToGL_IndexType[indexElementSize],
+ 			(void*) (size_t) (startIndex * IndexSize(indexElementSize))
+@@ -3159,6 +3160,24 @@ static void OPENGL_SetRenderTargets(
+ 		}
+ 		renderer->currentRenderbuffer = handle;
+ 	}
++
++	/* The managed API supplies the first target's usage. With multiple
++	 * attachments their individual load requirements are unknown. */
++	if (renderer->discardTargetOnBind && !preserveTargetContents && numRenderTargets == 1)
++	{
++		GLenum discard[3] = { GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
++		GLsizei count = 1;
++		if (handle != 0)
++		{
++			count = depthFormat == FNA3D_DEPTHFORMAT_D24S8 ? 3 : 2;
++		}
++		renderer->glInvalidateFramebuffer(GL_FRAMEBUFFER, count, discard);
++		if (!renderer->loggedTargetDiscard)
++		{
++			FNA3D_LogInfo("GLES offscreen target discard active");
++			renderer->loggedTargetDiscard = 1;
++		}
++	}
+ }
+ 
+ static void OPENGL_ResolveTarget(
+@@ -6402,6 +6421,13 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 	renderer->context = SDL_GL_CreateContext(
+ 		(SDL_Window*) presentationParameters->deviceWindowHandle
+ 	);
++	if (renderer->context == NULL)
++	{
++		FNA3D_LogError("Failed to create OpenGL context: %s", SDL_GetError());
++		SDL_free(renderer);
++		SDL_free(result);
++		return NULL;
++	}
+ 
+ 	/* Check for a possible ES/Core context */
+ 	SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &flags);
+@@ -6520,6 +6546,11 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 		FNA3D_LogInfo("glMapBufferRange optimization disabled via FNA3D_OPENGL_USE_MAP_BUFFER_RANGE=0");
+ 	}
+ 
++	renderer->discardTargetOnBind = renderer->useES3 &&
++		renderer->supports_ARB_invalidate_subdata &&
++		SDL_GetHintBoolean("TML_GLES_DISCARD_TARGETS", 0);
++	renderer->loggedTargetDiscard = 0;
++
+ 	/* Runtime diagnostics for FPS overlay */
+ 	{
+ 		const char *perfDiagnosticsStr = SDL_getenv("RAL_GL_DIAGNOSTICS");
+diff --git a/src/FNA3D_Driver_OpenGL_glfuncs.h b/src/FNA3D_Driver_OpenGL_glfuncs.h
+index cba98b4..7ebabcb 100644
 --- a/src/FNA3D_Driver_OpenGL_glfuncs.h
 +++ b/src/FNA3D_Driver_OpenGL_glfuncs.h
-@@ -69,7 +69,7 @@
+@@ -69,7 +69,7 @@ GL_PROC(BaseGL, void, glDisable, (GLenum a))
  GL_PROC(BaseGL, void, glDisableVertexAttribArray, (GLint a))
  GL_PROC(BaseGL, void, glDrawArrays, (GLenum a, GLint b, GLsizei c))
  GL_PROC(BaseGL, void, glDrawBuffers, (GLsizei a, const GLenum *b))
@@ -240,7 +273,7 @@
  GL_PROC(BaseGL, void, glEnable, (GLenum a))
  GL_PROC(BaseGL, void, glEnableVertexAttribArray, (GLint a))
  GL_PROC(BaseGL, void, glFrontFace, (GLenum a))
-@@ -102,7 +102,7 @@
+@@ -102,7 +102,7 @@ GL_PROC(CoreGL, const GLubyte*, glGetStringi, (GLenum a, GLuint b))
  
  /* Base vertex support makes life WAY easier for batching */
  GL_PROC_EXT(ARB_draw_elements_base_vertex, OES, void, glDrawElementsInstancedBaseVertex, (GLenum a, GLsizei b, GLenum c, const GLvoid *d, GLsizei e, GLint f))
@@ -249,13 +282,3 @@
  
  /* These are in every desktop driver and _should_ be in every ES3 driver */
  GL_PROC_EXT(3DTexture, OES, void, glTexImage3D, (GLenum a, GLint b, GLint c, GLsizei d, GLsizei e, GLsizei f, GLint g, GLenum h, GLenum i, const GLvoid *j))
---- a/MojoShader/profiles/mojoshader_profile_glsl.c
-+++ b/MojoShader/profiles/mojoshader_profile_glsl.c
-@@ -1094,5 +1094,6 @@
-             // syntax, so let's use it.
-             if (support_glsles3(ctx))
-             {
--                usage_str = "_gl_FragData";
-+                // MobileGL scans for the legacy gl_FragData token before parsing GLSL.
-+                usage_str = "mojo_FragOutput";
-                 snprintf(index_str, sizeof (index_str), "_%u", (uint) regnum );

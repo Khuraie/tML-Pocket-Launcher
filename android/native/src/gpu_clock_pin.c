@@ -95,13 +95,15 @@ static bool prepare_pin(void) {
         .sizebytes = sizeof(constraint),
     };
     if (ioctl(pin.fd, IOCTL_KGSL_SETPROPERTY, &property) < 0) return false;
-    struct kgsl_gpumem_alloc_id memory = { .size = 4096 };
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) page_size = 4096;
+    struct kgsl_gpumem_alloc_id memory = { .size = (size_t)page_size };
     if (ioctl(pin.fd, IOCTL_KGSL_GPUMEM_ALLOC_ID, &memory) < 0) return false;
     pin.memory = memory.id;
     pin.gpuaddr = memory.gpuaddr;
     pin.size = memory.mmapsize;
     void *commands = mmap(NULL, pin.size, PROT_READ | PROT_WRITE, MAP_SHARED, pin.fd,
-                          (off_t)pin.memory << 12);
+                          (off_t)pin.memory * (off_t)page_size);
     if (commands == MAP_FAILED) return false;
     pin.commands = commands;
     uint32_t *words = commands;
