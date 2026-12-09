@@ -214,6 +214,7 @@ internal fun ModDetailSheet(
         ?: localMod?.optString("title")?.replace(Regex("""\[c/[0-9a-fA-F]{6}:([^\]]*)]""")) { it.groupValues[1] }?.takeIf { it.isNotBlank() }
         ?: localId.ifBlank { workshopId }
     val author = localMod?.optString("author")?.takeIf { it.isNotBlank() }
+        ?: detail?.optString("author")?.takeIf { it.isNotBlank() }
         ?: detail?.optString("creator")?.takeIf { it.isNotBlank() && it != "0" }
         ?: ui.t("未知作者")
     val versionStr = localMod?.optString("version")?.takeIf { it.isNotBlank() } ?: ""

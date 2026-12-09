@@ -46,11 +46,13 @@ internal static class WorkshopService
         if (query.Language is not null && (query.AppId != 1281930 || !ModLanguages.Contains(query.Language)))
             throw new ArgumentException("不支持的 tModLoader 语言标签", nameof(query.Language));
 
+        var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
         var request = new CPublishedFile_QueryFiles_Request
         {
-            // Steam RankedByTextSearch surfaces relevant titles before pagination.
-            query_type = string.IsNullOrWhiteSpace(query.Search) ? queryType : 11u,
-            days = query.Days,
+            // Default text search uses RankedByTextSearch (11) across all time so classic mods aren't hidden by days=90;
+            // explicit non-default sorts (subscriptions, updated, newest, highestRated, etc.) are honored!
+            query_type = (hasSearch && query.Sort == "popular") ? 11u : queryType,
+            days = hasSearch && query.Sort == "popular" ? 0u : query.Days,
             page = query.Page,
             numperpage = query.PageSize,
             creator_appid = query.AppId,
@@ -58,6 +60,9 @@ internal static class WorkshopService
             filetype = 0,
             return_vote_data = true,
             return_tags = true,
+            return_kv_tags = true,
+            return_previews = true,
+            return_metadata = true,
             return_short_description = true,
             search_text = query.Search?.Trim() ?? ""
         };
@@ -109,7 +114,8 @@ internal static class WorkshopService
         var service = client.GetHandler<SteamUnifiedMessages>()!.CreateService<PublishedFile>();
         var request = new CPublishedFile_QueryFiles_Request {
             appid = 1281930, creator_appid = 1281930, page = 1, numperpage = 2,
-            filetype = 0, return_details = true, return_kv_tags = true, return_metadata = true
+            filetype = 0, return_details = true, return_kv_tags = true, return_metadata = true,
+            return_previews = true, return_vote_data = true
         };
         request.required_kv_tags.Add(new() { key = "name", value = name });
         var response = await service.QueryFiles(request).ToTask().WaitAsync(ct);
@@ -144,7 +150,25 @@ internal static class WorkshopService
             }
             var latest = CompatibleModVersion(summary, Tag("modloaderversion"), Tag("version"), mod["loader"]?.GetValue<string>());
             if (latest == null || !Version.TryParse(mod["version"]?.GetValue<string>(), out var installed)) continue;
-            results[name] = new JsonObject { ["id"] = item.publishedfileid.ToString(), ["version"] = latest.ToString(), ["update"] = latest > installed };
+            var bannerUrl = item.previews?.FirstOrDefault(p => p.preview_type == 0 && !string.IsNullOrWhiteSpace(p.url) &&
+                    !string.Equals(p.url, item.preview_url, StringComparison.OrdinalIgnoreCase))?.url
+                ?? item.preview_url ?? "";
+            var previewCount = (string.IsNullOrWhiteSpace(item.preview_url) ? 0 : 1) +
+                (item.previews?.Count(p => p.preview_type == 0 && !string.IsNullOrWhiteSpace(p.url) &&
+                    !string.Equals(p.url, item.preview_url, StringComparison.OrdinalIgnoreCase)) ?? 0);
+            results[name] = new JsonObject
+            {
+                ["id"] = item.publishedfileid.ToString(),
+                ["version"] = latest.ToString(),
+                ["update"] = latest > installed,
+                ["previewUrl"] = item.preview_url ?? "",
+                ["bannerUrl"] = bannerUrl,
+                ["previewCount"] = previewCount,
+                ["commentCount"] = item.num_comments_public,
+                ["subscriptions"] = item.subscriptions,
+                ["votesUp"] = item.vote_data?.votes_up ?? 0,
+                ["modSide"] = Tag("modside") ?? "",
+            };
         }
         return results;
     }
@@ -751,15 +775,24 @@ internal static class WorkshopService
             foreach (var id in item.children.Select(child => child.publishedfileid)
                 .Where(id => id != 0 && id != item.publishedfileid).Distinct().Take(100))
                 dependencyIds.Add(id.ToString());
+        var bannerUrl = previews
+            .OfType<JsonObject>()
+            .FirstOrDefault(p => p["type"]?.GetValue<string>() == "image" &&
+                !string.Equals(p["url"]?.GetValue<string>(), item.preview_url, StringComparison.OrdinalIgnoreCase))
+            ?["url"]?.GetValue<string>() ?? item.preview_url ?? "";
+        var author = kvTags["author"]?.GetValue<string>() ?? "";
         return new JsonObject
         {
             ["appId"] = appId,
             ["id"] = item.publishedfileid.ToString(),
             ["title"] = item.title ?? "",
+            ["author"] = author,
             ["description"] = string.IsNullOrWhiteSpace(item.short_description) ? item.file_description ?? "" : item.short_description,
             ["fullDescription"] = item.file_description ?? item.short_description ?? "",
             ["creator"] = item.creator.ToString(),
             ["previewUrl"] = item.preview_url ?? "",
+            ["bannerUrl"] = bannerUrl,
+            ["previewCount"] = previews.Count,
             ["previews"] = previews,
             ["fileName"] = item.filename ?? "",
             ["fileSize"] = item.file_size,
@@ -767,6 +800,7 @@ internal static class WorkshopService
             ["subscriptions"] = item.subscriptions,
             ["favorited"] = item.favorited,
             ["views"] = item.views,
+            ["commentCount"] = item.num_comments_public,
             ["votesUp"] = item.vote_data?.votes_up ?? 0,
             ["votesDown"] = item.vote_data?.votes_down ?? 0,
             ["timeCreated"] = item.time_created,

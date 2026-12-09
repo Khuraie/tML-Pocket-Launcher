@@ -12,16 +12,18 @@ using System.Text.RegularExpressions;
 namespace MobileLauncher.Stores;
 
 /// <summary>
-/// Safely inspects a .tmod archive's compiled assembly metadata + HJSON localization
-/// without loading or executing any mod code, producing the full in-game ModConfig schema
-/// (DisplayName, Scope, Headers, Labels, Tooltips, DefaultValues, Range/Slider, Enums)
-/// merged with any saved ModConfigs/*.json overrides on disk.
+/// Safely inspects a .tmod archive's compiled assembly metadata, .ctor IL field initializers,
+/// and HJSON localization without loading or executing any mod code, producing the in-game
+/// ModConfig schema (DisplayName, Scope, declaration-ordered Headers/Labels/Tooltips,
+/// DefaultValues + C# initializers, Range/Slider/Increment, Enums with localized labels,
+/// Color, and nested config objects) merged with any saved ModConfigs/*.json overrides on disk.
 /// </summary>
 internal static class TmodConfigInspector
 {
     private const int MaxEntryBytes = 48 * 1024 * 1024;
     private static readonly Regex TerrariaColorTag = new(@"\[c/[0-9a-fA-F]{6}:([^\]]*)\]", RegexOptions.Compiled);
     private static readonly Regex HjsonKeyValue = new(@"^\s*""?([A-Za-z0-9_.$@-]+)""?\s*:\s*(.*)$", RegexOptions.Compiled);
+    private static readonly Regex BackingFieldRegex = new(@"^<(.+)>k__BackingField$", RegexOptions.Compiled);
 
     internal static JsonObject InspectMod(string tmodPath, string modConfigsDir, string? languageTag)
     {
@@ -63,9 +65,7 @@ internal static class TmodConfigInspector
                 if (saved != null)
                 {
                     foreach (var kv in saved)
-                    {
                         fields.Add(FieldFromJsonValue(kv.Key, kv.Value));
-                    }
                 }
                 configs.Add(new JsonObject
                 {
@@ -117,7 +117,6 @@ internal static class TmodConfigInspector
         }
         var dataStart = fs.Position;
 
-        // Pick primary mod DLL
         byte[]? dllBytes = null;
         var dllTarget = modName + ".dll";
         var dllEntry = entries.FirstOrDefault(e => e.Name.Equals(dllTarget, StringComparison.OrdinalIgnoreCase))
@@ -125,11 +124,8 @@ internal static class TmodConfigInspector
             ? exact
             : entries.FirstOrDefault(e => e.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && !e.Name.Contains('/'));
         if (dllEntry.Unpacked > 0 && dllEntry.Unpacked <= MaxEntryBytes && dllEntry.Packed <= MaxEntryBytes)
-        {
             dllBytes = ExtractEntry(fs, dataStart, dllEntry.Offset, dllEntry.Unpacked, dllEntry.Packed);
-        }
 
-        // Pick English + user-language .hjson files (load English first, then user locale overrides!)
         var wantedCulture = MapLocaleToTmlCulture(langTag);
         var hjsonList = new List<(string Path, string Text)>();
 
@@ -156,9 +152,7 @@ internal static class TmodConfigInspector
 
         CollectCulture("en-US");
         if (!string.IsNullOrEmpty(wantedCulture) && !wantedCulture.Equals("en-US", StringComparison.OrdinalIgnoreCase))
-        {
             CollectCulture(wantedCulture);
-        }
 
         return (modName, dllBytes, hjsonList);
     }
@@ -196,6 +190,19 @@ internal static class TmodConfigInspector
         return "en-US";
     }
 
+    private sealed class AssemblyContext
+    {
+        public required PEReader Pe { get; init; }
+        public required MetadataReader Mr { get; init; }
+        public required string ModName { get; init; }
+        public required Dictionary<string, string> Loc { get; init; }
+        public required Dictionary<TypeDefinitionHandle, TypeDefinition> TypeByHandle { get; init; }
+        public required Dictionary<string, TypeDefinitionHandle> TypeByFullName { get; init; }
+        public required Dictionary<string, List<(string Name, long Value)>> EnumMembers { get; init; }
+        public required Dictionary<string, string> EnumUnderlying { get; init; }
+        public required SimpleTypeProvider Decoder { get; init; }
+    }
+
     private static List<JsonObject> InspectAssemblyConfigs(
         byte[] dllBytes,
         string modName,
@@ -207,32 +214,56 @@ internal static class TmodConfigInspector
         using var pe = new PEReader(ms);
         if (!pe.HasMetadata) return result;
         var mr = pe.GetMetadataReader();
+        var decoder = new SimpleTypeProvider();
 
-        // Index all TypeDefinitions by full name & handle
         var typeByHandle = new Dictionary<TypeDefinitionHandle, TypeDefinition>();
+        var typeByFullName = new Dictionary<string, TypeDefinitionHandle>(StringComparer.Ordinal);
         var enumMembers = new Dictionary<string, List<(string Name, long Value)>>(StringComparer.Ordinal);
+        var enumUnderlying = new Dictionary<string, string>(StringComparer.Ordinal);
+
         foreach (var th in mr.TypeDefinitions)
         {
             var td = mr.GetTypeDefinition(th);
             typeByHandle[th] = td;
+            var full = GetFullTypeName(mr, td);
+            if (!string.IsNullOrEmpty(full)) typeByFullName[full] = th;
+
             var baseName = GetTypeName(mr, td.BaseType);
             if (baseName == "System.Enum")
             {
-                var full = GetFullTypeName(mr, td);
                 var members = new List<(string Name, long Value)>();
+                var underlying = "System.Int32";
                 foreach (var fh in td.GetFields())
                 {
                     var fd = mr.GetFieldDefinition(fh);
+                    if ((fd.Attributes & FieldAttributes.SpecialName) != 0 && mr.GetString(fd.Name) == "value__")
+                    {
+                        try { underlying = fd.DecodeSignature(decoder, null); } catch { }
+                        continue;
+                    }
                     if ((fd.Attributes & FieldAttributes.Static) == 0 || (fd.Attributes & FieldAttributes.Literal) == 0) continue;
                     var mName = mr.GetString(fd.Name);
                     long val = ReadConstantLong(mr, fd.GetDefaultValue());
                     members.Add((mName, val));
                 }
                 enumMembers[full] = members;
+                enumUnderlying[full] = underlying;
             }
         }
 
-        // Helper: check if type inherits from Terraria.ModLoader.Config.ModConfig
+        var ctx = new AssemblyContext
+        {
+            Pe = pe,
+            Mr = mr,
+            ModName = modName,
+            Loc = loc,
+            TypeByHandle = typeByHandle,
+            TypeByFullName = typeByFullName,
+            EnumMembers = enumMembers,
+            EnumUnderlying = enumUnderlying,
+            Decoder = decoder,
+        };
+
         bool IsModConfig(TypeDefinitionHandle th, int depth = 0)
         {
             if (depth > 8 || !typeByHandle.TryGetValue(th, out var td)) return false;
@@ -245,8 +276,6 @@ internal static class TmodConfigInspector
                 return IsModConfig((TypeDefinitionHandle)baseHandle, depth + 1);
             return false;
         }
-
-        var decoder = new SimpleTypeProvider();
 
         foreach (var th in mr.TypeDefinitions)
         {
@@ -266,75 +295,7 @@ internal static class TmodConfigInspector
             var displayName = ResolveLoc(loc, modName, $"Configs.{className}.DisplayName")
                 ?? Humanize(className);
 
-            // Walk inheritance chain (base first, then derived) to collect fields & properties in declaration order
-            var chain = new List<TypeDefinition>();
-            var cur = th;
-            for (int d = 0; d < 8 && typeByHandle.TryGetValue(cur, out var curTd); d++)
-            {
-                chain.Add(curTd);
-                if (curTd.BaseType.Kind == HandleKind.TypeDefinition)
-                    cur = (TypeDefinitionHandle)curTd.BaseType;
-                else break;
-            }
-            chain.Reverse();
-
-            var fieldsOut = new JsonArray();
-            var mergedObj = new JsonObject();
-            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var ctd in chain)
-            {
-                // Public instance fields
-                foreach (var fh in ctd.GetFields())
-                {
-                    var fd = mr.GetFieldDefinition(fh);
-                    if ((fd.Attributes & FieldAttributes.Public) == 0 || (fd.Attributes & FieldAttributes.Static) != 0) continue;
-                    var rawName = mr.GetString(fd.Name);
-                    if (rawName.StartsWith('<')) continue;
-
-                    var attrs = ReadMemberAttributes(mr, fd.GetCustomAttributes());
-                    if (attrs.JsonIgnore) continue;
-                    var jsonName = attrs.JsonPropertyName ?? rawName;
-                    if (!seenNames.Add(jsonName)) continue;
-
-                    var typeSig = fd.DecodeSignature(decoder, null);
-                    AddConfigField(fieldsOut, mergedObj, modName, className, rawName, jsonName, typeSig, attrs, enumMembers, loc, savedJson);
-                }
-
-                // Public instance read-write properties
-                foreach (var ph in ctd.GetProperties())
-                {
-                    var pd = mr.GetPropertyDefinition(ph);
-                    var propName = mr.GetString(pd.Name);
-                    if (propName is "Mode" or "Mod" or "Name" or "FullName") continue;
-                    var acc = pd.GetAccessors();
-                    if (acc.Getter.IsNil || acc.Setter.IsNil) continue;
-                    var getter = mr.GetMethodDefinition(acc.Getter);
-                    var setter = mr.GetMethodDefinition(acc.Setter);
-                    if ((getter.Attributes & MethodAttributes.Public) == 0 || (getter.Attributes & MethodAttributes.Static) != 0) continue;
-                    if ((setter.Attributes & MethodAttributes.Public) == 0) continue;
-
-                    var attrs = ReadMemberAttributes(mr, pd.GetCustomAttributes());
-                    if (attrs.JsonIgnore) continue;
-                    var jsonName = attrs.JsonPropertyName ?? propName;
-                    if (!seenNames.Add(jsonName)) continue;
-
-                    var propSig = pd.DecodeSignature(decoder, null);
-                    AddConfigField(fieldsOut, mergedObj, modName, className, propName, jsonName, propSig.ReturnType, attrs, enumMembers, loc, savedJson);
-                }
-            }
-
-            // Preserve any extra keys already present in the saved JSON file
-            if (savedJson != null)
-            {
-                foreach (var kv in savedJson)
-                {
-                    if (!seenNames.Contains(kv.Key))
-                    {
-                        mergedObj[kv.Key] = kv.Value?.DeepClone();
-                    }
-                }
-            }
+            var (fieldsOut, mergedObj) = InspectTypeMembers(ctx, th, className, savedJson, depth: 0);
 
             result.Add(new JsonObject
             {
@@ -352,45 +313,184 @@ internal static class TmodConfigInspector
         return result;
     }
 
+    private static (JsonArray Fields, JsonObject Merged) InspectTypeMembers(
+        AssemblyContext ctx,
+        TypeDefinitionHandle th,
+        string rootClassName,
+        JsonObject? savedJson,
+        int depth)
+    {
+        var mr = ctx.Mr;
+        var chain = new List<(TypeDefinitionHandle Handle, TypeDefinition Td, string Name)>();
+        var cur = th;
+        for (int d = 0; d < 8 && ctx.TypeByHandle.TryGetValue(cur, out var curTd); d++)
+        {
+            chain.Add((cur, curTd, mr.GetString(curTd.Name)));
+            if (curTd.BaseType.Kind == HandleKind.TypeDefinition)
+                cur = (TypeDefinitionHandle)curTd.BaseType;
+            else break;
+        }
+        chain.Reverse();
+
+        // Extract C# field/property initializers from each class's parameterless .ctor IL
+        var ctorDefaults = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (_, ctd, _) in chain)
+            ScanConstructorDefaults(ctx.Pe, mr, ctd, ctorDefaults);
+
+        var fieldsOut = new JsonArray();
+        var mergedObj = new JsonObject();
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (_, ctd, declClassName) in chain)
+        {
+            // Index public instance read-write properties so auto-properties emit in exact field declaration order!
+            var propMap = new Dictionary<string, (PropertyDefinition Pd, PropertyDefinitionHandle Handle)>(StringComparer.Ordinal);
+            var propOrder = new List<string>();
+            foreach (var ph in ctd.GetProperties())
+            {
+                var pd = mr.GetPropertyDefinition(ph);
+                var propName = mr.GetString(pd.Name);
+                if (propName is "Mode" or "Mod" or "Name" or "FullName" or "Item") continue;
+                var acc = pd.GetAccessors();
+                if (acc.Getter.IsNil || acc.Setter.IsNil) continue;
+                var getter = mr.GetMethodDefinition(acc.Getter);
+                var setter = mr.GetMethodDefinition(acc.Setter);
+                if ((getter.Attributes & MethodAttributes.Public) == 0 || (getter.Attributes & MethodAttributes.Static) != 0) continue;
+                if ((setter.Attributes & MethodAttributes.Public) == 0) continue;
+                if (propMap.TryAdd(propName, (pd, ph))) propOrder.Add(propName);
+            }
+            var emittedProps = new HashSet<string>(StringComparer.Ordinal);
+
+            // Walk fields in exact C# declaration order, emitting auto-properties in place at their backing field!
+            foreach (var fh in ctd.GetFields())
+            {
+                var fd = mr.GetFieldDefinition(fh);
+                if ((fd.Attributes & FieldAttributes.Static) != 0) continue;
+                var rawName = mr.GetString(fd.Name);
+
+                var backingMatch = BackingFieldRegex.Match(rawName);
+                if (backingMatch.Success)
+                {
+                    var propName = backingMatch.Groups[1].Value;
+                    if (propMap.TryGetValue(propName, out var propEntry) && emittedProps.Add(propName))
+                    {
+                        var fieldAttrs = ReadMemberAttributes(ctx, fd.GetCustomAttributes());
+                        var propAttrs = ReadMemberAttributes(ctx, propEntry.Pd.GetCustomAttributes());
+                        var mergedAttrs = MergeAttrs(propAttrs, fieldAttrs);
+                        if (mergedAttrs.JsonIgnore) continue;
+                        var jsonName = mergedAttrs.JsonPropertyName ?? propName;
+                        if (!seenNames.Add(jsonName)) continue;
+
+                        if (mergedAttrs.DefaultValue == null)
+                        {
+                            if (ctorDefaults.TryGetValue(rawName, out var bv)) mergedAttrs.DefaultValue = bv;
+                            else if (ctorDefaults.TryGetValue(propName, out var pv)) mergedAttrs.DefaultValue = pv;
+                        }
+                        var propSig = propEntry.Pd.DecodeSignature(ctx.Decoder, null);
+                        AddConfigField(ctx, fieldsOut, mergedObj, rootClassName, declClassName, propName, jsonName, propSig.ReturnType, mergedAttrs, savedJson, depth);
+                    }
+                    continue;
+                }
+
+                if ((fd.Attributes & FieldAttributes.Public) == 0) continue;
+                if (rawName.StartsWith('<')) continue;
+
+                var attrs = ReadMemberAttributes(ctx, fd.GetCustomAttributes());
+                if (attrs.JsonIgnore) continue;
+                var fJsonName = attrs.JsonPropertyName ?? rawName;
+                if (!seenNames.Add(fJsonName)) continue;
+
+                if (attrs.DefaultValue == null && ctorDefaults.TryGetValue(rawName, out var initVal))
+                    attrs.DefaultValue = initVal;
+
+                var typeSig = fd.DecodeSignature(ctx.Decoder, null);
+                AddConfigField(ctx, fieldsOut, mergedObj, rootClassName, declClassName, rawName, fJsonName, typeSig, attrs, savedJson, depth);
+            }
+
+            // Emit any remaining manual-backing public properties not already emitted
+            foreach (var propName in propOrder)
+            {
+                if (!emittedProps.Add(propName)) continue;
+                var (pd, _) = propMap[propName];
+                var attrs = ReadMemberAttributes(ctx, pd.GetCustomAttributes());
+                if (attrs.JsonIgnore) continue;
+                var jsonName = attrs.JsonPropertyName ?? propName;
+                if (!seenNames.Add(jsonName)) continue;
+
+                if (attrs.DefaultValue == null && ctorDefaults.TryGetValue(propName, out var pv))
+                    attrs.DefaultValue = pv;
+
+                var propSig = pd.DecodeSignature(ctx.Decoder, null);
+                AddConfigField(ctx, fieldsOut, mergedObj, rootClassName, declClassName, propName, jsonName, propSig.ReturnType, attrs, savedJson, depth);
+            }
+        }
+
+        // Preserve any extra keys already present in the saved JSON file so we never destroy data on save
+        if (savedJson != null)
+        {
+            foreach (var kv in savedJson)
+            {
+                if (!seenNames.Contains(kv.Key))
+                    mergedObj[kv.Key] = kv.Value?.DeepClone();
+            }
+        }
+
+        return (fieldsOut, mergedObj);
+    }
+
     private static void AddConfigField(
+        AssemblyContext ctx,
         JsonArray fieldsOut,
         JsonObject mergedObj,
-        string modName,
-        string className,
+        string rootClassName,
+        string declClassName,
         string memberName,
         string jsonName,
         string typeName,
         MemberAttrs attrs,
-        Dictionary<string, List<(string Name, long Value)>> enumMembers,
-        Dictionary<string, string> loc,
-        JsonObject? savedJson)
+        JsonObject? savedJson,
+        int depth)
     {
+        var loc = ctx.Loc;
+        var modName = ctx.ModName;
+
         var label = ResolveAttributeText(loc, modName, attrs.LabelKey, attrs.LabelLiteral)
-            ?? ResolveLoc(loc, modName, $"Configs.{className}.{memberName}.Label")
+            ?? ResolveLoc(loc, modName, $"Configs.{rootClassName}.{memberName}.Label")
+            ?? (declClassName != rootClassName ? ResolveLoc(loc, modName, $"Configs.{declClassName}.{memberName}.Label") : null)
             ?? Humanize(memberName);
         var tooltip = ResolveAttributeText(loc, modName, attrs.TooltipKey, attrs.TooltipLiteral)
-            ?? ResolveLoc(loc, modName, $"Configs.{className}.{memberName}.Tooltip")
+            ?? ResolveLoc(loc, modName, $"Configs.{rootClassName}.{memberName}.Tooltip")
+            ?? (declClassName != rootClassName ? ResolveLoc(loc, modName, $"Configs.{declClassName}.{memberName}.Tooltip") : null)
             ?? "";
         var header = !string.IsNullOrWhiteSpace(attrs.Header)
-            ? (ResolveHeaderText(loc, modName, className, attrs.Header!) ?? Humanize(attrs.Header!.Split('.').Last()))
+            ? (ResolveHeaderText(loc, modName, rootClassName, declClassName, attrs.Header!) ?? Humanize(attrs.Header!.Split('.').Last()))
             : "";
 
         string kind;
         JsonNode? defaultVal;
         JsonArray? enumOpts = null;
+        JsonArray? enumLabels = null;
+        JsonArray? nestedFields = null;
         bool isFloat = false;
 
         if (typeName == "System.Boolean")
         {
             kind = "bool";
-            defaultVal = JsonValue.Create(attrs.DefaultValue is bool b && b);
+            bool defBool = attrs.DefaultValue switch
+            {
+                bool b => b,
+                int i => i != 0,
+                long l => l != 0,
+                _ => false,
+            };
+            defaultVal = JsonValue.Create(defBool);
         }
-        else if (typeName is "System.Int32" or "System.Int64" or "System.Int16" or "System.Byte" or "System.UInt32" or "System.SByte")
+        else if (typeName is "System.Int32" or "System.Int64" or "System.Int16" or "System.Byte" or "System.UInt32" or "System.UInt16" or "System.SByte")
         {
             kind = "int";
             long d = attrs.DefaultValue switch
             {
-                int i => i, long l => l, short s => s, byte by => by, uint u => u, float f => (long)f, double db => (long)db, _ => 0L
+                int i => i, long l => l, short s => s, ushort us => us, byte by => by, sbyte sb => sb, uint u => u, float f => (long)f, double db => (long)db, _ => 0L
             };
             defaultVal = JsonValue.Create(d);
         }
@@ -400,7 +500,7 @@ internal static class TmodConfigInspector
             isFloat = true;
             double d = attrs.DefaultValue switch
             {
-                float f => Math.Round(f, 4), double db => Math.Round(db, 4), int i => i, long l => l, _ => 0.0
+                float f => Math.Round(f, 4), double db => Math.Round(db, 4), int i => i, long l => l, byte b => b, _ => 0.0
             };
             defaultVal = JsonValue.Create(d);
         }
@@ -409,22 +509,57 @@ internal static class TmodConfigInspector
             kind = "string";
             defaultVal = JsonValue.Create(attrs.DefaultValue?.ToString() ?? "");
         }
-        else if (enumMembers.TryGetValue(typeName, out var members) && members.Count > 0)
+        else if (typeName == "Microsoft.Xna.Framework.Color")
+        {
+            kind = "color";
+            defaultVal = ParseDefaultColor(attrs.DefaultValue);
+        }
+        else if (ctx.EnumMembers.TryGetValue(typeName, out var members) && members.Count > 0)
         {
             kind = "enum";
+            var enumShort = typeName.Contains('.') ? typeName[(typeName.LastIndexOf('.') + 1)..] : typeName;
             enumOpts = new JsonArray();
-            foreach (var (mName, _) in members) enumOpts.Add(mName);
+            enumLabels = new JsonArray();
+            foreach (var (mName, _) in members)
+            {
+                enumOpts.Add(mName);
+                var mLabel = ResolveLoc(loc, modName, $"Configs.{enumShort}.{mName}.Label")
+                    ?? Humanize(mName);
+                enumLabels.Add(CleanDisplay(mLabel));
+            }
             string defEnum = members[0].Name;
             if (attrs.DefaultValue is string s && members.Any(m => m.Name.Equals(s, StringComparison.OrdinalIgnoreCase)))
-                defEnum = s;
-            else if (attrs.DefaultValue is int iv && members.FirstOrDefault(m => m.Value == iv).Name is { } matched)
-                defEnum = matched;
+                defEnum = members.First(m => m.Name.Equals(s, StringComparison.OrdinalIgnoreCase)).Name;
+            else if (TryToLong(attrs.DefaultValue, out var lv))
+            {
+                var matched = members.FirstOrDefault(m => m.Value == lv);
+                if (!string.IsNullOrEmpty(matched.Name)) defEnum = matched.Name;
+            }
             defaultVal = JsonValue.Create(defEnum);
         }
-        else if (typeName.EndsWith("[]", StringComparison.Ordinal) || typeName.StartsWith("System.Collections.Generic.List<", StringComparison.Ordinal) || typeName.StartsWith("System.Collections.Generic.HashSet<", StringComparison.Ordinal))
+        else if (typeName.EndsWith("[]", StringComparison.Ordinal) ||
+                 typeName.StartsWith("System.Collections.Generic.List<", StringComparison.Ordinal) ||
+                 typeName.StartsWith("System.Collections.Generic.HashSet<", StringComparison.Ordinal))
         {
             kind = "array";
             defaultVal = new JsonArray();
+        }
+        else if (depth < 2 && ctx.TypeByFullName.TryGetValue(typeName, out var nestedHandle))
+        {
+            var nestedShort = typeName.Contains('.') ? typeName[(typeName.LastIndexOf('.') + 1)..] : typeName;
+            var savedNested = savedJson != null && savedJson.TryGetPropertyValue(jsonName, out var sn) ? sn as JsonObject : null;
+            var (nFields, nMerged) = InspectTypeMembers(ctx, nestedHandle, nestedShort, savedNested, depth + 1);
+            if (nFields.Count > 0)
+            {
+                kind = "nested";
+                nestedFields = nFields;
+                defaultVal = nMerged.DeepClone();
+            }
+            else
+            {
+                kind = "object";
+                defaultVal = savedNested?.DeepClone() ?? new JsonObject();
+            }
         }
         else
         {
@@ -432,14 +567,20 @@ internal static class TmodConfigInspector
             defaultVal = new JsonObject();
         }
 
-        // Use saved value if present, otherwise default value
-        JsonNode? effective = (savedJson != null && savedJson.TryGetPropertyValue(jsonName, out var savedNode) && savedNode != null)
-            ? savedNode.DeepClone()
-            : defaultVal?.DeepClone();
+        JsonNode? effective;
+        if (kind == "nested")
+        {
+            effective = defaultVal?.DeepClone();
+        }
+        else
+        {
+            effective = (savedJson != null && savedJson.TryGetPropertyValue(jsonName, out var savedNode) && savedNode != null)
+                ? savedNode.DeepClone()
+                : defaultVal?.DeepClone();
+        }
 
-        // Normalize saved enum numeric index -> string name if needed
         if (kind == "enum" && effective is JsonValue jv && jv.TryGetValue<long>(out var numVal) &&
-            enumMembers.TryGetValue(typeName, out var ems))
+            ctx.EnumMembers.TryGetValue(typeName, out var ems))
         {
             var found = ems.FirstOrDefault(m => m.Value == numVal);
             if (!string.IsNullOrEmpty(found.Name)) effective = JsonValue.Create(found.Name);
@@ -462,11 +603,290 @@ internal static class TmodConfigInspector
         {
             fieldObj["min"] = isFloat ? Math.Round(attrs.Min, 4) : Math.Round(attrs.Min);
             fieldObj["max"] = isFloat ? Math.Round(attrs.Max, 4) : Math.Round(attrs.Max);
-            fieldObj["slider"] = true;
+            fieldObj["slider"] = attrs.ExplicitSlider || (attrs.Max - attrs.Min <= 10_000);
         }
         if (attrs.Increment > 0) fieldObj["step"] = Math.Round(attrs.Increment, 4);
         if (enumOpts != null) fieldObj["enumValues"] = enumOpts;
+        if (enumLabels != null) fieldObj["enumLabels"] = enumLabels;
+        if (nestedFields != null) fieldObj["nestedFields"] = nestedFields;
         fieldsOut.Add(fieldObj);
+    }
+
+    private static JsonObject ParseDefaultColor(object? raw)
+    {
+        if (raw is int[] rgba && rgba.Length >= 3)
+        {
+            return new JsonObject
+            {
+                ["R"] = Math.Clamp(rgba[0], 0, 255),
+                ["G"] = Math.Clamp(rgba[1], 0, 255),
+                ["B"] = Math.Clamp(rgba[2], 0, 255),
+                ["A"] = rgba.Length >= 4 ? Math.Clamp(rgba[3], 0, 255) : 255,
+            };
+        }
+        if (raw is string s)
+        {
+            var parts = s.Split(',').Select(p => int.TryParse(p.Trim(), out var v) ? Math.Clamp(v, 0, 255) : -1).ToArray();
+            if (parts.Length >= 3 && parts[0] >= 0 && parts[1] >= 0 && parts[2] >= 0)
+            {
+                return new JsonObject
+                {
+                    ["R"] = parts[0],
+                    ["G"] = parts[1],
+                    ["B"] = parts[2],
+                    ["A"] = parts.Length >= 4 && parts[3] >= 0 ? parts[3] : 255,
+                };
+            }
+        }
+        return new JsonObject { ["R"] = 255, ["G"] = 255, ["B"] = 255, ["A"] = 255 };
+    }
+
+    /// <summary>
+    /// Walks the parameterless .ctor IL of a config class to recover C# field/property initializers
+    /// like `public bool Enabled = true;`, `public float Scale = 1.5f;`, or `public Color Tint = new Color(10, 20, 30);`.
+    /// </summary>
+    private static void ScanConstructorDefaults(
+        PEReader pe,
+        MetadataReader mr,
+        TypeDefinition td,
+        Dictionary<string, object?> defaults)
+    {
+        foreach (var mh in td.GetMethods())
+        {
+            var md = mr.GetMethodDefinition(mh);
+            if (mr.GetString(md.Name) != ".ctor" || md.RelativeVirtualAddress == 0) continue;
+            // Parameterless constructor only
+            if (md.GetParameters().Count > 0) continue;
+
+            byte[]? il;
+            try { il = pe.GetMethodBody(md.RelativeVirtualAddress).GetILBytes(); }
+            catch { continue; }
+            if (il is null || il.Length == 0) continue;
+
+            bool afterThis = false;
+            var pushed = new List<object?>();
+            int pc = 0;
+
+            while (pc < il.Length)
+            {
+                byte op = il[pc++];
+                if (op == 0xFE)
+                {
+                    if (pc >= il.Length) break;
+                    byte op2 = il[pc++];
+                    pc += TwoByteOperandSize(op2);
+                    afterThis = false;
+                    pushed.Clear();
+                    continue;
+                }
+
+                switch (op)
+                {
+                    case 0x00: // nop
+                        continue;
+                    case 0x02: // ldarg.0 (this)
+                        afterThis = true;
+                        pushed.Clear();
+                        continue;
+                    case 0x14: // ldnull
+                        if (afterThis) pushed.Add(null);
+                        continue;
+                    case >= 0x15 and <= 0x1E: // ldc.i4.m1 .. ldc.i4.8
+                        if (afterThis) pushed.Add((int)(op - 0x16));
+                        continue;
+                    case 0x1F: // ldc.i4.s
+                        if (pc < il.Length)
+                        {
+                            int val = (sbyte)il[pc++];
+                            if (afterThis) pushed.Add(val);
+                        }
+                        continue;
+                    case 0x20: // ldc.i4
+                        if (pc + 4 <= il.Length)
+                        {
+                            int val = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pc, 4));
+                            pc += 4;
+                            if (afterThis) pushed.Add(val);
+                        }
+                        continue;
+                    case 0x21: // ldc.i8
+                        if (pc + 8 <= il.Length)
+                        {
+                            long val = BinaryPrimitives.ReadInt64LittleEndian(il.AsSpan(pc, 8));
+                            pc += 8;
+                            if (afterThis) pushed.Add(val);
+                        }
+                        continue;
+                    case 0x22: // ldc.r4
+                        if (pc + 4 <= il.Length)
+                        {
+                            float val = BinaryPrimitives.ReadSingleLittleEndian(il.AsSpan(pc, 4));
+                            pc += 4;
+                            if (afterThis) pushed.Add(val);
+                        }
+                        continue;
+                    case 0x23: // ldc.r8
+                        if (pc + 8 <= il.Length)
+                        {
+                            double val = BinaryPrimitives.ReadDoubleLittleEndian(il.AsSpan(pc, 8));
+                            pc += 8;
+                            if (afterThis) pushed.Add(val);
+                        }
+                        continue;
+                    case 0x72: // ldstr
+                        if (pc + 4 <= il.Length)
+                        {
+                            int token = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pc, 4));
+                            pc += 4;
+                            if (afterThis)
+                            {
+                                try { pushed.Add(mr.GetUserString(MetadataTokens.UserStringHandle(token & 0x00FFFFFF))); }
+                                catch { pushed.Clear(); afterThis = false; }
+                            }
+                        }
+                        continue;
+                    case 0x73: // newobj (capture Color(r,g,b[,a]))
+                        if (pc + 4 <= il.Length)
+                        {
+                            int token = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pc, 4));
+                            pc += 4;
+                            if (afterThis && pushed.Count is 3 or 4 && TryResolveColorCtor(mr, token) &&
+                                pushed.All(v => v is int))
+                            {
+                                var rgba = pushed.Select(v => (int)v!).ToArray();
+                                pushed.Clear();
+                                pushed.Add(rgba);
+                            }
+                            else
+                            {
+                                afterThis = false;
+                                pushed.Clear();
+                            }
+                        }
+                        continue;
+                    case 0x7D: // stfld
+                        if (pc + 4 <= il.Length)
+                        {
+                            int token = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pc, 4));
+                            pc += 4;
+                            if (afterThis && pushed.Count == 1)
+                            {
+                                var fieldName = TryResolveFieldName(mr, token);
+                                if (!string.IsNullOrEmpty(fieldName))
+                                    defaults[fieldName] = pushed[0];
+                            }
+                            afterThis = false;
+                            pushed.Clear();
+                        }
+                        continue;
+                    case 0x28: // call
+                    case 0x6F: // callvirt
+                        if (pc + 4 <= il.Length)
+                        {
+                            int token = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pc, 4));
+                            pc += 4;
+                            if (afterThis && pushed.Count == 1)
+                            {
+                                var methodName = TryResolveMethodName(mr, token);
+                                if (methodName != null && methodName.StartsWith("set_", StringComparison.Ordinal))
+                                    defaults[methodName[4..]] = pushed[0];
+                            }
+                            afterThis = false;
+                            pushed.Clear();
+                        }
+                        continue;
+                    case 0x45: // switch
+                        if (pc + 4 <= il.Length)
+                        {
+                            uint count = BinaryPrimitives.ReadUInt32LittleEndian(il.AsSpan(pc, 4));
+                            pc += 4 + (int)(count * 4);
+                        }
+                        afterThis = false;
+                        pushed.Clear();
+                        continue;
+                    default:
+                        pc += SingleByteOperandSize(op);
+                        // Conversion opcodes (conv.i4 / conv.r4 / conv.r8) keep the value on stack
+                        if (op is not (0x67 or 0x68 or 0x69 or 0x6A or 0x6B or 0x6C or 0x6D or 0x6E))
+                        {
+                            afterThis = false;
+                            pushed.Clear();
+                        }
+                        continue;
+                }
+            }
+        }
+    }
+
+    private static int SingleByteOperandSize(byte op) => op switch
+    {
+        // 1-byte operand (short branch, short var/arg, ldc.i4.s)
+        >= 0x0E and <= 0x13 => 1,
+        0x1F => 1,
+        >= 0x2B and <= 0x37 => 1,
+        0xDE => 1,
+        // 4-byte operand (int32, float, branch, tokens)
+        0x20 or 0x22 => 4,
+        0x27 or 0x28 or 0x29 => 4,
+        >= 0x38 and <= 0x44 => 4,
+        0x6F or 0x70 or 0x71 or 0x72 or 0x73 or 0x74 or 0x75 => 4,
+        >= 0x79 and <= 0x81 => 4,
+        0x8C or 0x8D or 0x8F or 0xA3 or 0xA4 or 0xA5 or 0xC2 or 0xC6 or 0xD0 or 0xDD => 4,
+        // 8-byte operand (int64, double)
+        0x21 or 0x23 => 8,
+        // 0-byte operand
+        _ => 0,
+    };
+
+    private static int TwoByteOperandSize(byte op2) => op2 switch
+    {
+        0x06 or 0x07 or 0x15 or 0x16 or 0x1C => 4, // ldftn, ldvirtftn, initobj, constrained, sizeof
+        >= 0x09 and <= 0x0E => 2, // ldarg, ldarga, starg, ldloc, ldloca, stloc
+        0x12 => 1, // unaligned.
+        _ => 0,
+    };
+
+    private static string? TryResolveFieldName(MetadataReader mr, int token)
+    {
+        try
+        {
+            var handle = MetadataTokens.EntityHandle(token);
+            if (handle.Kind == HandleKind.FieldDefinition)
+                return mr.GetString(mr.GetFieldDefinition((FieldDefinitionHandle)handle).Name);
+            if (handle.Kind == HandleKind.MemberReference)
+                return mr.GetString(mr.GetMemberReference((MemberReferenceHandle)handle).Name);
+        }
+        catch { }
+        return null;
+    }
+
+    private static string? TryResolveMethodName(MetadataReader mr, int token)
+    {
+        try
+        {
+            var handle = MetadataTokens.EntityHandle(token);
+            if (handle.Kind == HandleKind.MethodDefinition)
+                return mr.GetString(mr.GetMethodDefinition((MethodDefinitionHandle)handle).Name);
+            if (handle.Kind == HandleKind.MemberReference)
+                return mr.GetString(mr.GetMemberReference((MemberReferenceHandle)handle).Name);
+        }
+        catch { }
+        return null;
+    }
+
+    private static bool TryResolveColorCtor(MetadataReader mr, int token)
+    {
+        try
+        {
+            var handle = MetadataTokens.EntityHandle(token);
+            if (handle.Kind == HandleKind.MemberReference)
+            {
+                var mref = mr.GetMemberReference((MemberReferenceHandle)handle);
+                return mr.GetString(mref.Name) == ".ctor" && GetTypeName(mr, mref.Parent) == "Microsoft.Xna.Framework.Color";
+            }
+        }
+        catch { }
+        return false;
     }
 
     private static JsonObject FieldFromJsonValue(string key, JsonNode? value)
@@ -478,6 +898,7 @@ internal static class TmodConfigInspector
             JsonValue jv when jv.TryGetValue<double>(out _) => "float",
             JsonValue jv when jv.TryGetValue<string>(out _) => "string",
             JsonArray => "array",
+            JsonObject jo when jo.ContainsKey("R") && jo.ContainsKey("G") && jo.ContainsKey("B") && jo.Count <= 4 => "color",
             JsonObject => "object",
             _ => "string",
         };
@@ -503,6 +924,7 @@ internal static class TmodConfigInspector
         public double Min;
         public double Max;
         public double Increment;
+        public bool ExplicitSlider;
         public string? Header;
         public string? LabelKey;
         public string? LabelLiteral;
@@ -511,8 +933,27 @@ internal static class TmodConfigInspector
         public bool ReloadRequired;
     }
 
-    private static MemberAttrs ReadMemberAttributes(MetadataReader mr, CustomAttributeHandleCollection handles)
+    private static MemberAttrs MergeAttrs(MemberAttrs primary, MemberAttrs fallback) => new()
     {
+        JsonIgnore = primary.JsonIgnore || fallback.JsonIgnore,
+        JsonPropertyName = primary.JsonPropertyName ?? fallback.JsonPropertyName,
+        DefaultValue = primary.DefaultValue ?? fallback.DefaultValue,
+        HasRange = primary.HasRange || fallback.HasRange,
+        Min = primary.HasRange ? primary.Min : fallback.Min,
+        Max = primary.HasRange ? primary.Max : fallback.Max,
+        Increment = primary.Increment > 0 ? primary.Increment : fallback.Increment,
+        ExplicitSlider = primary.ExplicitSlider || fallback.ExplicitSlider,
+        Header = primary.Header ?? fallback.Header,
+        LabelKey = primary.LabelKey ?? fallback.LabelKey,
+        LabelLiteral = primary.LabelLiteral ?? fallback.LabelLiteral,
+        TooltipKey = primary.TooltipKey ?? fallback.TooltipKey,
+        TooltipLiteral = primary.TooltipLiteral ?? fallback.TooltipLiteral,
+        ReloadRequired = primary.ReloadRequired || fallback.ReloadRequired,
+    };
+
+    private static MemberAttrs ReadMemberAttributes(AssemblyContext ctx, CustomAttributeHandleCollection handles)
+    {
+        var mr = ctx.Mr;
         var attrs = new MemberAttrs();
         foreach (var ah in handles)
         {
@@ -523,24 +964,30 @@ internal static class TmodConfigInspector
 
             if (shortName is "JsonIgnoreAttribute") { attrs.JsonIgnore = true; continue; }
             if (shortName is "ReloadRequiredAttribute") { attrs.ReloadRequired = true; continue; }
+            if (shortName is "SliderAttribute") { attrs.ExplicitSlider = true; continue; }
 
             try
             {
                 var blob = mr.GetBlobReader(ca.Value);
-                if (blob.Length < 2 || blob.ReadUInt16() != 1) continue; // prolog 0x0001
+                if (blob.Length < 2 || blob.ReadUInt16() != 1) continue;
                 var sigParamTypes = GetCtorParamTypes(mr, ca.Constructor);
 
                 switch (shortName)
                 {
                     case "DefaultValueAttribute":
                         if (sigParamTypes.Count == 1)
-                            attrs.DefaultValue = ReadFixedArg(ref blob, sigParamTypes[0]);
+                            attrs.DefaultValue = ReadFixedArg(ctx, ref blob, sigParamTypes[0]);
+                        else if (sigParamTypes.Count == 2 && sigParamTypes[0] == "System.Type" && sigParamTypes[1] == "System.String")
+                        {
+                            _ = blob.ReadSerializedString(); // type name
+                            attrs.DefaultValue = blob.ReadSerializedString(); // string value e.g. "255, 0, 0, 255"
+                        }
                         break;
                     case "RangeAttribute":
                         if (sigParamTypes.Count == 2)
                         {
-                            var a = ReadFixedArg(ref blob, sigParamTypes[0]);
-                            var b = ReadFixedArg(ref blob, sigParamTypes[1]);
+                            var a = ReadFixedArg(ctx, ref blob, sigParamTypes[0]);
+                            var b = ReadFixedArg(ctx, ref blob, sigParamTypes[1]);
                             if (TryToDouble(a, out var min) && TryToDouble(b, out var max))
                             {
                                 attrs.HasRange = true;
@@ -550,32 +997,32 @@ internal static class TmodConfigInspector
                         }
                         break;
                     case "IncrementAttribute":
-                        if (sigParamTypes.Count == 1 && TryToDouble(ReadFixedArg(ref blob, sigParamTypes[0]), out var inc))
+                        if (sigParamTypes.Count == 1 && TryToDouble(ReadFixedArg(ctx, ref blob, sigParamTypes[0]), out var inc))
                             attrs.Increment = inc;
                         break;
                     case "HeaderAttribute":
                         if (sigParamTypes.Count >= 1)
-                            attrs.Header = ReadFixedArg(ref blob, sigParamTypes[0])?.ToString();
+                            attrs.Header = ReadFixedArg(ctx, ref blob, sigParamTypes[0])?.ToString();
                         break;
                     case "LabelKeyAttribute":
                         if (sigParamTypes.Count == 1)
-                            attrs.LabelKey = ReadFixedArg(ref blob, sigParamTypes[0])?.ToString();
+                            attrs.LabelKey = ReadFixedArg(ctx, ref blob, sigParamTypes[0])?.ToString();
                         break;
                     case "LabelAttribute":
                         if (sigParamTypes.Count == 1)
-                            attrs.LabelLiteral = ReadFixedArg(ref blob, sigParamTypes[0])?.ToString();
+                            attrs.LabelLiteral = ReadFixedArg(ctx, ref blob, sigParamTypes[0])?.ToString();
                         break;
                     case "TooltipKeyAttribute":
                         if (sigParamTypes.Count == 1)
-                            attrs.TooltipKey = ReadFixedArg(ref blob, sigParamTypes[0])?.ToString();
+                            attrs.TooltipKey = ReadFixedArg(ctx, ref blob, sigParamTypes[0])?.ToString();
                         break;
                     case "TooltipAttribute":
                         if (sigParamTypes.Count == 1)
-                            attrs.TooltipLiteral = ReadFixedArg(ref blob, sigParamTypes[0])?.ToString();
+                            attrs.TooltipLiteral = ReadFixedArg(ctx, ref blob, sigParamTypes[0])?.ToString();
                         break;
                     case "JsonPropertyAttribute":
                         if (sigParamTypes.Count >= 1 && sigParamTypes[0] == "System.String")
-                            attrs.JsonPropertyName = ReadFixedArg(ref blob, sigParamTypes[0])?.ToString();
+                            attrs.JsonPropertyName = ReadFixedArg(ctx, ref blob, sigParamTypes[0])?.ToString();
                         break;
                 }
             }
@@ -599,27 +1046,38 @@ internal static class TmodConfigInspector
         return [.. sig.ParameterTypes];
     }
 
-    private static object? ReadFixedArg(ref BlobReader blob, string type) => type switch
+    private static object? ReadFixedArg(AssemblyContext ctx, ref BlobReader blob, string type)
     {
-        "System.Boolean" => blob.ReadBoolean(),
-        "System.Byte" => blob.ReadByte(),
-        "System.SByte" => blob.ReadSByte(),
-        "System.Int16" => blob.ReadInt16(),
-        "System.UInt16" => blob.ReadUInt16(),
-        "System.Int32" => blob.ReadInt32(),
-        "System.UInt32" => blob.ReadUInt32(),
-        "System.Int64" => blob.ReadInt64(),
-        "System.UInt64" => blob.ReadUInt64(),
-        "System.Single" => blob.ReadSingle(),
-        "System.Double" => blob.ReadDouble(),
-        "System.String" => blob.ReadSerializedString(),
-        "System.Object" => ReadBoxedArg(ref blob),
-        _ => null,
-    };
+        if (ctx.EnumUnderlying.TryGetValue(type, out var underlying))
+            return ReadFixedArg(ctx, ref blob, underlying);
+        return type switch
+        {
+            "System.Boolean" => blob.ReadBoolean(),
+            "System.Byte" => blob.ReadByte(),
+            "System.SByte" => blob.ReadSByte(),
+            "System.Int16" => blob.ReadInt16(),
+            "System.UInt16" => blob.ReadUInt16(),
+            "System.Int32" => blob.ReadInt32(),
+            "System.UInt32" => blob.ReadUInt32(),
+            "System.Int64" => blob.ReadInt64(),
+            "System.UInt64" => blob.ReadUInt64(),
+            "System.Single" => blob.ReadSingle(),
+            "System.Double" => blob.ReadDouble(),
+            "System.String" => blob.ReadSerializedString(),
+            "System.Object" => ReadBoxedArg(ctx, ref blob),
+            _ => null,
+        };
+    }
 
-    private static object? ReadBoxedArg(ref BlobReader blob)
+    private static object? ReadBoxedArg(AssemblyContext ctx, ref BlobReader blob)
     {
         var code = (SerializationTypeCode)blob.ReadByte();
+        if (code == SerializationTypeCode.Enum)
+        {
+            var enumTypeName = blob.ReadSerializedString()?.Split(',')[0].Trim() ?? "";
+            var underlying = ctx.EnumUnderlying.TryGetValue(enumTypeName, out var u) ? u : "System.Int32";
+            return ReadFixedArg(ctx, ref blob, underlying);
+        }
         return code switch
         {
             SerializationTypeCode.Boolean => blob.ReadBoolean(),
@@ -647,7 +1105,24 @@ internal static class TmodConfigInspector
             case float f: val = f; return true;
             case double d: val = d; return true;
             case byte b: val = b; return true;
+            case sbyte sb: val = sb; return true;
             case short s: val = s; return true;
+            case ushort us: val = us; return true;
+            case uint u: val = u; return true;
+            default: val = 0; return false;
+        }
+    }
+
+    private static bool TryToLong(object? obj, out long val)
+    {
+        switch (obj)
+        {
+            case int i: val = i; return true;
+            case long l: val = l; return true;
+            case byte b: val = b; return true;
+            case sbyte sb: val = sb; return true;
+            case short s: val = s; return true;
+            case ushort us: val = us; return true;
             case uint u: val = u; return true;
             default: val = 0; return false;
         }
@@ -664,9 +1139,15 @@ internal static class TmodConfigInspector
                 var il = pe.GetMethodBody(md.RelativeVirtualAddress).GetILBytes();
                 if (il is { Length: >= 2 })
                 {
-                    // ldc.i4.0 = 0x16 (ServerSide), ldc.i4.1 = 0x17 (ClientSide)
-                    if (il[0] == 0x16) return "ServerSide";
-                    if (il[0] == 0x17) return "ClientSide";
+                    // Skip leading nop (0x00) emitted by Debug builds!
+                    for (int i = 0; i < Math.Min(il.Length, 8); i++)
+                    {
+                        if (il[i] == 0x00) continue;
+                        // ldc.i4.0 = 0x16 (ServerSide), ldc.i4.1 = 0x17 (ClientSide)
+                        if (il[i] == 0x16) return "ServerSide";
+                        if (il[i] == 0x17) return "ClientSide";
+                        break;
+                    }
                 }
             }
             catch { }
@@ -726,9 +1207,6 @@ internal static class TmodConfigInspector
     private static string ExtractHjsonFilePrefix(string path)
     {
         var file = Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
-        // e.g. "en-US_Mods.MagicStorage.Configs" -> "Mods.MagicStorage.Configs"
-        // e.g. "Mods.MagicStorage.Configs" (inside Localization/en-US/) -> "Mods.MagicStorage.Configs"
-        // e.g. "en-US" -> ""
         var underscore = file.IndexOf('_');
         if (underscore > 0 && file[..underscore].Contains('-'))
             return file[(underscore + 1)..];
@@ -747,7 +1225,9 @@ internal static class TmodConfigInspector
             if (!string.IsNullOrEmpty(filePrefix)) stack.Add(filePrefix);
             var baseDepth = stack.Count;
             bool inMultiline = false;
+            string multilineDelim = "'''";
             string? multilineKey = null;
+            string? pendingBlockKey = null;
             var multilineBuf = new StringBuilder();
 
             foreach (var rawLine in text.Split('\n'))
@@ -755,7 +1235,7 @@ internal static class TmodConfigInspector
                 var line = rawLine.TrimEnd('\r');
                 if (inMultiline)
                 {
-                    var endIdx = line.IndexOf("'''", StringComparison.Ordinal);
+                    var endIdx = line.IndexOf(multilineDelim, StringComparison.Ordinal);
                     if (endIdx >= 0)
                     {
                         var before = line[..endIdx].Trim();
@@ -771,6 +1251,22 @@ internal static class TmodConfigInspector
 
                 var trimmed = line.Trim();
                 if (trimmed.Length == 0 || trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith('#')) continue;
+
+                if (pendingBlockKey != null)
+                {
+                    if (trimmed.StartsWith('{'))
+                    {
+                        stack.Add(pendingBlockKey);
+                        pendingBlockKey = null;
+                        if (trimmed.EndsWith('}') || trimmed.EndsWith("},", StringComparison.Ordinal))
+                        {
+                            if (stack.Count > baseDepth) stack.RemoveAt(stack.Count - 1);
+                        }
+                        continue;
+                    }
+                    pendingBlockKey = null;
+                }
+
                 if (trimmed == "}" || trimmed == "},")
                 {
                     if (stack.Count > baseDepth) stack.RemoveAt(stack.Count - 1);
@@ -782,6 +1278,11 @@ internal static class TmodConfigInspector
                 var key = match.Groups[1].Value;
                 var rest = match.Groups[2].Value.Trim();
 
+                if (rest.Length == 0)
+                {
+                    pendingBlockKey = key;
+                    continue;
+                }
                 if (rest.StartsWith('{'))
                 {
                     stack.Add(key);
@@ -791,10 +1292,11 @@ internal static class TmodConfigInspector
                     }
                     continue;
                 }
-                if (rest.StartsWith("'''", StringComparison.Ordinal))
+                if (rest.StartsWith("'''", StringComparison.Ordinal) || rest.StartsWith("\"\"\"", StringComparison.Ordinal))
                 {
+                    var delim = rest[..3];
                     var afterOpen = rest[3..];
-                    var closeIdx = afterOpen.IndexOf("'''", StringComparison.Ordinal);
+                    var closeIdx = afterOpen.IndexOf(delim, StringComparison.Ordinal);
                     if (closeIdx >= 0)
                     {
                         var fullKeySingle = string.Join('.', stack.Append(key));
@@ -803,6 +1305,7 @@ internal static class TmodConfigInspector
                     else
                     {
                         inMultiline = true;
+                        multilineDelim = delim;
                         multilineKey = string.Join('.', stack.Append(key));
                         multilineBuf.Clear();
                         if (afterOpen.Length > 0) multilineBuf.AppendLine(afterOpen);
@@ -815,6 +1318,21 @@ internal static class TmodConfigInspector
                 map[fullKey] = val;
             }
         }
+
+        // Resolve $Mods... value indirections inside HJSON
+        var keys = map.Keys.ToList();
+        foreach (var k in keys)
+        {
+            var val = map[k];
+            for (int hop = 0; hop < 4 && val.StartsWith('$') && !val.Contains(' '); hop++)
+            {
+                var target = val[1..];
+                if (map.TryGetValue(target, out var resolved) || map.TryGetValue($"Mods.{modName}.{target}", out resolved))
+                    val = resolved;
+                else break;
+            }
+            map[k] = val;
+        }
         return map;
     }
 
@@ -823,9 +1341,7 @@ internal static class TmodConfigInspector
         var s = raw.Trim();
         if (s.EndsWith(',')) s = s[..^1].Trim();
         if (s.Length >= 2 && s[0] == '"' && s[^1] == '"')
-        {
             return s[1..^1].Replace("\\n", "\n").Replace("\\\"", "\"").Replace("\\\\", "\\");
-        }
         var commentIdx = s.IndexOf(" //", StringComparison.Ordinal);
         if (commentIdx > 0) s = s[..commentIdx].Trim();
         return s.Replace("\\n", "\n");
@@ -835,9 +1351,6 @@ internal static class TmodConfigInspector
     {
         if (loc.TryGetValue($"Mods.{modName}.{suffix}", out var v1)) return v1;
         if (loc.TryGetValue(suffix, out var v2)) return v2;
-        var dotSuffix = "." + suffix;
-        foreach (var kv in loc)
-            if (kv.Key.EndsWith(dotSuffix, StringComparison.OrdinalIgnoreCase)) return kv.Value;
         return null;
     }
 
@@ -862,7 +1375,7 @@ internal static class TmodConfigInspector
         return null;
     }
 
-    private static string? ResolveHeaderText(Dictionary<string, string> loc, string modName, string className, string header)
+    private static string? ResolveHeaderText(Dictionary<string, string> loc, string modName, string rootClassName, string declClassName, string header)
     {
         if (header.StartsWith('$'))
         {
@@ -870,16 +1383,16 @@ internal static class TmodConfigInspector
             if (loc.TryGetValue(k, out var f1)) return f1;
             return ResolveLoc(loc, modName, k);
         }
-        return ResolveLoc(loc, modName, $"Configs.{className}.Headers.{header}")
+        return ResolveLoc(loc, modName, $"Configs.{rootClassName}.Headers.{header}")
+            ?? (declClassName != rootClassName ? ResolveLoc(loc, modName, $"Configs.{declClassName}.Headers.{header}") : null)
             ?? ResolveLoc(loc, modName, $"Configs.Headers.{header}")
-            ?? header;
+            ?? (header.Contains(' ') ? header : Humanize(header));
     }
 
     private static string CleanDisplay(string text)
     {
         if (string.IsNullOrEmpty(text)) return "";
         var stripped = TerrariaColorTag.Replace(text, "$1");
-        // Strip item/icon chat tags like [i:123] or [i:Mod/Item]
         stripped = Regex.Replace(stripped, @"\[i(?:/[^\]]+)?\:[^\]]+\]", "").Trim();
         return stripped;
     }

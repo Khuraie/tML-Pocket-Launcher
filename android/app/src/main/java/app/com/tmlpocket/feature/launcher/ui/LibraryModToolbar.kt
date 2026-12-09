@@ -19,7 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import app.com.tmlpocket.R
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LibraryModToolbar(
     ui: LauncherUi,
@@ -42,154 +41,190 @@ internal fun LibraryModToolbar(
     val skin = LocalLauncherSkin.current
     val liquid = skin == "liquid"
     val pillShape = RoundedCornerShape(if (skin == "tml") 6.dp else 999.dp)
-    val pillBg = if (liquid) colors.surface.copy(alpha = 0.62f) else colors.surface
+    val pillBg = if (liquid) colors.surface.copy(alpha = 0.68f) else colors.surface
 
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        val wide = maxWidth >= 660.dp
-        val compact = maxWidth < 520.dp
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+    val subTabsPill: @Composable () -> Unit = {
+        Row(
+            Modifier
+                .height(34.dp)
+                .clip(pillShape)
+                .background(pillBg)
+                .border(1.dp, colors.outline, pillShape)
+                .padding(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // Compact Mods | Res sub-segmented pill
-            Row(
+            Text(
+                ui.t("模组"),
                 Modifier
-                    .height(34.dp)
                     .clip(pillShape)
-                    .background(pillBg)
-                    .border(1.dp, colors.outline, pillShape)
-                    .padding(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+                    .background(colors.primaryContainer)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primary,
+            )
+            Text(
+                ui.t("资源"),
+                Modifier
+                    .clip(pillShape)
+                    .clickable { ui.navigate("textures") }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+
+    val searchPill: @Composable (Modifier) -> Unit = { mod ->
+        val searchHint = ui.t("搜索模组名称、作者或 ID…")
+        Row(
+            mod
+                .height(34.dp)
+                .tutorialTarget(TutorialStep.ManageMods)
+                .clip(pillShape)
+                .background(pillBg)
+                .border(1.dp, colors.outline, pillShape)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val ink = colors.onSurfaceVariant
+            Canvas(Modifier.size(13.dp)) {
+                drawCircle(ink, 4.2.dp.toPx(), Offset(5.2.dp.toPx(), 5.2.dp.toPx()), style = Stroke(1.3.dp.toPx()))
+                drawLine(ink, Offset(8.5.dp.toPx(), 8.5.dp.toPx()), Offset(12.2.dp.toPx(), 12.2.dp.toPx()), 1.3.dp.toPx())
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = change,
+                modifier = Modifier.weight(1f).semantics { contentDescription = searchHint },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.onSurface, fontSize = 12.sp),
+                cursorBrush = SolidColor(colors.primary),
+                decorationBox = { inner ->
+                    Box {
+                        if (query.isEmpty()) Text(searchHint, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1)
+                        inner()
+                    }
+                },
+            )
+            if (query.isNotEmpty()) {
                 Text(
-                    ui.t("模组"),
+                    "×",
                     Modifier
                         .clip(pillShape)
-                        .background(colors.primaryContainer)
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.primary,
-                )
-                Text(
-                    ui.t("资源"),
-                    Modifier
-                        .clip(pillShape)
-                        .clickable { ui.navigate("textures") }
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
+                        .clickable { change("") }
+                        .padding(horizontal = 4.dp),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
                     color = colors.onSurfaceVariant,
                 )
             }
+        }
+    }
 
-            // Search Pill
-            val searchHint = ui.t("搜索…")
+    @Composable
+    fun RowScope.ActionPills(wide: Boolean) {
+        ManageDropdownPill(
+            ui = ui,
+            value = filter,
+            options = listOf("all" to "全部", "on" to "已启用", "off" to "已停用", "updates" to "可更新"),
+            highlighted = filter != "all",
+            shape = pillShape,
+            onSelect = setFilter,
+        )
+        ManageDropdownPill(
+            ui = ui,
+            value = sort,
+            options = listOf(
+                "name" to "按名称排序",
+                "enabled" to "已启用优先",
+                "updates" to "可更新优先",
+                "size" to "按大小排序",
+                "updated" to "最近变更优先",
+            ),
+            shortDisplay = if (!wide) when (sort) {
+                "name" -> ui.t("名称")
+                "enabled" -> ui.t("已启用")
+                "updates" -> ui.t("更新")
+                "size" -> ui.t("大小")
+                else -> ui.t("最近")
+            } else null,
+            highlighted = sort != "name",
+            shape = pillShape,
+            onSelect = setSort,
+        )
+        val updText = when {
+            updateLabel == "正在检查" -> "…"
+            updateCount > 0 -> "↑ $updateCount"
+            updateLabel == "更新中" -> ui.t("更新中")
+            else -> "✓"
+        }
+        ManageActionPill(
+            label = updText,
+            contentDesc = ui.t(updateLabel),
+            highlighted = updateCount > 0,
+            enabled = canUpdate,
+            shape = pillShape,
+            onClick = update,
+        )
+        ManageActionPill(
+            label = ui.t(if (wide) "一键启用" else "全开"),
+            contentDesc = ui.t("一键启用"),
+            highlighted = false,
+            enabled = canManage,
+            shape = pillShape,
+            onClick = { manage(true) },
+        )
+        ManageActionPill(
+            label = ui.t(if (wide) "一键停用" else "全关"),
+            contentDesc = ui.t("一键停用"),
+            highlighted = false,
+            enabled = canManage,
+            shape = pillShape,
+            onClick = { manage(false) },
+        )
+        ManageActionPill(
+            label = if (viewMode == "cards") "⊞" else "☰",
+            contentDesc = ui.t(if (viewMode == "cards") "切换紧凑视图" else "切换卡片视图"),
+            highlighted = false,
+            enabled = true,
+            shape = pillShape,
+            onClick = onToggleViewMode,
+        )
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        val wide = maxWidth >= 680.dp
+        if (wide) {
             Row(
-                Modifier
-                    .height(34.dp)
-                    .widthIn(min = if (compact) 128.dp else 156.dp, max = if (wide) 240.dp else 210.dp)
-                    .tutorialTarget(TutorialStep.ManageMods)
-                    .clip(pillShape)
-                    .background(pillBg)
-                    .border(1.dp, colors.outline, pillShape)
-                    .padding(horizontal = 10.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val ink = colors.onSurfaceVariant
-                Canvas(Modifier.size(13.dp)) {
-                    drawCircle(ink, 4.2.dp.toPx(), Offset(5.2.dp.toPx(), 5.2.dp.toPx()), style = Stroke(1.3.dp.toPx()))
-                    drawLine(ink, Offset(8.5.dp.toPx(), 8.5.dp.toPx()), Offset(12.2.dp.toPx(), 12.2.dp.toPx()), 1.3.dp.toPx())
+                subTabsPill()
+                searchPill(Modifier.weight(1f))
+                ActionPills(wide = true)
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    subTabsPill()
+                    searchPill(Modifier.weight(1f))
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = change,
-                    modifier = Modifier.weight(1f).semantics { contentDescription = searchHint },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.onSurface, fontSize = 12.sp),
-                    cursorBrush = SolidColor(colors.primary),
-                    decorationBox = { inner ->
-                        Box {
-                            if (query.isEmpty()) Text(searchHint, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1)
-                            inner()
-                        }
-                    },
-                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ActionPills(wide = false)
+                }
             }
-
-            // Filter Dropdown Pill (All ⌄)
-            ManageDropdownPill(
-                ui = ui,
-                value = filter,
-                options = listOf("all" to "全部", "on" to "已启用", "off" to "已停用", "updates" to "可更新"),
-                highlighted = filter != "all",
-                shape = pillShape,
-                onSelect = setFilter,
-            )
-
-            // Sort Dropdown Pill (Name ⌄)
-            ManageDropdownPill(
-                ui = ui,
-                value = sort,
-                options = listOf("name" to "按名称排序", "enabled" to "已启用优先", "size" to "按大小排序", "updated" to "最近变更优先"),
-                shortDisplay = if (!wide) when (sort) {
-                    "name" -> ui.t("名称")
-                    "enabled" -> ui.t("已启用")
-                    "size" -> ui.t("大小")
-                    else -> ui.t("最近")
-                } else null,
-                highlighted = false,
-                shape = pillShape,
-                onSelect = setSort,
-            )
-
-            // Update Pill (↑ N / ✓ / …)
-            val updText = when {
-                updateLabel == "正在检查" -> "…"
-                updateCount > 0 -> "↑ $updateCount"
-                updateLabel == "更新中" -> ui.t("更新中")
-                else -> "✓"
-            }
-            ManageActionPill(
-                label = updText,
-                contentDesc = ui.t(updateLabel),
-                highlighted = updateCount > 0,
-                enabled = canUpdate,
-                shape = pillShape,
-                onClick = update,
-            )
-
-            // Enable all / Disable all pills
-            ManageActionPill(
-                label = ui.t(if (wide) "一键启用" else "全开"),
-                contentDesc = ui.t("一键启用"),
-                highlighted = false,
-                enabled = canManage,
-                shape = pillShape,
-                onClick = { manage(true) },
-            )
-            ManageActionPill(
-                label = ui.t(if (wide) "一键停用" else "全关"),
-                contentDesc = ui.t("一键停用"),
-                highlighted = false,
-                enabled = canManage,
-                shape = pillShape,
-                onClick = { manage(false) },
-            )
-
-            // Cards / Compact Density Toggle (⊞ / ☰)
-            ManageActionPill(
-                label = if (viewMode == "cards") "⊞" else "☰",
-                contentDesc = ui.t(if (viewMode == "cards") "切换紧凑视图" else "切换卡片视图"),
-                highlighted = false,
-                enabled = true,
-                shape = pillShape,
-                onClick = onToggleViewMode,
-            )
         }
     }
 }
@@ -217,7 +252,7 @@ private fun ManageDropdownPill(
                     when {
                         highlighted && liquid -> colors.primary
                         highlighted -> colors.primaryContainer
-                        liquid -> colors.surface.copy(alpha = 0.62f)
+                        liquid -> colors.surface.copy(alpha = 0.68f)
                         else -> colors.surface
                     },
                 )
@@ -270,7 +305,7 @@ private fun ManageActionPill(
                     !enabled -> colors.surface.copy(alpha = 0.45f)
                     highlighted && liquid -> colors.primary
                     highlighted -> colors.primaryContainer
-                    liquid -> colors.surface.copy(alpha = 0.62f)
+                    liquid -> colors.surface.copy(alpha = 0.68f)
                     else -> colors.surface
                 },
             )

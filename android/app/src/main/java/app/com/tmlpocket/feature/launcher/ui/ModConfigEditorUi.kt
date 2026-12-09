@@ -3,6 +3,7 @@ package app.com.tmlpocket.feature.launcher.ui
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -10,12 +11,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -27,14 +31,17 @@ private data class ConfigFieldModel(
     val label: String,
     val tooltip: String,
     val header: String,
-    val kind: String, // "bool" | "int" | "float" | "string" | "enum" | "object" | "array"
+    val kind: String, // "bool" | "int" | "float" | "string" | "enum" | "color" | "nested" | "object" | "array"
     val defaultValue: Any?,
     val reloadRequired: Boolean,
     val hasRange: Boolean,
+    val useSlider: Boolean,
     val min: Double,
     val max: Double,
     val step: Double,
     val enumValues: List<String>,
+    val enumLabels: List<String>,
+    val nestedFields: List<ConfigFieldModel>,
 )
 
 private data class ConfigTabModel(
@@ -48,29 +55,37 @@ private data class ConfigTabModel(
     val initialJson: String,
 )
 
+private fun parseFieldArray(arr: JSONArray?): List<ConfigFieldModel> {
+    if (arr == null) return emptyList()
+    return (0 until arr.length()).mapNotNull { j ->
+        val f = arr.optJSONObject(j) ?: return@mapNotNull null
+        val hasRange = f.has("min") && f.has("max")
+        val enumVals = f.optJSONArray("enumValues").storeStrings()
+        val enumLbls = f.optJSONArray("enumLabels").storeStrings().takeIf { it.size == enumVals.size } ?: enumVals
+        ConfigFieldModel(
+            key = f.optString("key"),
+            label = f.optString("label").ifBlank { f.optString("key") },
+            tooltip = f.optString("tooltip"),
+            header = f.optString("header"),
+            kind = f.optString("kind", "string"),
+            defaultValue = if (f.isNull("defaultValue")) null else f.opt("defaultValue"),
+            reloadRequired = f.optBoolean("reloadRequired"),
+            hasRange = hasRange,
+            useSlider = hasRange && f.optBoolean("slider", true),
+            min = f.optDouble("min", 0.0),
+            max = f.optDouble("max", 100.0),
+            step = f.optDouble("step", 0.0),
+            enumValues = enumVals,
+            enumLabels = enumLbls,
+            nestedFields = parseFieldArray(f.optJSONArray("nestedFields")),
+        )
+    }
+}
+
 private fun parseConfigTabs(schema: JSONObject): List<ConfigTabModel> {
     val arr = schema.optJSONArray("configs") ?: return emptyList()
     return (0 until arr.length()).mapNotNull { i ->
         val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-        val fieldsArr = obj.optJSONArray("fields")
-        val fields = if (fieldsArr == null) emptyList() else (0 until fieldsArr.length()).mapNotNull { j ->
-            val f = fieldsArr.optJSONObject(j) ?: return@mapNotNull null
-            val hasRange = f.has("min") && f.has("max")
-            ConfigFieldModel(
-                key = f.optString("key"),
-                label = f.optString("label").ifBlank { f.optString("key") },
-                tooltip = f.optString("tooltip"),
-                header = f.optString("header"),
-                kind = f.optString("kind", "string"),
-                defaultValue = if (f.isNull("defaultValue")) null else f.opt("defaultValue"),
-                reloadRequired = f.optBoolean("reloadRequired"),
-                hasRange = hasRange,
-                min = f.optDouble("min", 0.0),
-                max = f.optDouble("max", 100.0),
-                step = f.optDouble("step", 0.0),
-                enumValues = f.optJSONArray("enumValues").storeStrings(),
-            )
-        }
         ConfigTabModel(
             className = obj.optString("className"),
             fileName = obj.optString("fileName"),
@@ -78,10 +93,51 @@ private fun parseConfigTabs(schema: JSONObject): List<ConfigTabModel> {
             scope = obj.optString("scope", "ClientSide"),
             existsOnDisk = obj.optBoolean("existsOnDisk"),
             fromAssembly = obj.optBoolean("fromAssembly"),
-            fields = fields,
+            fields = parseFieldArray(obj.optJSONArray("fields")),
             initialJson = obj.optString("rawJson", "{}"),
         )
     }
+}
+
+private fun valuesDiffer(current: Any?, defaultVal: Any?): Boolean {
+    if (defaultVal == null || current == null) return false
+    return when {
+        current is Number && defaultVal is Number -> abs(current.toDouble() - defaultVal.toDouble()) > 1e-4
+        current is Boolean && defaultVal is Boolean -> current != defaultVal
+        current is JSONObject && defaultVal is JSONObject -> current.toString() != defaultVal.toString()
+        current is JSONArray && defaultVal is JSONArray -> current.toString() != defaultVal.toString()
+        else -> current.toString() != defaultVal.toString()
+    }
+}
+
+private data class ConfigSection(
+    val header: String,
+    val fields: List<ConfigFieldModel>,
+)
+
+private fun groupIntoSections(fields: List<ConfigFieldModel>, filterQuery: String): List<ConfigSection> {
+    val q = filterQuery.trim().lowercase()
+    val result = mutableListOf<ConfigSection>()
+    var curHeader = ""
+    var curList = mutableListOf<ConfigFieldModel>()
+    for (f in fields) {
+        if (f.header.isNotBlank()) {
+            if (curList.isNotEmpty()) {
+                result += ConfigSection(curHeader, curList)
+                curList = mutableListOf()
+            }
+            curHeader = f.header
+        }
+        val matches = q.isEmpty() ||
+            f.label.lowercase().contains(q) ||
+            f.key.lowercase().contains(q) ||
+            f.tooltip.lowercase().contains(q) ||
+            curHeader.lowercase().contains(q) ||
+            f.nestedFields.any { it.label.lowercase().contains(q) || it.key.lowercase().contains(q) }
+        if (matches) curList += f
+    }
+    if (curList.isNotEmpty()) result += ConfigSection(curHeader, curList)
+    return result
 }
 
 @Composable
@@ -103,8 +159,8 @@ internal fun ModConfigEditorTab(
     var activeIndex by rememberSaveable(modId) { mutableIntStateOf(0) }
     var rawJson by remember(modId, activeIndex) { mutableStateOf("{}") }
     var draftJson by remember(modId, activeIndex) { mutableStateOf<JSONObject?>(null) }
-    var jsonRevision by remember(modId, activeIndex) { mutableIntStateOf(0) }
     var rawMode by rememberSaveable(modId) { mutableStateOf(false) }
+    var fieldFilter by rememberSaveable(modId, activeIndex) { mutableStateOf("") }
     var dirty by remember(modId, activeIndex) { mutableStateOf(false) }
     var errorMsg by remember(modId, activeIndex) { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
@@ -118,7 +174,6 @@ internal fun ModConfigEditorTab(
         draftJson = runCatching { JSONObject(tab.initialJson) }.getOrDefault(JSONObject())
         dirty = false
         errorMsg = ""
-        jsonRevision++
     }
 
     fun loadSchema() {
@@ -151,7 +206,6 @@ internal fun ModConfigEditorTab(
         draftJson = copy
         rawJson = copy.toString(2)
         dirty = true
-        jsonRevision++
     }
 
     fun saveConfig() {
@@ -172,8 +226,10 @@ internal fun ModConfigEditorTab(
                 ) as JSONObject
                 rawJson = res.optString("content", parsed.toString(2))
                 draftJson = runCatching { JSONObject(rawJson) }.getOrDefault(parsed)
+                configTabs = configTabs.mapIndexed { i, t ->
+                    if (i == activeIndex) t.copy(existsOnDisk = true, initialJson = rawJson) else t
+                }
                 dirty = false
-                jsonRevision++
                 ui.notify("${ui.t("已保存配置")} (${tab.displayName})")
             } catch (e: CancellationException) {
                 throw e
@@ -227,7 +283,7 @@ internal fun ModConfigEditorTab(
                 }
             }
             else -> {
-                // Top Bar: Config selector tabs + scope badge + Raw JSON / Reset
+                // Config class tabs + Raw JSON / Reset
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -257,11 +313,7 @@ internal fun ModConfigEditorTab(
                                     color = if (active) colors.primary else colors.onSurface,
                                     maxLines = 1,
                                 )
-                                Text(
-                                    scopeTag,
-                                    fontSize = 9.sp,
-                                    color = colors.onSurfaceVariant,
-                                )
+                                Text(scopeTag, fontSize = 9.sp, color = colors.onSurfaceVariant)
                             }
                         }
                     }
@@ -296,20 +348,60 @@ internal fun ModConfigEditorTab(
                     }
                 }
 
-                Text(
-                    "ModConfigs/${activeTab.fileName}" + if (!activeTab.existsOnDisk) " · ${ui.t("默认配置（保存后生成）")}" else "",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // Path + inline quick search when config has many options
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "ModConfigs/${activeTab.fileName}" + if (!activeTab.existsOnDisk) " · ${ui.t("默认配置")}" else "",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    if (!rawMode && activeTab.fields.size > 6) {
+                        Row(
+                            Modifier
+                                .widthIn(min = 120.dp, max = 200.dp)
+                                .height(28.dp)
+                                .clip(btnShape)
+                                .background(colors.surfaceVariant.copy(alpha = 0.45f))
+                                .border(1.dp, colors.outline, btnShape)
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            BasicTextField(
+                                value = fieldFilter,
+                                onValueChange = { fieldFilter = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.onSurface, fontSize = 11.sp),
+                                cursorBrush = SolidColor(colors.primary),
+                                decorationBox = { inner ->
+                                    Box {
+                                        if (fieldFilter.isEmpty()) Text(ui.t("筛选选项…"), fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1)
+                                        inner()
+                                    }
+                                },
+                            )
+                            if (fieldFilter.isNotEmpty()) {
+                                Text("×", Modifier.clickable { fieldFilter = "" }, fontSize = 13.sp, color = colors.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
 
                 if (errorMsg.isNotEmpty()) {
                     Text(errorMsg, fontSize = 12.sp, color = colors.error)
                 }
 
-                // Body: In-Game-Style Visual Config Editor OR Raw JSON
+                // Body: Adaptive 2-column (Landscape/Tablet) / 1-column (Portrait) Visual Editor OR Raw JSON
+                // IMPORTANT: scrollState is keyed ONLY on activeIndex so edits NEVER reset scroll position or kill focus!
                 if (rawMode || draftJson == null) {
                     OutlinedTextField(
                         value = rawJson,
@@ -324,43 +416,45 @@ internal fun ModConfigEditorTab(
                     )
                 } else {
                     val currentObj = draftJson!!
-                    key(activeIndex, jsonRevision) {
+                    val scrollState = remember(modId, activeIndex) { ScrollState(0) }
+                    val sections = remember(activeTab.fields, fieldFilter) {
+                        groupIntoSections(activeTab.fields, fieldFilter)
+                    }
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val twoCol = maxWidth >= 540.dp
                         Column(
-                            Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            Modifier.fillMaxSize().verticalScroll(scrollState),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (activeTab.fields.isEmpty()) {
                                 Text(ui.t("此配置类没有公开可编辑字段，可切换到 Raw JSON 查看。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                            } else if (sections.isEmpty()) {
+                                Text(ui.t("没有匹配的配置项。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
                             } else {
-                                activeTab.fields.forEach { field ->
-                                    if (field.header.isNotBlank()) {
+                                sections.forEach { section ->
+                                    if (section.header.isNotBlank()) {
                                         Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 6.dp, bottom = 2.dp),
+                                            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            HorizontalDivider(Modifier.weight(0.15f), color = colors.primary.copy(alpha = 0.5f))
+                                            HorizontalDivider(Modifier.width(18.dp), color = colors.primary.copy(alpha = 0.6f))
                                             Text(
-                                                field.header,
+                                                section.header,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = colors.primary,
                                             )
-                                            HorizontalDivider(Modifier.weight(1f), color = colors.primary.copy(alpha = 0.5f))
+                                            HorizontalDivider(Modifier.weight(1f), color = colors.primary.copy(alpha = 0.45f))
                                         }
                                     }
-                                    SchemaConfigFieldRow(
+                                    ConfigFieldGrid(
                                         ui = ui,
-                                        field = field,
-                                        currentValue = if (currentObj.has(field.key) && !currentObj.isNull(field.key)) {
-                                            currentObj.opt(field.key)
-                                        } else {
-                                            field.defaultValue
-                                        },
+                                        fields = section.fields,
+                                        container = currentObj,
+                                        twoCol = twoCol,
                                         enabled = !gameRunning,
-                                        onUpdate = { nextVal -> mutateJson { it.put(field.key, nextVal) } },
+                                        onMutateKey = { key, nextVal -> mutateJson { it.put(key, nextVal) } },
                                     )
                                 }
                             }
@@ -426,6 +520,67 @@ internal fun ModConfigEditorTab(
 }
 
 @Composable
+private fun ConfigFieldGrid(
+    ui: LauncherUi,
+    fields: List<ConfigFieldModel>,
+    container: JSONObject,
+    twoCol: Boolean,
+    enabled: Boolean,
+    onMutateKey: (String, Any) -> Unit,
+) {
+    if (!twoCol) {
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            fields.forEach { field ->
+                val curVal = if (container.has(field.key) && !container.isNull(field.key)) container.opt(field.key) else field.defaultValue
+                SchemaConfigFieldRow(ui, field, curVal, enabled) { nextVal -> onMutateKey(field.key, nextVal) }
+            }
+        }
+        return
+    }
+    // Pair compact fields into 2-column rows; give nested/color/object/array full width
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        val pending = mutableListOf<ConfigFieldModel>()
+        fun isFullWidth(f: ConfigFieldModel) = f.kind in setOf("nested", "color", "object", "array")
+        @Composable
+        fun flushPending() {
+            var i = 0
+            while (i < pending.size) {
+                val left = pending[i]
+                val right = pending.getOrNull(i + 1)
+                if (right != null) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            val lv = if (container.has(left.key) && !container.isNull(left.key)) container.opt(left.key) else left.defaultValue
+                            SchemaConfigFieldRow(ui, left, lv, enabled) { onMutateKey(left.key, it) }
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            val rv = if (container.has(right.key) && !container.isNull(right.key)) container.opt(right.key) else right.defaultValue
+                            SchemaConfigFieldRow(ui, right, rv, enabled) { onMutateKey(right.key, it) }
+                        }
+                    }
+                    i += 2
+                } else {
+                    val lv = if (container.has(left.key) && !container.isNull(left.key)) container.opt(left.key) else left.defaultValue
+                    SchemaConfigFieldRow(ui, left, lv, enabled) { onMutateKey(left.key, it) }
+                    i += 1
+                }
+            }
+            pending.clear()
+        }
+        for (f in fields) {
+            if (isFullWidth(f)) {
+                flushPending()
+                val curVal = if (container.has(f.key) && !container.isNull(f.key)) container.opt(f.key) else f.defaultValue
+                SchemaConfigFieldRow(ui, f, curVal, enabled) { onMutateKey(f.key, it) }
+            } else {
+                pending += f
+            }
+        }
+        flushPending()
+    }
+}
+
+@Composable
 private fun SchemaConfigFieldRow(
     ui: LauncherUi,
     field: ConfigFieldModel,
@@ -436,16 +591,35 @@ private fun SchemaConfigFieldRow(
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
     val btnShape = if (LocalLauncherSkin.current == "liquid") RoundedCornerShape(999.dp) else shape
+    val modified = valuesDiffer(currentValue, field.defaultValue)
 
     val headerLabel: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(field.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    field.label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 if (field.reloadRequired) {
                     Text(
                         ui.t("需重载"),
-                        Modifier.background(colors.primaryContainer, shape).padding(horizontal = 5.dp, vertical = 1.dp),
+                        Modifier.background(colors.primaryContainer, shape).padding(horizontal = 4.dp, vertical = 1.dp),
                         fontSize = 9.sp,
+                        color = colors.primary,
+                    )
+                }
+                if (modified && field.defaultValue != null && enabled) {
+                    Text(
+                        "↺",
+                        Modifier
+                            .clip(btnShape)
+                            .clickable { onUpdate(field.defaultValue) }
+                            .padding(horizontal = 3.dp),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
                         color = colors.primary,
                     )
                 }
@@ -455,11 +629,13 @@ private fun SchemaConfigFieldRow(
                     field.tooltip,
                     fontSize = 11.sp,
                     color = colors.onSurfaceVariant,
-                    lineHeight = 15.sp,
+                    lineHeight = 14.sp,
                 )
             }
         }
     }
+
+    val borderCol = if (modified) colors.primary.copy(alpha = 0.65f) else colors.outline
 
     when (field.kind) {
         "bool" -> {
@@ -468,13 +644,13 @@ private fun SchemaConfigFieldRow(
                 Modifier
                     .fillMaxWidth()
                     .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                    .border(1.dp, colors.outline, shape)
+                    .border(1.dp, borderCol, shape)
                     .clickable(enabled = enabled) { onUpdate(!checked) }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.weight(1f).padding(end = 10.dp)) { headerLabel() }
+                Box(Modifier.weight(1f).padding(end = 8.dp)) { headerLabel() }
                 CompactModToggle(checked = checked, enabled = enabled, onToggle = { onUpdate(!checked) })
             }
         }
@@ -483,8 +659,10 @@ private fun SchemaConfigFieldRow(
             val numVal = (currentValue as? Number)?.toDouble()
                 ?: (field.defaultValue as? Number)?.toDouble()
                 ?: if (field.hasRange) field.min else 0.0
-            if (field.hasRange && field.max > field.min) {
-                var sliderVal by remember(numVal) { mutableFloatStateOf(numVal.toFloat().coerceIn(field.min.toFloat(), field.max.toFloat())) }
+            if (field.useSlider && field.max > field.min) {
+                var sliderVal by remember(field.key, numVal) {
+                    mutableFloatStateOf(numVal.toFloat().coerceIn(field.min.toFloat(), field.max.toFloat()))
+                }
                 val step = if (field.step > 0) field.step else if (isInt) 1.0 else 0.0
                 val displayText = if (isInt) sliderVal.roundToInt().toString()
                     else String.format(java.util.Locale.US, "%.2f", sliderVal).trimEnd('0').trimEnd('.')
@@ -492,9 +670,9 @@ private fun SchemaConfigFieldRow(
                     Modifier
                         .fillMaxWidth()
                         .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                        .border(1.dp, colors.outline, shape)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .border(1.dp, borderCol, shape)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
@@ -506,8 +684,8 @@ private fun SchemaConfigFieldRow(
                             displayText,
                             Modifier
                                 .background(colors.primaryContainer, shape)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                            fontSize = 12.sp,
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             color = colors.primary,
@@ -528,23 +706,15 @@ private fun SchemaConfigFieldRow(
                         },
                         valueRange = field.min.toFloat()..field.max.toFloat(),
                         enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().height(28.dp),
+                        modifier = Modifier.fillMaxWidth().height(26.dp),
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            if (isInt) field.min.roundToInt().toString() else field.min.toString(),
-                            fontSize = 10.sp,
-                            color = colors.onSurfaceVariant,
-                        )
-                        Text(
-                            if (isInt) field.max.roundToInt().toString() else field.max.toString(),
-                            fontSize = 10.sp,
-                            color = colors.onSurfaceVariant,
-                        )
+                        Text(if (isInt) field.min.roundToInt().toString() else field.min.toString(), fontSize = 10.sp, color = colors.onSurfaceVariant)
+                        Text(if (isInt) field.max.roundToInt().toString() else field.max.toString(), fontSize = 10.sp, color = colors.onSurfaceVariant)
                     }
                 }
             } else {
-                var draft by remember(numVal) {
+                var draft by remember(field.key, numVal) {
                     mutableStateOf(if (isInt) numVal.roundToInt().toString() else numVal.toString())
                 }
                 val step = if (field.step > 0) field.step else if (isInt) 1.0 else 0.1
@@ -552,80 +722,101 @@ private fun SchemaConfigFieldRow(
                     Modifier
                         .fillMaxWidth()
                         .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                        .border(1.dp, colors.outline, shape)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .border(1.dp, borderCol, shape)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.weight(1f).padding(end = 8.dp)) { headerLabel() }
+                    Box(Modifier.weight(1f).padding(end = 6.dp)) { headerLabel() }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            onClick = {
-                                val next = numVal - step
-                                if (isInt) { draft = next.roundToInt().toString(); onUpdate(next.roundToInt()) }
-                                else { val r = (next * 100.0).roundToInt() / 100.0; draft = r.toString(); onUpdate(r) }
-                            },
-                            enabled = enabled,
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(30.dp),
-                        ) { Text("−", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
-                        OutlinedTextField(
+                        Box(
+                            Modifier
+                                .size(26.dp)
+                                .clip(btnShape)
+                                .background(colors.surface)
+                                .border(1.dp, colors.outline, btnShape)
+                                .clickable(enabled = enabled) {
+                                    val rawNext = numVal - step
+                                    val next = if (field.hasRange) rawNext.coerceIn(field.min, field.max) else rawNext
+                                    if (isInt) { draft = next.roundToInt().toString(); onUpdate(next.roundToInt()) }
+                                    else { val r = (next * 1000.0).roundToInt() / 1000.0; draft = r.toString(); onUpdate(r) }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) { Text("−", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                        BasicTextField(
                             value = draft,
                             onValueChange = { text ->
                                 draft = text
-                                if (isInt) text.trim().toLongOrNull()?.let { onUpdate(it) }
-                                else text.trim().toDoubleOrNull()?.let { onUpdate(it) }
+                                if (isInt) text.trim().toLongOrNull()?.let { v ->
+                                    onUpdate(if (field.hasRange) v.coerceIn(field.min.toLong(), field.max.toLong()) else v)
+                                } else text.trim().toDoubleOrNull()?.let { v ->
+                                    onUpdate(if (field.hasRange) v.coerceIn(field.min, field.max) else v)
+                                }
                             },
                             enabled = enabled,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.width(82.dp),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = colors.onSurface),
+                            cursorBrush = SolidColor(colors.primary),
+                            modifier = Modifier
+                                .width(68.dp)
+                                .height(28.dp)
+                                .background(colors.surface, shape)
+                                .border(1.dp, colors.outline, shape)
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
                         )
-                        TextButton(
-                            onClick = {
-                                val next = numVal + step
-                                if (isInt) { draft = next.roundToInt().toString(); onUpdate(next.roundToInt()) }
-                                else { val r = (next * 100.0).roundToInt() / 100.0; draft = r.toString(); onUpdate(r) }
-                            },
-                            enabled = enabled,
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(30.dp),
-                        ) { Text("+", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            Modifier
+                                .size(26.dp)
+                                .clip(btnShape)
+                                .background(colors.surface)
+                                .border(1.dp, colors.outline, btnShape)
+                                .clickable(enabled = enabled) {
+                                    val rawNext = numVal + step
+                                    val next = if (field.hasRange) rawNext.coerceIn(field.min, field.max) else rawNext
+                                    if (isInt) { draft = next.roundToInt().toString(); onUpdate(next.roundToInt()) }
+                                    else { val r = (next * 1000.0).roundToInt() / 1000.0; draft = r.toString(); onUpdate(r) }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) { Text("+", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
         }
         "enum" -> {
             val currentStr = currentValue?.toString().orEmpty().ifBlank { field.enumValues.firstOrNull().orEmpty() }
+            val currentIdx = field.enumValues.indexOfFirst { it.equals(currentStr, ignoreCase = true) }.coerceAtLeast(0)
+            val currentLabel = field.enumLabels.getOrElse(currentIdx) { currentStr }
             var menuOpen by remember { mutableStateOf(false) }
             Row(
                 Modifier
                     .fillMaxWidth()
                     .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                    .border(1.dp, colors.outline, shape)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .border(1.dp, borderCol, shape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.weight(1f).padding(end = 10.dp)) { headerLabel() }
+                Box(Modifier.weight(1f).padding(end = 8.dp)) { headerLabel() }
                 Box {
                     Text(
-                        "$currentStr ⌄",
+                        "$currentLabel ⌄",
                         Modifier
                             .clip(btnShape)
                             .background(colors.primaryContainer)
                             .border(1.dp, colors.primary, btnShape)
                             .clickable(enabled = enabled && field.enumValues.isNotEmpty()) { menuOpen = true }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.primary,
+                        maxLines = 1,
                     )
                     LauncherSelectMenu(menuOpen, { menuOpen = false }) {
-                        field.enumValues.forEach { opt ->
+                        field.enumValues.forEachIndexed { idx, opt ->
+                            val lbl = field.enumLabels.getOrElse(idx) { opt }
                             DropdownMenuItem(
-                                text = { Text(opt, fontSize = 12.sp) },
+                                text = { Text(lbl, fontSize = 12.sp) },
                                 onClick = {
                                     menuOpen = false
                                     onUpdate(opt)
@@ -636,14 +827,112 @@ private fun SchemaConfigFieldRow(
                 }
             }
         }
-        "string" -> {
-            var draft by remember(currentValue) { mutableStateOf(currentValue?.toString().orEmpty()) }
+        "color" -> {
+            val obj = (currentValue as? JSONObject) ?: (field.defaultValue as? JSONObject) ?: JSONObject()
+            var r by remember(field.key, obj.optInt("R", 255)) { mutableIntStateOf(obj.optInt("R", 255).coerceIn(0, 255)) }
+            var g by remember(field.key, obj.optInt("G", 255)) { mutableIntStateOf(obj.optInt("G", 255).coerceIn(0, 255)) }
+            var b by remember(field.key, obj.optInt("B", 255)) { mutableIntStateOf(obj.optInt("B", 255).coerceIn(0, 255)) }
+            var a by remember(field.key, obj.optInt("A", 255)) { mutableIntStateOf(obj.optInt("A", 255).coerceIn(0, 255)) }
+            var expanded by rememberSaveable(field.key) { mutableStateOf(false) }
+            fun commitColor() {
+                onUpdate(JSONObject().put("R", r).put("G", g).put("B", b).put("A", a))
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
                     .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                    .border(1.dp, colors.outline, shape)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .border(1.dp, borderCol, shape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f).padding(end = 8.dp)) { headerLabel() }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(shape)
+                                .background(Color(r, g, b, a))
+                                .border(1.dp, colors.outline, shape),
+                        )
+                        Text("#%02X%02X%02X".format(r, g, b), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
+                        Text(if (expanded) "▴" else "▾", fontSize = 12.sp, color = colors.primary)
+                    }
+                }
+                if (expanded) {
+                    listOf(
+                        Triple("R", r) { v: Int -> r = v },
+                        Triple("G", g) { v: Int -> g = v },
+                        Triple("B", b) { v: Int -> b = v },
+                        Triple("A", a) { v: Int -> a = v },
+                    ).forEach { (ch, v, setter) ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(ch, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(14.dp))
+                            Slider(
+                                value = v.toFloat(),
+                                onValueChange = { setter(it.roundToInt().coerceIn(0, 255)) },
+                                onValueChangeFinished = { commitColor() },
+                                valueRange = 0f..255f,
+                                enabled = enabled,
+                                modifier = Modifier.weight(1f).height(24.dp),
+                            )
+                            Text(v.toString(), fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(28.dp))
+                        }
+                    }
+                }
+            }
+        }
+        "nested" -> {
+            var expanded by rememberSaveable(field.key) { mutableStateOf(false) }
+            val subObj = (currentValue as? JSONObject) ?: (field.defaultValue as? JSONObject) ?: JSONObject()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceVariant.copy(alpha = 0.28f), shape)
+                    .border(1.dp, borderCol, shape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f).padding(end = 8.dp)) { headerLabel() }
+                    Text(
+                        "${field.nestedFields.size} ${ui.t("项")} ${if (expanded) "▴" else "▾"}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.primary,
+                    )
+                }
+                if (expanded) {
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.6f))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        field.nestedFields.forEach { child ->
+                            val childVal = if (subObj.has(child.key) && !subObj.isNull(child.key)) subObj.opt(child.key) else child.defaultValue
+                            SchemaConfigFieldRow(ui, child, childVal, enabled) { nextChildVal ->
+                                val copy = JSONObject(subObj.toString())
+                                copy.put(child.key, nextChildVal)
+                                onUpdate(copy)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "string" -> {
+            var draft by remember(field.key, currentValue) { mutableStateOf(currentValue?.toString().orEmpty()) }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
+                    .border(1.dp, borderCol, shape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 headerLabel()
@@ -666,13 +955,13 @@ private fun SchemaConfigFieldRow(
                     else -> currentValue?.toString() ?: if (field.kind == "array") "[]" else "{}"
                 }
             }
-            var draft by remember(serialized) { mutableStateOf(serialized) }
+            var draft by remember(field.key, serialized) { mutableStateOf(serialized) }
             Column(
                 Modifier
                     .fillMaxWidth()
                     .background(colors.surfaceVariant.copy(alpha = 0.28f), shape)
-                    .border(1.dp, colors.outline, shape)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .border(1.dp, borderCol, shape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
@@ -681,11 +970,7 @@ private fun SchemaConfigFieldRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f).padding(end = 8.dp)) { headerLabel() }
-                    Text(
-                        if (expanded) "▴" else "▾",
-                        fontSize = 12.sp,
-                        color = colors.primary,
-                    )
+                    Text(if (expanded) "▴" else "▾", fontSize = 12.sp, color = colors.primary)
                 }
                 if (expanded) {
                     OutlinedTextField(

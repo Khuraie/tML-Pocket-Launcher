@@ -19,7 +19,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -27,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import java.text.Normalizer
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -154,37 +157,30 @@ private fun normalize(text: String) =
 
 private fun compact(text: String) = text.replace(Regex("[\\p{P}\\p{Z}\\s]+"), "")
 
-private fun rankWorkshop(items: List<JSONObject>, query: String): List<JSONObject> {
+private fun rankWorkshop(items: List<JSONObject>, query: String, keepServerSort: Boolean): List<JSONObject> {
     val term = normalize(query)
-    if (term.isEmpty()) return items
+    if (term.isEmpty() || keepServerSort) return items
     val key = compact(term)
-    val terms = term.split(' ')
-    val pairs = key.windowed(2).toSet()
+    val terms = term.split(' ').filter(String::isNotBlank)
     return items
         .map { item ->
             val title = normalize(item.optString("title"))
             val name = compact(title)
-            var score = key.length.toDouble() / maxOf(name.length, 1)
+            val subs = item.optLong("subscriptions")
+            val votes = item.optLong("votesUp")
             val group =
                 when {
-                    title == term -> 0
-                    key.isNotEmpty() && name == key -> 1
-                    key.isNotEmpty() && name.startsWith(key) -> 2
+                    title == term || (key.isNotEmpty() && name == key) -> 0
+                    key.isNotEmpty() && (name.startsWith(key) || title.startsWith(term)) -> 1
+                    terms.all { title.contains(it) } -> 2
                     key.isNotEmpty() && name.contains(key) -> 3
-                    terms.size > 1 && terms.all { title.contains(it) } -> 4
-                    key.length >= 3 -> {
-                        val candidatePairs = name.windowed(2).toSet()
-                        score =
-                            2.0 * pairs.count { it in candidatePairs } /
-                                maxOf(pairs.size + candidatePairs.size, 1)
-                        if (score >= 0.4) 5 else 6
-                    }
-                    else -> 6
+                    else -> 4
                 }
-            Triple(item, group, if (group in 2..5) score else 0.0)
+            // Within the same match tier, rank popular real mods (Calamity, Magic Storage, etc.) above 0-sub clones!
+            Triple(item, group, subs * 2L + votes * 10L)
         }
         .sortedWith(
-            compareBy<Triple<JSONObject, Int, Double>> { it.second }.thenByDescending { it.third }
+            compareBy<Triple<JSONObject, Int, Long>> { it.second }.thenByDescending { it.third }
         )
         .map { it.first }
 }
@@ -234,7 +230,8 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
             val items = result.optJSONArray("items").objects()
             val seen = results.mapTo(mutableSetOf()) { it.optString("id") }
             val newItems = items.filter { seen.add(it.optString("id")) }
-            results = results + rankWorkshop(newItems, query.search)
+            val ranked = rankWorkshop(newItems, query.search, keepServerSort = query.sort != "popular")
+            results = results + ranked
             total = result.optInt("total")
             more = items.isNotEmpty() && page * PAGE_SIZE < total
         } catch (e: CancellationException) {
@@ -243,6 +240,23 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
             failure = e.message ?: "工坊目录读取失败，请重试。"
         } finally {
             busy = false
+        }
+    }
+    // Auto-search debounce when typing, and immediate reset when search text is cleared
+    LaunchedEffect(input) {
+        val term = input.trim()
+        if (term.isEmpty()) {
+            if (query.search.isNotEmpty()) {
+                detailId = ""
+                query = query.copy(search = "")
+            }
+            return@LaunchedEffect
+        }
+        if (workshopId.matches(term)) return@LaunchedEffect
+        delay(450)
+        if (query.search != term) {
+            detailId = ""
+            query = query.copy(search = term)
         }
     }
     val search: () -> Unit = {
@@ -304,7 +318,8 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                             input,
                             { input = it },
                             Modifier.weight(1f).semantics { contentDescription = hint },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontSize = 13.sp),
+                            cursorBrush = SolidColor(colors.primary),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { search() }),
@@ -315,6 +330,24 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                                 }
                             },
                         )
+                        if (input.isNotEmpty()) {
+                            Text(
+                                "×",
+                                Modifier
+                                    .clip(pillShape)
+                                    .clickable {
+                                        input = ""
+                                        if (query.search.isNotEmpty()) {
+                                            detailId = ""
+                                            query = query.copy(search = "")
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
                         val countText = when {
                             busy && results.isEmpty() -> "…"
                             failure.isBlank() -> formatCompactCount(total.toLong())
@@ -421,36 +454,46 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
     val liquidWorkshop = LocalLauncherSkin.current == "liquid"
     val colors = MaterialTheme.colorScheme
     val cardShape = MaterialTheme.shapes.small
-    Column(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(top = topInset + 4.dp)) {
+        // Sticky search & filter header outside LazyVerticalGrid so search input never loses focus
+        Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+            header()
+        }
+        Spacer(Modifier.height(6.dp))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val cols = when {
                 maxWidth < 520.dp -> 1
                 maxWidth >= 900.dp -> 3
                 else -> 2
             }
             val bannerHeight = when {
-                maxWidth < 520.dp -> 88.dp
-                maxWidth >= 900.dp -> 102.dp
-                else -> 92.dp
+                maxWidth < 520.dp -> 96.dp
+                maxWidth >= 900.dp -> 108.dp
+                else -> 98.dp
             }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(cols),
                 state = grid,
-                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = topInset + 4.dp, bottom = 10.dp),
+                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(span = { GridItemSpan(maxLineSpan) }) { header() }
                 items(results, key = { it.optString("id") }) { item ->
                     val id = item.optString("id")
                     val name = item.optString("title").ifBlank { id }
                     val tags = item.optJSONArray("tags").storeStrings()
                     val internalName = item.tag("name")
+                    val author = item.optString("author").ifBlank { item.tag("author") }
+                    val bannerUrl = item.optString("bannerUrl").ifBlank { item.optString("previewUrl") }
+                    val iconUrl = item.optString("previewUrl").ifBlank { bannerUrl }
+                    val commentCount = item.optLong("commentCount")
+                    val previewCount = item.optInt("previewCount")
+                    val modSide = item.optString("modSide").ifBlank { item.tag("modside") }
                     val alreadyInstalled = internalName.isNotBlank() &&
                         installedMods.any { it.optString("id").equals(internalName, ignoreCase = true) }
                     val bg = if (liquidWorkshop) colors.surface.copy(alpha = 0.72f) else colors.surface
 
-                    // Rich Visual Banner Card (single clean tap target opens ModDetailSheet)
+                    // Rich Visual Banner Card matching launcher-adaptive-ui.html
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -465,21 +508,21 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                                 .height(bannerHeight)
                                 .background(colors.background),
                         ) {
-                            StoreImage(item.optString("previewUrl"), name, Modifier.fillMaxSize())
+                            StoreImage(bannerUrl, name, Modifier.fillMaxSize())
                             Box(
                                 Modifier
                                     .fillMaxSize()
                                     .background(
                                         androidx.compose.ui.graphics.Brush.verticalGradient(
                                             listOf(
-                                                androidx.compose.ui.graphics.Color(0x28080C18),
-                                                androidx.compose.ui.graphics.Color(0xE0080C18),
+                                                androidx.compose.ui.graphics.Color(0x24080C18),
+                                                androidx.compose.ui.graphics.Color(0xDC080C18),
                                             ),
                                         ),
                                     )
                                     .padding(8.dp),
                             ) {
-                                // Top-left votes badge + top-right tag pill
+                                // Top-left votes badge + top-right comments & pics pills
                                 Row(
                                     Modifier.align(Alignment.TopStart).fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -491,22 +534,39 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                                             .background(androidx.compose.ui.graphics.Color(0xBD080C18), cardShape)
                                             .padding(horizontal = 6.dp, vertical = 2.dp),
                                         fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
                                         color = androidx.compose.ui.graphics.Color.White,
                                     )
-                                    val sideOrTag = item.optString("modSide").ifBlank { tags.firstOrNull().orEmpty() }
-                                    if (sideOrTag.isNotBlank()) {
-                                        Text(
-                                            sideOrTag,
-                                            Modifier
-                                                .background(androidx.compose.ui.graphics.Color(0xBD080C18), cardShape)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                            fontSize = 10.sp,
-                                            color = androidx.compose.ui.graphics.Color(0xFFE2E8F0),
-                                            maxLines = 1,
-                                        )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        if (commentCount > 0L) {
+                                            Text(
+                                                "💬 ${formatCompactCount(commentCount)}",
+                                                Modifier
+                                                    .background(androidx.compose.ui.graphics.Color(0xBD080C18), cardShape)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                fontSize = 10.sp,
+                                                color = androidx.compose.ui.graphics.Color(0xFFE2E8F0),
+                                            )
+                                        }
+                                        val rightPill = when {
+                                            previewCount > 1 -> "$previewCount ${ui.t("图")}"
+                                            modSide.isNotBlank() -> modSide
+                                            else -> tags.firstOrNull().orEmpty()
+                                        }
+                                        if (rightPill.isNotBlank()) {
+                                            Text(
+                                                rightPill,
+                                                Modifier
+                                                    .background(androidx.compose.ui.graphics.Color(0xBD080C18), cardShape)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                fontSize = 10.sp,
+                                                color = androidx.compose.ui.graphics.Color(0xFFCBD5E1),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
-                                // Bottom icon + title + tags
+                                // Bottom icon + title + author/tags
                                 Row(
                                     Modifier.align(Alignment.BottomStart).fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -514,26 +574,27 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                                 ) {
                                     Box(
                                         Modifier
-                                            .size(34.dp)
+                                            .size(32.dp)
                                             .clip(cardShape)
                                             .background(colors.surface)
                                             .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.35f), cardShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        StoreIcon(if (isMod) "mod" else "wallpaper", Modifier.size(18.dp))
-                                        StoreImage(item.optString("previewUrl"), null, Modifier.fillMaxSize())
+                                        StoreImage(iconUrl, null, Modifier.fillMaxSize()) {
+                                            StoreIcon(if (isMod) "mod" else "wallpaper", Modifier.size(18.dp))
+                                        }
                                     }
                                     Column(Modifier.weight(1f)) {
                                         Text(
                                             name,
                                             fontSize = 13.sp,
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                            fontWeight = FontWeight.Bold,
                                             color = androidx.compose.ui.graphics.Color.White,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            tags.take(3).joinToString(" · ").ifBlank { "ID $id" },
+                                            author.ifBlank { tags.take(3).joinToString(" · ").ifBlank { "ID $id" } },
                                             fontSize = 10.sp,
                                             color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.78f),
                                             maxLines = 1,
@@ -544,7 +605,7 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                             }
                         }
 
-                        // Card Footer: Subscribers + Install / Installed badge
+                        // Card Footer: Subscribers · Side + crisp Install / Installed pill
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -552,21 +613,27 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
+                            val footMeta = listOf(
                                 "${formatCompactCount(item.optLong("subscriptions"))} ${ui.t("订阅")}",
+                                modSide,
+                            ).filter(String::isNotBlank).joinToString(" · ")
+                            Text(
+                                footMeta,
                                 fontSize = 11.sp,
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).padding(end = 6.dp),
                             )
                             if (alreadyInstalled) {
                                 Text(
                                     "✓ ${ui.t("已安装")}",
                                     Modifier
-                                        .background(colors.surfaceVariant, cardShape)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        .clip(if (liquidWorkshop) RoundedCornerShape(999.dp) else cardShape)
+                                        .background(colors.surfaceVariant)
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
                                     fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = colors.onSurfaceVariant,
                                 )
                             } else if (isMod) {
@@ -934,15 +1001,32 @@ internal fun StoreWorkshopDownload(
             else -> ui.t("下载并安装")
         }
     val click: () -> Unit = { if (task != null) queue.focused = task.id else check() }
-    if (compact && task == null)
-        IconButton(onClick = click, enabled = !checking, modifier = Modifier.size(44.dp)) {
-            StoreIcon(
-                "download",
-                label = label + " · " + title,
-                color = MaterialTheme.colorScheme.primary,
-            )
+    val compactPillShape = if (LocalLauncherSkin.current == "liquid") RoundedCornerShape(999.dp) else MaterialTheme.shapes.small
+    if (compact) {
+        val compactLabel = when {
+            task?.status == "paused" -> ui.t("已暂停")
+            task?.status == "queued" -> ui.t("排队中")
+            task?.status == "running" -> {
+                val progress = queue.liveTask(task.id)?.optInt("progress", -1) ?: -1
+                if (progress >= 0) "$progress%" else ui.t("下载中")
+            }
+            checking -> "…"
+            else -> ui.t("安装")
         }
-    else
+        val colors = MaterialTheme.colorScheme
+        Text(
+            compactLabel,
+            Modifier
+                .clip(compactPillShape)
+                .background(if (task != null) colors.primaryContainer else colors.primary)
+                .clickable(enabled = !checking, onClick = click)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (task != null) colors.primary else colors.onPrimary,
+            maxLines = 1,
+        )
+    } else
         StoreAction(onClick = click, enabled = !checking) {
             StoreIcon("download")
             Spacer(Modifier.width(5.dp))
