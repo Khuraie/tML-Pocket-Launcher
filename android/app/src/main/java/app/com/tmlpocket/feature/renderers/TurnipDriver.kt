@@ -124,13 +124,13 @@ object TurnipDriver {
             }
             // Turnip reads Mesa options during the Vulkan probe. Preserve explicit overrides.
             Os.setenv("MESA_SHADER_CACHE_DISABLE", "false", false)
-            Os.setenv("MESA_DISK_CACHE_DATABASE", "1", false)
+            Os.setenv("MESA_DISK_CACHE_SINGLE_FILE", "1", false)
             Os.setenv("MESA_SHADER_CACHE_DIR", context.cacheDir.absolutePath, false)
             System.loadLibrary("tml_turnip")
-            libraryLoaded = true
             pending.parentFile?.mkdirs()
             runCatching { pending.writeText(token) }
             val ok = prepare(context.applicationInfo.nativeLibraryDir + "/", dir.absolutePath + "/", driver.name)
+            libraryLoaded = ok
             if (ok) activeMarker = pending else runCatching { pending.delete() }
             ok
         } catch (failure: LinkageError) {
