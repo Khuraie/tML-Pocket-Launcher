@@ -209,7 +209,7 @@ object GameRuntime {
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
-        val supportsAstc = applyRendererSelection(context, preferences, diagnose)
+        val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose)
         val glesDiscardTargets = supportsAstc && preferences.optBoolean("glesDiscardTargets", true)
         setEnvironment("TML_GLES_DISCARD_TARGETS", if (glesDiscardTargets) "1" else "0")
         setEnvironment("TML_GLES_DISCARD_DEPTH", if (supportsAstc) "1" else "0")
@@ -504,6 +504,7 @@ object GameRuntime {
     private fun applyRendererSelection(
         context: Context,
         preferences: org.json.JSONObject,
+        performanceProfile: String,
         diagnose: Boolean,
     ): Boolean {
         val identity = preferences.optString("rendererPlugin", "native")
@@ -511,13 +512,17 @@ object GameRuntime {
             return true
         }
         val selectedDriver = preferences.optString("vulkanDriver", "system")
+        // adrenotools_set_turbo uses KGSL_PROP_PWRCTRL (distinct from gpu_clock_pin's PWR_CONSTRAINT).
+        val wantTurbo = preferences.optBoolean("gpuHighClock") ||
+            performanceProfile == "high" || performanceProfile == "max"
         if (identity == RendererSelection.VULKAN) {
             if (selectedDriver != "system") {
                 if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
                     // SwappyVk resolves device functions from Android's system Vulkan loader.
                     // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL.
                     setEnvironment("TML_PERF_SWAPPY_VK", "0")
-                    Log.i(TAG, "Vulkan driver: $selectedDriver (shaderCache=foz, SDL presentation)")
+                    if (wantTurbo) TurnipDriver.setGpuTurbo(true)
+                    Log.i(TAG, "Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo, SDL presentation)")
                 } else Log.w(TAG, "Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
             }
             setEnvironment("FNA3D_FORCE_DRIVER", "Vulkan")
@@ -542,6 +547,7 @@ object GameRuntime {
                 if (selectedDriver != "system") {
                     if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
                         setEnvironment("TML_PERF_SWAPPY_VK", "0")
+                        if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                     }
                 }
                 // Load in SONAME dependency order from the verified staging directory

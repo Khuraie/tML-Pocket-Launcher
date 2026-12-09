@@ -121,7 +121,7 @@ internal object GameCrashReports {
                     .put("fastModLoad", prefs.optBoolean("fastModLoad", false))
                     .put("modLoadFastPath", prefs.optBoolean("modLoadFastPath", true))
                     .put("resolution", resolution)
-                    .put("highRefreshRate", prefs.optBoolean("highRefreshRate", false))
+                    .put("highRefreshRate", prefs.optBoolean("highRefreshRate", true))
                     .put("astc", prefs.optBoolean("textureMemorySaving", false))
                     .put("managedMemoryMode", prefs.optString("managedMemoryMode", "default"))
                     .put("managedHeapLimitMiB", prefs.optInt("managedHeapLimitMiB", 0))

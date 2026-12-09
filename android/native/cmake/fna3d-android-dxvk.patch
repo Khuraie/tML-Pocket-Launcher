@@ -2,17 +2,67 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 index b7ed4ed..a745900 100644
 --- a/src/FNA3D_Driver_D3D11.c
 +++ b/src/FNA3D_Driver_D3D11.c
-@@ -65,6 +65,9 @@
+@@ -65,6 +65,59 @@
  #endif
  
  #include <dxgi.h>
 +#ifdef __ANDROID__
 +#include <dlfcn.h>
++#include <stdint.h>
++
++/* Desktop DXVK creates swapchains with preTransform=IDENTITY; Android landscape WSI
++ * returns VK_SUBOPTIMAL_KHR (1000001003) on every frame, causing DXVK to recreate
++ * the swapchain every present (~5ms/frame). Real resize/loss returns OUT_OF_DATE. */
++typedef void (*tml_vk_fn_t)(void);
++typedef tml_vk_fn_t (*tml_vk_gipa_t)(void *, const char *);
++typedef tml_vk_fn_t (*tml_vk_gdpa_t)(void *, const char *);
++typedef int32_t (*tml_vk_acquire_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint32_t *);
++typedef int32_t (*tml_vk_acquire2_t)(void *, const void *, uint32_t *);
++typedef int32_t (*tml_vk_present_t)(void *, const void *);
++
++static tml_vk_gipa_t tml_dxvk_real_gipa = NULL;
++static tml_vk_gdpa_t tml_dxvk_real_gdpa = NULL;
++static tml_vk_acquire_t tml_dxvk_real_acquire = NULL;
++static tml_vk_acquire2_t tml_dxvk_real_acquire2 = NULL;
++static tml_vk_present_t tml_dxvk_real_present = NULL;
++
++static int32_t tml_dxvk_acquire_wrap(void *dev, uint64_t sc, uint64_t timeout, uint64_t sem, uint64_t fence, uint32_t *idx) {
++	if (!tml_dxvk_real_acquire) return -3;
++	int32_t res = tml_dxvk_real_acquire(dev, sc, timeout, sem, fence, idx);
++	return res == 1000001003 ? 0 : res;
++}
++static int32_t tml_dxvk_acquire2_wrap(void *dev, const void *info, uint32_t *idx) {
++	if (!tml_dxvk_real_acquire2) return -3;
++	int32_t res = tml_dxvk_real_acquire2(dev, info, idx);
++	return res == 1000001003 ? 0 : res;
++}
++static int32_t tml_dxvk_present_wrap(void *queue, const void *info) {
++	if (!tml_dxvk_real_present) return -3;
++	int32_t res = tml_dxvk_real_present(queue, info);
++	return res == 1000001003 ? 0 : res;
++}
++static tml_vk_fn_t tml_dxvk_gdpa_wrap(void *dev, const char *name) {
++	tml_vk_fn_t fn = tml_dxvk_real_gdpa ? tml_dxvk_real_gdpa(dev, name) : NULL;
++	if (!fn || !name) return fn;
++	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
++	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	return fn;
++}
++static tml_vk_fn_t tml_dxvk_gipa_wrap(void *inst, const char *name) {
++	tml_vk_fn_t fn = tml_dxvk_real_gipa ? tml_dxvk_real_gipa(inst, name) : NULL;
++	if (!fn || !name) return fn;
++	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { tml_dxvk_real_gdpa = (tml_vk_gdpa_t)fn; return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
++	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	return fn;
++}
 +#endif
  
  #ifndef DXGI_PRESENT_ALLOW_TEARING
  #define DXGI_PRESENT_ALLOW_TEARING 0x00000200UL
-@@ -5235,7 +5238,36 @@ static uint8_t D3D11_PrepareWindowAttributes(uint32_t *flags)
+@@ -5235,7 +5288,37 @@ static uint8_t D3D11_PrepareWindowAttributes(uint32_t *flags)
  		return 0;
  	}
  #ifdef USE_SDL3
@@ -38,10 +88,11 @@ index b7ed4ed..a745900 100644
 +        proc = dlsym(loader, "vkGetInstanceProcAddr");
 +    }
 +    if (!proc) return 0;
++    tml_dxvk_real_gipa = (tml_vk_gipa_t)proc;
 +    char address[2 + sizeof(void *) * 2 + 1];
 +    SDL_snprintf(address, sizeof(address), "%p", loader);
 +    SDL_setenv_unsafe("VULKAN_PTR", address, 1);
-+    SDL_snprintf(address, sizeof(address), "%p", proc);
++    SDL_snprintf(address, sizeof(address), "%p", (void *)tml_dxvk_gipa_wrap);
 +    SDL_setenv_unsafe("VK_GET_INSTANCE_PROC_ADDR", address, 1);
 +    SDL_setenv_unsafe("DXVK_WSI_DRIVER", "SDL2", 1);
 +#else

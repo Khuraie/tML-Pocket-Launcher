@@ -9,6 +9,8 @@
 #include <vulkan/vulkan.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -19,6 +21,73 @@ PFN_vkGetInstanceProcAddr turnipProc = nullptr;
 // SDL opens this module as its Vulkan loader. Keep the verified loader alive
 // for every instance and surface created during the game process lifetime.
 void* turnipLoader = nullptr;
+
+std::atomic<PFN_vkGetDeviceProcAddr> realGetDeviceProcAddr{nullptr};
+std::atomic<PFN_vkAcquireNextImageKHR> realAcquireNextImage{nullptr};
+std::atomic<PFN_vkAcquireNextImage2KHR> realAcquireNextImage2{nullptr};
+std::atomic<PFN_vkQueuePresentKHR> realQueuePresent{nullptr};
+
+bool isDxvkActive() {
+    const char* path = std::getenv("DXVK_D3D11_PATH");
+    return path && *path;
+}
+
+// Desktop DXVK creates swapchains with preTransform=IDENTITY; Android landscape WSI
+// returns VK_SUBOPTIMAL_KHR on every acquire/present, triggering a per-frame swapchain
+// recreation storm (~5ms/frame). Real resize/loss still returns VK_ERROR_OUT_OF_DATE_KHR.
+VKAPI_ATTR VkResult VKAPI_CALL acquireNextImageWrapper(
+    VkDevice device,
+    VkSwapchainKHR swapchain,
+    uint64_t timeout,
+    VkSemaphore semaphore,
+    VkFence fence,
+    uint32_t* pImageIndex) {
+    auto fn = realAcquireNextImage.load(std::memory_order_acquire);
+    if (!fn) return VK_ERROR_INITIALIZATION_FAILED;
+    const VkResult res = fn(device, swapchain, timeout, semaphore, fence, pImageIndex);
+    return res == VK_SUBOPTIMAL_KHR ? VK_SUCCESS : res;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL acquireNextImage2Wrapper(
+    VkDevice device,
+    const VkAcquireNextImageInfoKHR* pAcquireInfo,
+    uint32_t* pImageIndex) {
+    auto fn = realAcquireNextImage2.load(std::memory_order_acquire);
+    if (!fn) return VK_ERROR_INITIALIZATION_FAILED;
+    const VkResult res = fn(device, pAcquireInfo, pImageIndex);
+    return res == VK_SUBOPTIMAL_KHR ? VK_SUCCESS : res;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL queuePresentWrapper(
+    VkQueue queue,
+    const VkPresentInfoKHR* pPresentInfo) {
+    auto fn = realQueuePresent.load(std::memory_order_acquire);
+    if (!fn) return VK_ERROR_INITIALIZATION_FAILED;
+    const VkResult res = fn(queue, pPresentInfo);
+    return res == VK_SUBOPTIMAL_KHR ? VK_SUCCESS : res;
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL getDeviceProcAddrWrapper(
+    VkDevice device,
+    const char* name) {
+    auto realGdpa = realGetDeviceProcAddr.load(std::memory_order_acquire);
+    if (!realGdpa) return nullptr;
+    PFN_vkVoidFunction fn = realGdpa(device, name);
+    if (!fn || !name || !isDxvkActive()) return fn;
+    if (std::strcmp(name, "vkAcquireNextImageKHR") == 0) {
+        realAcquireNextImage.store(reinterpret_cast<PFN_vkAcquireNextImageKHR>(fn), std::memory_order_release);
+        return reinterpret_cast<PFN_vkVoidFunction>(acquireNextImageWrapper);
+    }
+    if (std::strcmp(name, "vkAcquireNextImage2KHR") == 0) {
+        realAcquireNextImage2.store(reinterpret_cast<PFN_vkAcquireNextImage2KHR>(fn), std::memory_order_release);
+        return reinterpret_cast<PFN_vkVoidFunction>(acquireNextImage2Wrapper);
+    }
+    if (std::strcmp(name, "vkQueuePresentKHR") == 0) {
+        realQueuePresent.store(reinterpret_cast<PFN_vkQueuePresentKHR>(fn), std::memory_order_release);
+        return reinterpret_cast<PFN_vkVoidFunction>(queuePresentWrapper);
+    }
+    return fn;
+}
 
 bool libraryLoaded(const std::string& path) {
     struct stat wanted{};
@@ -102,7 +171,25 @@ vkGetInstanceProcAddr(VkInstance instance, const char* name) {
     if (!instance && name && std::strcmp(name, "vkCreateInstance") == 0) {
         return reinterpret_cast<PFN_vkVoidFunction>(createInstanceWrapper);
     }
-    return turnipProc(instance, name);
+    PFN_vkVoidFunction fn = turnipProc(instance, name);
+    if (!fn || !name || !isDxvkActive()) return fn;
+    if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) {
+        realGetDeviceProcAddr.store(reinterpret_cast<PFN_vkGetDeviceProcAddr>(fn), std::memory_order_release);
+        return reinterpret_cast<PFN_vkVoidFunction>(getDeviceProcAddrWrapper);
+    }
+    if (std::strcmp(name, "vkAcquireNextImageKHR") == 0) {
+        realAcquireNextImage.store(reinterpret_cast<PFN_vkAcquireNextImageKHR>(fn), std::memory_order_release);
+        return reinterpret_cast<PFN_vkVoidFunction>(acquireNextImageWrapper);
+    }
+    if (std::strcmp(name, "vkAcquireNextImage2KHR") == 0) {
+        realAcquireNextImage2.store(reinterpret_cast<PFN_vkAcquireNextImage2KHR>(fn), std::memory_order_release);
+        return reinterpret_cast<PFN_vkVoidFunction>(acquireNextImage2Wrapper);
+    }
+    if (std::strcmp(name, "vkQueuePresentKHR") == 0) {
+        realQueuePresent.store(reinterpret_cast<PFN_vkQueuePresentKHR>(fn), std::memory_order_release);
+        return reinterpret_cast<PFN_vkVoidFunction>(queuePresentWrapper);
+    }
+    return fn;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
