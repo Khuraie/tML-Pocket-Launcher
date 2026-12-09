@@ -1133,7 +1133,7 @@ private fun StorageSettings(ui: LauncherUi) {
 }
 
 @Composable
-private fun DiagnosticLogs(ui: LauncherUi) {
+internal fun DiagnosticLogs(ui: LauncherUi) {
     var logs by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(refresh) { ui.run { logs = (ui.request("logs") as JSONObject).optString("text") } }
@@ -1154,11 +1154,12 @@ private fun AboutSection(ui: LauncherUi) {
         Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Image(androidx.compose.ui.res.painterResource(app.com.tmlpocket.R.drawable.launcher_pocket_launcher),null,Modifier.size(48.dp))
             Column {
-                Text("tML Pocket Launcher",style=MaterialTheme.typography.titleMedium)
-                Text(ui.t("在 Android 上玩 tModLoader。导入自己的 Terraria 资源，为不同玩法建立实例，各自保存角色、世界、模组和触控布局。"),fontSize=12.sp)
-                SettingsBadge("Android · ${BuildConfig.VERSION_NAME}")
+                Text(if (BuildConfig.IS_PREVIEW) "tML Pocket Preview" else "tML Pocket Launcher", style = MaterialTheme.typography.titleMedium)
+                Text(ui.t("在 Android 上玩 tModLoader。导入自己的 Terraria 资源，为不同玩法建立实例，各自保存角色、世界、模组和触控布局。"), fontSize = 12.sp)
+                SettingsBadge("Android · ${BuildConfig.VERSION_NAME}${if (BuildConfig.IS_PREVIEW) "-preview" else ""}")
             }
         }
+        ReleaseChannelSection(ui)
         AboutLinkRow(ui,"项目作者","FireworkSky 开发和维护这款启动器，将桌面版 tModLoader 适配到 Android。","FireworkSky","https://github.com/FireworkSky")
         AboutLinkRow(ui,"项目地址","源代码、构建步骤和改动记录都在 GitHub 仓库中。","GitHub",projectSite)
         AboutLinkRow(ui,"贡献者与致谢","Aalt-hy 参与了工作区标签、页面过渡和玻璃面板的设计。游戏内触控基于 yu 的 MobileJoystick，部分 Android 适配来自 RotatingartLauncher。","查看贡献记录","$projectSite/graphs/contributors")

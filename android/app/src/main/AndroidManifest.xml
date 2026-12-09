@@ -13,6 +13,8 @@
         <package android:name="com.and.games505.TerrariaPaid" />
         <package android:name="jp.co.spikechunsoft.android.terrariajp" />
         <package android:name="com.discord" />
+        <package android:name="app.com.tmlpocket" />
+        <package android:name="app.com.tmlpocket.preview" />
         <intent>
             <action android:name="dev.tml.mobilelauncher.action.RENDERER_PLUGIN" />
         </intent>

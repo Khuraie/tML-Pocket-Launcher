@@ -119,6 +119,7 @@ android {
     defaultConfig {
         applicationId = "app.com.tmlpocket"
         val antutuCompat = providers.gradleProperty("antutuCompat").isPresent
+        val previewBuild = !antutuCompat && providers.gradleProperty("previewBuild").map { it != "false" }.getOrElse(true)
         val localProps = Properties().apply {
             val file = rootProject.file("local.properties")
             if (file.isFile) file.inputStream().use { load(it) }
@@ -135,8 +136,14 @@ android {
                 "https://raw.githubusercontent.com/FireworkSky/tML-Pocket-Launcher/main/docs/branding/tml-pocket-launcher/current/pocket-launcher-192.png"
             }
         if (antutuCompat) applicationId = "com.antutu.ABenchMark"
-        manifestPlaceholders["launcherLabel"] = if (antutuCompat) "@string/app_name_antutu" else "@string/app_name"
+        else if (previewBuild) applicationId = "app.com.tmlpocket.preview"
+        manifestPlaceholders["launcherLabel"] = when {
+            antutuCompat -> "@string/app_name_antutu"
+            previewBuild -> "@string/app_name_preview"
+            else -> "@string/app_name"
+        }
         buildConfigField("boolean", "ANTUTU_COMPAT", antutuCompat.toString())
+        buildConfigField("boolean", "IS_PREVIEW", previewBuild.toString())
         buildConfigField("long", "DISCORD_APP_ID", "${if (discordSdk.isFile) discordAppId else 0L}L")
         buildConfigField(
             "String",

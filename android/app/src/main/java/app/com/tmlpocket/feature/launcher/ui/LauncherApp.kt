@@ -15,9 +15,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.game.GameCrashReports
+import app.com.tmlpocket.feature.releases.PreviewKeyManager
 import org.json.JSONObject
 
 internal val destinations = linkedMapOf(
@@ -37,9 +39,16 @@ internal fun quickLabel(id: String) = when (id) {
 
 @Composable
 internal fun LauncherApp(ui: LauncherUi, accepted: Boolean, crash: GameCrashReports.Report?) {
+    val context = LocalContext.current
+    val gateTick = PreviewGateState.gateVersion
+    var previewUnlocked by remember(gateTick) {
+        mutableStateOf(!BuildConfig.IS_PREVIEW || PreviewKeyManager.isUnlocked(context))
+    }
     LauncherTheme(ui.preferences) {
         Surface(Modifier.fillMaxSize()) {
-            if (!accepted) {
+            if (BuildConfig.IS_PREVIEW && !previewUnlocked) {
+                PreviewKeyGateScreen(ui) { previewUnlocked = true }
+            } else if (!accepted) {
                 NoticeScreen(ui, true)
             } else {
                 LaunchedEffect(ui) { if (!ui.state.has("appVersion") && !ui.state.optBoolean("busy")) ui.action("state") }
