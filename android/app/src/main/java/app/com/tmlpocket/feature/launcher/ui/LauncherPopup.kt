@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 import org.json.JSONObject
 
-internal enum class LauncherPopupKind { Modal, Sheet, Files, FullScreen, Gog }
+internal enum class LauncherPopupKind { Modal, WideModal, Sheet, Files, FullScreen, Gog }
 
 private class PopupEntry(
     val kind: LauncherPopupKind,
@@ -103,7 +103,7 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                     dialogs.forEach { entry ->
                         key(entry) {
                             val compact = maxWidth <= 480.dp
-                            val sheet = entry.kind == LauncherPopupKind.Files || entry.kind == LauncherPopupKind.Sheet
+                            val sheet = entry.kind == LauncherPopupKind.Files || entry.kind == LauncherPopupKind.Sheet || (entry.kind == LauncherPopupKind.WideModal && compact)
                             val motion = popupMotion(entry.showing, sheet && !compact, sheet && compact) { entries.remove(entry) }
                             val top = entry.showing && entry === dialogs.lastOrNull()
                             Box(Modifier.matchParentSize().graphicsLayer { alpha = motion.value.backdrop }
@@ -121,6 +121,9 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                 val dimensions = when (entry.kind) {
                                     LauncherPopupKind.Modal -> Modifier.width(minOf(540.dp, (maxWidth - gap).coerceAtLeast(1.dp)))
                                         .heightIn(max = (maxHeight - gap).coerceAtLeast(1.dp))
+                                    LauncherPopupKind.WideModal -> if (compact) Modifier.fillMaxWidth().fillMaxHeight(.94f)
+                                        else Modifier.width(minOf(980.dp, (maxWidth - 28.dp).coerceAtLeast(1.dp)))
+                                            .height(minOf(640.dp, (maxHeight - 24.dp).coerceAtLeast(1.dp)))
                                     LauncherPopupKind.Sheet -> if (compact) Modifier.fillMaxWidth().fillMaxHeight(.94f)
                                         else Modifier.width(minOf(490.dp,maxWidth)).fillMaxHeight()
                                     LauncherPopupKind.Files, LauncherPopupKind.FullScreen -> Modifier.fillMaxSize()

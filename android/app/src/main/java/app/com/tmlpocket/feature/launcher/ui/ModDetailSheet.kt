@@ -218,16 +218,24 @@ internal fun ModDetailSheet(
         ?: detail?.optString("author")?.takeIf { it.isNotBlank() }
         ?: detail?.optString("creator")?.takeIf { it.isNotBlank() && it != "0" }
         ?: ui.t("未知作者")
-    val versionStr = localMod?.optString("version")?.takeIf { it.isNotBlank() } ?: ""
+    val versionStr = localMod?.optString("version")?.takeIf { it.isNotBlank() }?.let {
+        if (!it.startsWith("v", ignoreCase = true)) "v$it" else it
+    } ?: ""
     val sizeBytes = localMod?.optLong("size")?.takeIf { it > 0 } ?: detail?.optLong("fileSize") ?: 0L
-    val subtitle = listOf(author, versionStr, if (sizeBytes > 0) librarySize(sizeBytes) else "")
+    val updatedStr = detail?.optLong("timeUpdated")?.takeIf { it > 0L }?.let { "${ui.t("更新于")} ${formatEpochDate(it)}" } ?: ""
+    val subtitle = listOf(author, versionStr, if (sizeBytes > 0) librarySize(sizeBytes) else "", updatedStr)
         .filter(String::isNotBlank)
         .joinToString(" · ")
 
     val previews = remember(detail, target.updateMatch) {
-        val arr = detail?.optJSONArray("previews").objects()
-        if (arr.isNotEmpty()) arr
-        else {
+        val rawArr = detail?.optJSONArray("previews").objects()
+        if (rawArr.isNotEmpty()) {
+            val iconUrl = detail?.optString("previewUrl").orEmpty()
+            // Put real wide gameplay screenshots first so the hero opens on gameplay art, not the square icon.
+            if (rawArr.size > 1 && iconUrl.isNotBlank() && rawArr.first().optString("url").equals(iconUrl, ignoreCase = true)) {
+                rawArr.drop(1) + rawArr.first()
+            } else rawArr
+        } else {
             val fallbackUrl = detail?.optString("bannerUrl")?.takeIf { it.isNotBlank() }
                 ?: detail?.optString("previewUrl")?.takeIf { it.isNotBlank() }
                 ?: target.updateMatch?.optString("bannerUrl")?.takeIf { it.isNotBlank() }
@@ -250,11 +258,12 @@ internal fun ModDetailSheet(
         }
     }
 
-    LauncherPopup(onClose, LauncherPopupKind.Sheet) {
+    LauncherPopup(onClose, LauncherPopupKind.WideModal) {
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
-            val portrait = maxWidth < 520.dp
+            val portrait = maxWidth < 560.dp
+            val showHeaderSteam = maxWidth >= 700.dp
             Column(Modifier.fillMaxSize()) {
-                // Adaptive Header: 2-row on Phone Portrait, inline tabs on Landscape/Tablet
+                // Wide Split-Modal Header: Icon + Badge/Title/Subtitle on left, inline Tabs + Steam + Close on landscape
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -267,13 +276,13 @@ internal fun ModDetailSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
-                            Modifier.weight(1f).padding(end = 8.dp),
+                            Modifier.weight(1f).padding(end = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Box(
                                 Modifier
-                                    .size(36.dp)
+                                    .size(38.dp)
                                     .clip(shape)
                                     .background(colors.surfaceVariant)
                                     .border(1.dp, colors.outline, shape),
@@ -286,8 +295,32 @@ internal fun ModDetailSheet(
                                     else -> StoreIcon(if (target.appId == 1281930) "mod" else "wallpaper", Modifier.size(20.dp))
                                 }
                             }
-                            Column(Modifier.weight(1f)) {
-                                Text(richTitle, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (hasWorkshop) {
+                                        Text(
+                                            if (target.appId == 1281930) "tML Workshop" else "Workshop",
+                                            Modifier
+                                                .background(colors.primaryContainer, shape)
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.primary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Text(
+                                        richTitle,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                }
                                 Text(subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -295,6 +328,11 @@ internal fun ModDetailSheet(
                             if (!portrait) {
                                 tabs.forEach { (id, label) ->
                                     DetailTabButton(label, activeTab == id, btnShape) { activeTab = id }
+                                }
+                                if (hasWorkshop && showHeaderSteam) {
+                                    DetailTabButton("Steam ↗", false, btnShape) {
+                                        ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId")
+                                    }
                                 }
                             }
                             PackButton("×", accessibility = ui.t("关闭"), click = onClose)
@@ -547,30 +585,36 @@ internal fun ModDetailSheet(
                             }
                         }
                         else -> {
-                            // OVERVIEW TAB
-                            val galleryAndDescCol: @Composable (Modifier) -> Unit = { mod ->
-                                Column(mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // OVERVIEW TAB: Left = Visual Gallery Stage + Thumbs + Votes; Right = Description + #Tags + Metadata + Pinned Action Bar
+                            val galleryBlock: @Composable (Modifier, Boolean) -> Unit = { mod, fillHero ->
+                                Column(mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (previews.isNotEmpty()) {
                                         val safeShot = shotIndex.coerceIn(0, previews.lastIndex)
                                         val shot = previews[safeShot]
                                         val isYouTube = shot.optString("type") == "youtube"
                                         val ytId = shot.optString("youtubeId")
+                                        val shotUrl = shot.optString("url")
                                         Box(
                                             Modifier
                                                 .fillMaxWidth()
-                                                .height(if (portrait) 150.dp else 185.dp)
+                                                .then(
+                                                    if (fillHero) Modifier.weight(1f).heightIn(min = 165.dp)
+                                                    else Modifier.height(195.dp),
+                                                )
                                                 .clip(shape)
-                                                .background(colors.background)
+                                                .background(Color(0xFF070B14))
                                                 .border(1.dp, colors.outline, shape),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            StoreImage(shot.optString("url"), title, Modifier.fillMaxSize())
+                                            // Subtle dimmed backdrop + uncropped Fit foreground so screenshot titles/art are never sliced off
+                                            StoreImage(shotUrl, null, Modifier.fillMaxSize().alpha(0.22f), contentScale = ContentScale.Crop)
+                                            StoreImage(shotUrl, title, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                                             Box(
                                                 Modifier
                                                     .align(Alignment.BottomCenter)
                                                     .fillMaxWidth()
                                                     .background(
-                                                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD060A14))),
+                                                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xE0060A14))),
                                                     )
                                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                             ) {
@@ -582,12 +626,18 @@ internal fun ModDetailSheet(
                                                     Text(
                                                         shot.optString("filename").ifBlank { title },
                                                         fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
                                                         color = Color.White,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f),
                                                     )
-                                                    Text("${safeShot + 1}/${previews.size}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
+                                                    Text(
+                                                        "${safeShot + 1} / ${previews.size}",
+                                                        fontSize = 11.sp,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        color = Color.White.copy(alpha = 0.88f),
+                                                    )
                                                 }
                                             }
                                             if (isYouTube && ytId.isNotBlank()) {
@@ -636,9 +686,9 @@ internal fun ModDetailSheet(
                                                     val active = idx == safeShot
                                                     Box(
                                                         Modifier
-                                                            .size(width = 64.dp, height = 40.dp)
+                                                            .size(width = 82.dp, height = 46.dp)
                                                             .clip(shape)
-                                                            .background(colors.surfaceVariant)
+                                                            .background(Color(0xFF0A0E1C))
                                                             .border(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outline, shape)
                                                             .clickable { shotIndex = idx },
                                                     ) {
@@ -649,13 +699,14 @@ internal fun ModDetailSheet(
                                         }
                                     }
 
-                                    // Social Action Bar (Vote Steam-only + Share everyone)
+                                    // Compact Social Bar (Upvote / Downvote / Share)
                                     if (hasWorkshop) {
                                         val votesUp = (detail?.optLong("votesUp") ?: 0L) + if (myVote == true) 1L else 0L
                                         val votesDown = (detail?.optLong("votesDown") ?: 0L) + if (myVote == false) 1L else 0L
-                                        FlowRow(
+                                        Row(
+                                            Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             fun submitVote(up: Boolean) {
                                                 if (!steamSignedIn) {
@@ -689,12 +740,16 @@ internal fun ModDetailSheet(
                                                     .putExtra(Intent.EXTRA_TEXT, "$title\n$shareUrl")
                                                 runCatching { context.startActivity(Intent.createChooser(share, ui.t("分享创意工坊链接"))) }
                                             }
-                                        }
-                                        if (socialToast.isNotEmpty()) {
-                                            Text(socialToast, fontSize = 11.sp, color = colors.primary)
+                                            if (socialToast.isNotEmpty()) {
+                                                Text(socialToast, fontSize = 11.sp, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
                                         }
                                     }
+                                }
+                            }
 
+                            val infoScrollBlock: @Composable (Modifier) -> Unit = { mod ->
+                                Column(mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (detailLoading && detail == null) {
                                         LinearProgressIndicator(Modifier.fillMaxWidth())
                                     }
@@ -702,6 +757,7 @@ internal fun ModDetailSheet(
                                         Text(detailError, fontSize = 12.sp, color = colors.error)
                                     }
 
+                                    // Formatted Description
                                     val rawDesc = detail?.optString("fullDescription")?.takeIf { it.isNotBlank() }
                                         ?: detail?.optString("description")?.takeIf { it.isNotBlank() }
                                         ?: localMod?.optString("description").orEmpty()
@@ -709,42 +765,57 @@ internal fun ModDetailSheet(
                                         val parsed = formatTerrariaRichText(rawDesc, darkSurface = darkSurface, accentColor = colors.primary)
                                         if (parsed.length > 4000) parsed.subSequence(0, 4000) else parsed
                                     }
-                                    if (formattedDesc.text.isNotBlank()) {
-                                        Text(
-                                            formattedDesc,
-                                            fontSize = 12.sp,
-                                            color = colors.onSurfaceVariant,
-                                            lineHeight = 18.sp,
-                                        )
-                                    } else {
-                                        Text(
-                                            ui.t("暂无模组简介。"),
-                                            fontSize = 12.sp,
-                                            color = colors.onSurfaceVariant,
-                                            lineHeight = 18.sp,
-                                        )
-                                    }
-                                }
-                            }
+                                    Text(
+                                        formattedDesc.takeIf { it.text.isNotBlank() }
+                                            ?: androidx.compose.ui.text.AnnotatedString(ui.t("暂无模组简介。")),
+                                        fontSize = 12.sp,
+                                        color = colors.onSurface,
+                                        lineHeight = 18.sp,
+                                    )
 
-                            val metaAndActionsCol: @Composable (Modifier) -> Unit = { mod ->
-                                Column(mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    // Workshop / Local Metadata Card
+                                    // Feature #tag chips matching the approved design
+                                    val tagChips = remember(detail, localMod) {
+                                        buildList {
+                                            detail?.optJSONArray("features")?.storeStrings()?.forEach { add("#$it") }
+                                            if (isEmpty()) detail?.optJSONArray("tags")?.storeStrings()?.take(5)?.forEach { add("#$it") }
+                                            val sideTag = detail?.optString("modSide")?.takeIf { it.isNotBlank() }
+                                            if (sideTag != null) add(sideTag)
+                                        }.distinct().take(6)
+                                    }
+                                    if (tagChips.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            tagChips.forEach { chip ->
+                                                Text(
+                                                    chip,
+                                                    Modifier
+                                                        .background(colors.primaryContainer.copy(alpha = 0.65f), shape)
+                                                        .border(1.dp, colors.primary.copy(alpha = 0.35f), shape)
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colors.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Compact Metadata Card
                                     Column(
                                         Modifier
                                             .fillMaxWidth()
-                                            .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
+                                            .background(colors.surfaceVariant.copy(alpha = 0.32f), shape)
                                             .border(1.dp, colors.outline, shape)
                                             .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
                                         if (hasWorkshop && detail != null) {
                                             val info = detail!!
                                             MetaRow(ui.t("订阅数"), formatCompactCount(info.optLong("subscriptions")))
                                             val modSide = info.optString("modSide").ifBlank { "—" }
                                             MetaRow(ui.t("模组端"), modSide)
-                                            val feats = info.optJSONArray("features").storeStrings()
-                                            if (feats.isNotEmpty()) MetaRow(ui.t("特性"), feats.take(4).joinToString(", "))
                                             val tmlVers = info.optJSONArray("tmlVersions").storeStrings()
                                             if (tmlVers.isNotEmpty()) MetaRow("tModLoader", tmlVers.joinToString(", "))
                                             val langs = info.optJSONArray("languages").storeStrings()
@@ -814,60 +885,99 @@ internal fun ModDetailSheet(
                                         }
                                     }
 
-                                    // Primary Action CTA (Install / Update / Enable-Disable) + Safe 2-Tap Delete
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (target.updateMatch?.optBoolean("update") == true && localId.isNotBlank()) {
-                                            val updTarget = params(
-                                                "appId" to 1281930,
-                                                "id" to target.updateMatch.getString("id"),
-                                                "expectedMod" to localId,
-                                                "expectedVersion" to target.updateMatch.getString("version"),
-                                                "title" to title,
-                                            )
-                                            StoreWorkshopDownload(ui, updTarget, title)
-                                        } else if (!isInstalled && hasWorkshop) {
-                                            StoreWorkshopDownload(ui, params("appId" to target.appId, "id" to workshopId), title)
-                                        } else if (isInstalled && !isBuiltin && onToggleEnabled != null) {
-                                            val enabledNow = localMod!!.optBoolean("enabled")
-                                            LauncherButton(
-                                                onClick = { onToggleEnabled(localId, !enabledNow) },
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
-                                                Text(ui.t(if (enabledNow) "停用此模组" else "启用此模组"), fontSize = 12.sp)
-                                            }
-                                        }
+                                    if (deleteArmed && enabledDependents.isNotEmpty()) {
+                                        Text(
+                                            ui.t("警告：以下已启用模组依赖此模组，删除后将一并停用：") +
+                                                enabledDependents.joinToString("、"),
+                                            fontSize = 11.sp,
+                                            color = colors.error,
+                                        )
+                                    }
+                                }
+                            }
 
-                                        // Safe 2-Tap Delete ONLY inside Detail Sheet
-                                        if (isInstalled && !isBuiltin) {
-                                            if (deleteArmed && enabledDependents.isNotEmpty()) {
-                                                Text(
-                                                    ui.t("警告：以下已启用模组依赖此模组，删除后将一并停用：") +
-                                                        enabledDependents.joinToString("、"),
-                                                    fontSize = 11.sp,
-                                                    color = colors.error,
-                                                )
+                            // Pinned Footer Action Bar (Workshop ID on left + Primary CTA & safe 2-tap Delete on right)
+                            val pinnedFooter: @Composable () -> Unit = {
+                                Column {
+                                    HorizontalDivider(color = colors.outline)
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            when {
+                                                hasWorkshop -> "Workshop ID $workshopId"
+                                                localId.isNotBlank() -> localId
+                                                else -> ""
+                                            },
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (isInstalled && !isBuiltin) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        if (!deleteArmed) {
+                                                            deleteArmed = true
+                                                        } else {
+                                                            deleteArmed = false
+                                                            ui.action("mods.delete", params("id" to localId))
+                                                            onDeleted?.invoke(localId)
+                                                            onClose()
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = colors.error,
+                                                        containerColor = if (deleteArmed) colors.errorContainer else Color.Transparent,
+                                                    ),
+                                                ) {
+                                                    Text(
+                                                        ui.t(if (deleteArmed) "再次点击确认删除" else "删除"),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = if (deleteArmed) FontWeight.Bold else FontWeight.Medium,
+                                                    )
+                                                }
                                             }
-                                            OutlinedButton(
-                                                onClick = {
-                                                    if (!deleteArmed) {
-                                                        deleteArmed = true
-                                                    } else {
-                                                        deleteArmed = false
-                                                        ui.action("mods.delete", params("id" to localId))
-                                                        onDeleted?.invoke(localId)
-                                                        onClose()
-                                                    }
-                                                },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                colors = ButtonDefaults.outlinedButtonColors(
-                                                    contentColor = colors.error,
-                                                    containerColor = if (deleteArmed) colors.errorContainer else Color.Transparent,
-                                                ),
-                                            ) {
+                                            if (target.updateMatch?.optBoolean("update") == true && localId.isNotBlank()) {
+                                                val updTarget = params(
+                                                    "appId" to 1281930,
+                                                    "id" to target.updateMatch.getString("id"),
+                                                    "expectedMod" to localId,
+                                                    "expectedVersion" to target.updateMatch.getString("version"),
+                                                    "title" to title,
+                                                )
+                                                StoreWorkshopDownload(ui, updTarget, title)
+                                            } else if (!isInstalled && hasWorkshop) {
+                                                StoreWorkshopDownload(ui, params("appId" to target.appId, "id" to workshopId), title)
+                                            } else if (isInstalled && !isBuiltin && onToggleEnabled != null) {
+                                                val enabledNow = localMod.optBoolean("enabled")
+                                                LauncherButton(
+                                                    onClick = { onToggleEnabled(localId, !enabledNow) },
+                                                ) {
+                                                    Text(ui.t(if (enabledNow) "停用此模组" else "启用此模组"), fontSize = 12.sp)
+                                                }
+                                            } else if (isInstalled) {
                                                 Text(
-                                                    ui.t(if (deleteArmed) "再次点击确认删除模组" else "删除模组"),
+                                                    "✓ ${ui.t("已安装")}",
+                                                    Modifier
+                                                        .clip(btnShape)
+                                                        .background(colors.primaryContainer)
+                                                        .border(1.dp, colors.primary.copy(alpha = 0.5f), btnShape)
+                                                        .padding(horizontal = 12.dp, vertical = 6.dp),
                                                     fontSize = 12.sp,
-                                                    fontWeight = if (deleteArmed) FontWeight.Bold else FontWeight.Medium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.primary,
                                                 )
                                             }
                                         }
@@ -875,22 +985,25 @@ internal fun ModDetailSheet(
                                 }
                             }
 
-                            if (portrait) {
-                                Column(
-                                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    galleryAndDescCol(Modifier.fillMaxWidth())
-                                    metaAndActionsCol(Modifier.fillMaxWidth())
+                            Column(Modifier.fillMaxSize()) {
+                                if (portrait) {
+                                    Column(
+                                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        galleryBlock(Modifier.fillMaxWidth(), false)
+                                        infoScrollBlock(Modifier.fillMaxWidth())
+                                    }
+                                } else {
+                                    Row(
+                                        Modifier.weight(1f).fillMaxWidth().padding(14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        galleryBlock(Modifier.weight(0.56f).fillMaxHeight(), true)
+                                        infoScrollBlock(Modifier.weight(0.44f).fillMaxHeight().verticalScroll(rememberScrollState()))
+                                    }
                                 }
-                            } else {
-                                Row(
-                                    Modifier.fillMaxSize().padding(14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    galleryAndDescCol(Modifier.weight(0.58f).fillMaxHeight().verticalScroll(rememberScrollState()))
-                                    metaAndActionsCol(Modifier.weight(0.42f).fillMaxHeight().verticalScroll(rememberScrollState()))
-                                }
+                                pinnedFooter()
                             }
                         }
                     }
