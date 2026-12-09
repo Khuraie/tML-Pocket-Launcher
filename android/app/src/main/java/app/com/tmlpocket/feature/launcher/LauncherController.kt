@@ -1607,7 +1607,8 @@ internal class LauncherController(private val context: Context) {
                     JSONObject()
                         .put("appId", appId)
                         .put("filename", filename)
-                        .put("destination", staged.absolutePath),
+                        .put("destination", staged.absolutePath)
+                        .put("url", entry.optString("url")),
                     cancelled,
                 )
                 val destDir = File(userData, subDir).apply { mkdirs() }

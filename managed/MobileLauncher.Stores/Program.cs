@@ -148,6 +148,7 @@ async Task HandleAsync(Socket socket)
                             data["appId"]!.GetValue<uint>(),
                             data["filename"]!.GetValue<string>(),
                             data["destination"]!.GetValue<string>(),
+                            data["url"]?.GetValue<string>(),
                             token), ct);
                     break;
                 case "gog.auth": result = new { url = gog.AuthorizationUrl(data["state"]!.GetValue<string>()) }; break;

@@ -44,6 +44,12 @@ internal fun SteamCloudImportSheet(
     var worlds by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var players by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var subscribedMods by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var diagnostics by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val installedModIds = remember(ui.state) {
+        ui.state.optJSONArray("mods").objects()
+            .mapTo(mutableSetOf()) { it.optString("id").lowercase(Locale.ROOT) }
+    }
 
     val selectedCloudKeys = remember { mutableStateMapOf<String, JSONObject>() }
     val selectedModIds = remember { mutableStateMapOf<String, JSONObject>() }
@@ -54,11 +60,13 @@ internal fun SteamCloudImportSheet(
         scope.launch {
             loading = true
             errorMsg = ""
+            diagnostics = emptyList()
             try {
                 val data = ui.request("steam.cloud.list", JSONObject()) as JSONObject
                 worlds = data.optJSONArray("worlds").objects()
                 players = data.optJSONArray("players").objects()
                 subscribedMods = data.optJSONArray("subscribedMods").objects()
+                diagnostics = data.optJSONArray("diagnostics").storeStrings()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -73,7 +81,7 @@ internal fun SteamCloudImportSheet(
 
     val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
-    LauncherPopup(onClose, LauncherPopupKind.Sheet) {
+    LauncherPopup(onClose, LauncherPopupKind.WideModal) {
         Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -128,6 +136,13 @@ internal fun SteamCloudImportSheet(
             if (errorMsg.isNotEmpty()) {
                 Text(errorMsg, fontSize = 12.sp, color = colors.error)
             }
+            if (diagnostics.isNotEmpty()) {
+                Text(
+                    diagnostics.joinToString(" · "),
+                    fontSize = 11.sp,
+                    color = colors.error,
+                )
+            }
 
             when {
                 loading -> {
@@ -151,6 +166,9 @@ internal fun SteamCloudImportSheet(
                             subscribedMods.forEach { mod ->
                                 val id = mod.optString("id")
                                 val title = stripTerrariaAndBbCode(mod.optString("title")).ifBlank { id }
+                                val internalName = mod.optJSONObject("keyValues")?.optString("name").orEmpty()
+                                val alreadyInstalled = internalName.isNotBlank() && internalName.lowercase(Locale.ROOT) in installedModIds
+                                val previewUrl = mod.optString("previewUrl").ifBlank { mod.optString("bannerUrl") }
                                 val checked = selectedModIds.containsKey(id)
                                 Row(
                                     Modifier
@@ -169,13 +187,32 @@ internal fun SteamCloudImportSheet(
                                         checked = checked,
                                         onCheckedChange = { if (it) selectedModIds[id] = mod else selectedModIds.remove(id) },
                                     )
+                                    if (previewUrl.isNotBlank()) {
+                                        Box(
+                                            Modifier
+                                                .size(34.dp)
+                                                .clip(shape)
+                                                .background(colors.surface)
+                                                .border(1.dp, colors.outline, shape),
+                                        ) {
+                                            StoreImage(previewUrl, null, Modifier.fillMaxSize())
+                                        }
+                                    }
                                     Column(Modifier.weight(1f)) {
-                                        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                            if (alreadyInstalled) SettingsBadge("✓ ${ui.t("已安装")}")
+                                        }
                                         val size = mod.optLong("fileSize")
+                                        val author = mod.optString("author")
                                         Text(
-                                            "ID $id" + if (size > 0) " · ${librarySize(size)}" else "",
+                                            listOf(author, "ID $id", if (size > 0) librarySize(size) else "")
+                                                .filter(String::isNotBlank)
+                                                .joinToString(" · "),
                                             fontSize = 11.sp,
                                             color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -248,14 +285,20 @@ internal fun SteamCloudImportSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (activeTab == "mods") {
+                    val uninstalledMods = subscribedMods.filter { mod ->
+                        val internalName = mod.optJSONObject("keyValues")?.optString("name").orEmpty()
+                        internalName.isBlank() || internalName.lowercase(Locale.ROOT) !in installedModIds
+                    }
+                    val targetBatch = if (uninstalledMods.isNotEmpty()) uninstalledMods else subscribedMods
+                    val allSelected = targetBatch.isNotEmpty() && targetBatch.all { selectedModIds.containsKey(it.optString("id")) }
                     TextButton(
                         onClick = {
-                            if (selectedModIds.size == subscribedMods.size) selectedModIds.clear()
-                            else subscribedMods.forEach { selectedModIds[it.optString("id")] = it }
+                            if (allSelected) selectedModIds.clear()
+                            else targetBatch.forEach { selectedModIds[it.optString("id")] = it }
                         },
                         enabled = subscribedMods.isNotEmpty(),
                     ) {
-                        Text(ui.t(if (selectedModIds.size == subscribedMods.size && subscribedMods.isNotEmpty()) "取消全选" else "全选模组"), fontSize = 12.sp)
+                        Text(ui.t(if (allSelected) "取消全选" else "全选模组"), fontSize = 12.sp)
                     }
                     LauncherButton(
                         onClick = {
@@ -302,11 +345,15 @@ internal fun SteamCloudImportSheet(
                                     val res = ui.request("steam.cloud.import", params("files" to filesArr)) as JSONObject
                                     val imported = res.optInt("imported")
                                     val backedUp = res.optInt("backedUp")
+                                    val errs = res.optJSONArray("errors").storeStrings()
                                     selectedCloudKeys.clear()
-                                    resultMsg = ui.t("已导入 {count} 个云存档（自动备份 {backup} 个原有文件）。")
-                                        .replace("{count}", imported.toString())
-                                        .replace("{backup}", backedUp.toString())
-                                    ui.notify(resultMsg)
+                                    if (errs.isNotEmpty()) errorMsg = errs.joinToString("\n")
+                                    if (imported > 0 || errs.isEmpty()) {
+                                        resultMsg = ui.t("已导入 {count} 个云存档（自动备份 {backup} 个原有文件）。")
+                                            .replace("{count}", imported.toString())
+                                            .replace("{backup}", backedUp.toString())
+                                        ui.notify(resultMsg)
+                                    }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
