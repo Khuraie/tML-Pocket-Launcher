@@ -49,10 +49,10 @@ internal static class WorkshopService
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
         var request = new CPublishedFile_QueryFiles_Request
         {
-            // Default text search uses RankedByTextSearch (11) across all time so classic mods aren't hidden by days=90;
-            // explicit non-default sorts (subscriptions, updated, newest, highestRated, etc.) are honored!
-            query_type = (hasSearch && query.Sort == "popular") ? 11u : queryType,
-            days = hasSearch && query.Sort == "popular" ? 0u : query.Days,
+            // Default text search uses RankedByTotalUniqueSubscriptions (12) across all time so popular real mods
+            // (Calamity, Magic Storage, BetterZoom, etc.) always surface above 0-sub clones; explicit sorts are honored.
+            query_type = (hasSearch && query.Sort == "popular") ? 12u : queryType,
+            days = hasSearch ? 0u : query.Days,
             page = query.Page,
             numperpage = query.PageSize,
             creator_appid = query.AppId,
@@ -89,20 +89,100 @@ internal static class WorkshopService
         "English", "German", "Italian", "French", "Spanish", "Russian", "Chinese", "Portuguese", "Polish"
     };
 
+    private static readonly Regex StripColorForSearch = new(@"\[c/[0-9a-fA-F]{6,8}:([^\]]*)\]", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex CompactNonWord = new(@"[\p{P}\p{Z}\s]+", RegexOptions.Compiled);
+
+    private static double SearchRelevanceScore(PublishedFileDetails item, string term, string compactTerm, string[] tokens)
+    {
+        var rawTitle = StripColorForSearch.Replace(item.title ?? "", "$1").ToLowerInvariant().Trim();
+        var compactTitle = CompactNonWord.Replace(rawTitle, "");
+        var internalName = (item.kvtags?.FirstOrDefault(t => t.key.Equals("name", StringComparison.OrdinalIgnoreCase))?.value ?? "")
+            .ToLowerInvariant().Trim();
+        var compactInternal = CompactNonWord.Replace(internalName, "");
+
+        double titleScore;
+        if (rawTitle == term || (compactTerm.Length > 0 && (compactTitle == compactTerm || compactInternal == compactTerm)))
+            titleScore = 50.0;
+        else if (compactTerm.Length > 0 && (compactTitle.StartsWith(compactTerm, StringComparison.Ordinal) || rawTitle.StartsWith(term, StringComparison.Ordinal) || compactInternal.StartsWith(compactTerm, StringComparison.Ordinal)))
+            titleScore = 40.0;
+        else if (tokens.Length > 0 && tokens.All(tok => rawTitle.Contains(tok, StringComparison.Ordinal)))
+            titleScore = 30.0;
+        else if (compactTerm.Length > 0 && (compactTitle.Contains(compactTerm, StringComparison.Ordinal) || compactInternal.Contains(compactTerm, StringComparison.Ordinal)))
+            titleScore = 20.0;
+        else
+            titleScore = 0.0;
+
+        var subs = item.subscriptions;
+        var votes = item.vote_data?.votes_up ?? 0;
+        return titleScore + Math.Log(1.0 + subs) * 3.5 + Math.Log(1.0 + votes) * 1.5;
+    }
+
     internal static async Task<JsonObject> QueryAsync(SteamClient client, WorkshopQuery query, CancellationToken ct)
     {
         var unified = client.GetHandler<SteamUnifiedMessages>() ?? throw new IOException("Steam Workshop 服务不可用");
         var service = unified.CreateService<PublishedFile>();
+        var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+
+        // On default page-1 search, merge RankedByTotalUniqueSubscriptions (12) + RankedByTextSearch (11)
+        // so both flagship mods (Calamity, Magic Storage, BetterZoom) and exact-title niche mods appear accurately.
+        if (hasSearch && query.Sort == "popular" && query.Page == 1)
+        {
+            var subReq = BuildQueryRequest(query with { PageSize = 30 });
+            subReq.query_type = 12u;
+            subReq.days = 0u;
+            var textReq = BuildQueryRequest(query with { PageSize = 30 });
+            textReq.query_type = 11u;
+            textReq.days = 0u;
+
+            var subTask = service.QueryFiles(subReq).ToTask().WaitAsync(ct);
+            var textTask = service.QueryFiles(textReq).ToTask().WaitAsync(ct);
+            await Task.WhenAll(subTask, textTask);
+            var subResp = subTask.Result;
+            var textResp = textTask.Result;
+            if (subResp.Result != EResult.OK && textResp.Result != EResult.OK)
+                throw new IOException($"Steam 工坊查询失败：{subResp.Result}");
+
+            var merged = new Dictionary<ulong, PublishedFileDetails>();
+            if (subResp.Result == EResult.OK)
+                foreach (var d in subResp.Body.publishedfiledetails)
+                    merged.TryAdd(d.publishedfileid, d);
+            if (textResp.Result == EResult.OK)
+                foreach (var d in textResp.Body.publishedfiledetails)
+                    merged.TryAdd(d.publishedfileid, d);
+
+            var term = query.Search!.Trim().ToLowerInvariant();
+            var compactTerm = CompactNonWord.Replace(term, "");
+            var tokens = term.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var ranked = merged.Values
+                .OrderByDescending(d => SearchRelevanceScore(d, term, compactTerm, tokens))
+                .ThenByDescending(d => d.subscriptions)
+                .ToList();
+
+            var items = new JsonArray();
+            foreach (var item in ranked)
+                items.Add(MapItem(query.AppId, item));
+            var total = Math.Max(
+                subResp.Result == EResult.OK ? subResp.Body.total : 0u,
+                textResp.Result == EResult.OK ? textResp.Body.total : 0u);
+            return new JsonObject
+            {
+                ["appId"] = query.AppId,
+                ["items"] = items,
+                ["total"] = total,
+                ["nextCursor"] = "*"
+            };
+        }
+
         var response = await service.QueryFiles(BuildQueryRequest(query)).ToTask().WaitAsync(ct);
         if (response.Result != EResult.OK) throw new IOException($"Steam 工坊查询失败：{response.Result}");
 
-        var items = new JsonArray();
+        var outItems = new JsonArray();
         foreach (var item in response.Body.publishedfiledetails)
-            items.Add(MapItem(query.AppId, item));
+            outItems.Add(MapItem(query.AppId, item));
         return new JsonObject
         {
             ["appId"] = query.AppId,
-            ["items"] = items,
+            ["items"] = outItems,
             ["total"] = response.Body.total,
             ["nextCursor"] = string.IsNullOrEmpty(response.Body.next_cursor) ? "*" : response.Body.next_cursor
         };

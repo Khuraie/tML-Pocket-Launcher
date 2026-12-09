@@ -37,6 +37,9 @@ private const val MODS = 1281930
 private const val TERRARIA = 105600
 private const val PAGE_SIZE = 24
 private val workshopId = Regex("[0-9]{1,20}")
+private val workshopUrlId = Regex("""(?:steamcommunity\.com/sharedfiles/filedetails/\?[^\s]*id=|workshop/filedetails/\?[^\s]*id=)([0-9]{1,20})""", RegexOption.IGNORE_CASE)
+private fun extractWorkshopId(term: String): String? =
+    if (workshopId.matches(term)) term else workshopUrlId.find(term)?.groupValues?.getOrNull(1)
 private val sorts =
     listOf(
         "popular" to "最热门",
@@ -157,30 +160,50 @@ private fun normalize(text: String) =
 
 private fun compact(text: String) = text.replace(Regex("[\\p{P}\\p{Z}\\s]+"), "")
 
-private fun rankWorkshop(items: List<JSONObject>, query: String, keepServerSort: Boolean): List<JSONObject> {
-    val term = normalize(query)
-    if (term.isEmpty() || keepServerSort) return items
+internal fun scoreWorkshopMatch(
+    rawTitle: String,
+    rawInternalName: String,
+    subs: Long,
+    votes: Long,
+    query: String,
+): Double {
+    val term = normalize(stripTerrariaAndBbCode(query))
+    if (term.isEmpty()) return 0.0
     val key = compact(term)
     val terms = term.split(' ').filter(String::isNotBlank)
+    val title = normalize(stripTerrariaAndBbCode(rawTitle))
+    val name = compact(title)
+    val internal = normalize(rawInternalName)
+    val internalCompact = compact(internal)
+    val safeSubs = subs.coerceAtLeast(0L)
+    val safeVotes = votes.coerceAtLeast(0L)
+    val titleScore =
+        when {
+            title == term || (key.isNotEmpty() && (name == key || internalCompact == key)) -> 50.0
+            key.isNotEmpty() && (name.startsWith(key) || title.startsWith(term) || internalCompact.startsWith(key)) -> 40.0
+            terms.isNotEmpty() && terms.all { title.contains(it) } -> 30.0
+            key.isNotEmpty() && (name.contains(key) || internalCompact.contains(key)) -> 20.0
+            else -> 0.0
+        }
+    return titleScore + kotlin.math.ln(1.0 + safeSubs) * 3.5 + kotlin.math.ln(1.0 + safeVotes) * 1.5
+}
+
+internal fun rankWorkshop(items: List<JSONObject>, query: String, keepServerSort: Boolean): List<JSONObject> {
+    if (query.isBlank() || keepServerSort) return items
     return items
         .map { item ->
-            val title = normalize(item.optString("title"))
-            val name = compact(title)
-            val subs = item.optLong("subscriptions")
-            val votes = item.optLong("votesUp")
-            val group =
-                when {
-                    title == term || (key.isNotEmpty() && name == key) -> 0
-                    key.isNotEmpty() && (name.startsWith(key) || title.startsWith(term)) -> 1
-                    terms.all { title.contains(it) } -> 2
-                    key.isNotEmpty() && name.contains(key) -> 3
-                    else -> 4
-                }
-            // Within the same match tier, rank popular real mods (Calamity, Magic Storage, etc.) above 0-sub clones!
-            Triple(item, group, subs * 2L + votes * 10L)
+            val subs = item.optLong("subscriptions").coerceAtLeast(0L)
+            val score = scoreWorkshopMatch(
+                rawTitle = item.optString("title"),
+                rawInternalName = item.tag("name"),
+                subs = subs,
+                votes = item.optLong("votesUp"),
+                query = query,
+            )
+            Triple(item, score, subs)
         }
         .sortedWith(
-            compareBy<Triple<JSONObject, Int, Long>> { it.second }.thenByDescending { it.third }
+            compareByDescending<Triple<JSONObject, Double, Long>> { it.second }.thenByDescending { it.third }
         )
         .map { it.first }
 }
@@ -230,10 +253,10 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
             val items = result.optJSONArray("items").objects()
             val seen = results.mapTo(mutableSetOf()) { it.optString("id") }
             val newItems = items.filter { seen.add(it.optString("id")) }
-            val ranked = rankWorkshop(newItems, query.search, keepServerSort = query.sort != "popular")
-            results = results + ranked
+            val combined = results + newItems
+            results = rankWorkshop(combined, query.search, keepServerSort = query.sort != "popular")
             total = result.optInt("total")
-            more = items.isNotEmpty() && page * PAGE_SIZE < total
+            more = items.isNotEmpty() && results.size < total && page * PAGE_SIZE < total
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -252,7 +275,7 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
             }
             return@LaunchedEffect
         }
-        if (workshopId.matches(term)) return@LaunchedEffect
+        if (extractWorkshopId(term) != null) return@LaunchedEffect
         delay(450)
         if (query.search != term) {
             detailId = ""
@@ -261,7 +284,8 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
     }
     val search: () -> Unit = {
         val term = input.trim()
-        if (workshopId.matches(term)) detailId = term
+        val directId = extractWorkshopId(term)
+        if (directId != null) detailId = directId
         else {
             detailId = ""
             if (query.search != term) query = query.copy(search = term)

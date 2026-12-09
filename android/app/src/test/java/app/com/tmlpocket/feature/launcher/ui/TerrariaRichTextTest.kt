@@ -66,4 +66,20 @@ class TerrariaRichTextTest {
         val rich = formatTerrariaRichText(sample, darkSurface = true)
         assertEquals("Unclosed gold text with bold", rich.text)
     }
+
+    @Test
+    fun ranksRealFlagshipModsAboveZeroSubClonesAndMatchesInternalName() {
+        val fakeClone = scoreWorkshopMatch("Calamity", "", subs = 0, votes = 0, query = "calamity")
+        val unrelatedGiant = scoreWorkshopMatch("Unrelated Giant Mod", "", subs = 2_000_000, votes = 40_000, query = "calamity")
+        val realCalamity = scoreWorkshopMatch("[c/FF4444:Calamity Mod]", "CalamityMod", subs = 3_000_000, votes = 80_000, query = "calamity")
+        val wrath = scoreWorkshopMatch("Calamity: Wrath of the Gods", "NoxusBoss", subs = 1_500_000, votes = 25_000, query = "calamity")
+
+        assertTrue("Real Calamity Mod should outrank 0-sub exact clone", realCalamity > fakeClone)
+        assertTrue("Real Calamity Mod should outrank unrelated giant", realCalamity > unrelatedGiant)
+        assertTrue("Wrath of the Gods should outrank unrelated giant", wrath > unrelatedGiant)
+
+        val wrathByInternal = scoreWorkshopMatch("Calamity: Wrath of the Gods", "NoxusBoss", subs = 1_500_000, votes = 25_000, query = "NoxusBoss")
+        val calamityByInternal = scoreWorkshopMatch("Calamity Mod", "CalamityMod", subs = 3_000_000, votes = 80_000, query = "NoxusBoss")
+        assertTrue("Internal name NoxusBoss should rank Wrath of the Gods #1", wrathByInternal > calamityByInternal)
+    }
 }

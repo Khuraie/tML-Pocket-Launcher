@@ -487,44 +487,35 @@ internal fun LibraryMods(ui: LauncherUi) {
                                         )
                                         .padding(8.dp),
                                 ) {
-                                    // Top Row: Side + Version/Size pills on left, Toggle on right
+                                    // Top Row: Side + Version/Size pills (banner art stays unobstructed on the right)
                                     Row(
                                         Modifier.align(Alignment.TopStart).fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f).padding(end = 6.dp),
-                                        ) {
+                                        Text(
+                                            side,
+                                            Modifier
+                                                .background(Color(0xBD080C18), shape)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color(0xFFF1F5F9),
+                                            maxLines = 1,
+                                        )
+                                        val verSize = listOf(version, sizeStr).filter(String::isNotBlank).joinToString(" · ")
+                                        if (verSize.isNotBlank()) {
                                             Text(
-                                                side,
+                                                verSize,
                                                 Modifier
                                                     .background(Color(0xBD080C18), shape)
                                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                                 fontSize = 10.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = Color(0xFFF1F5F9),
+                                                fontFamily = FontFamily.Monospace,
+                                                color = Color(0xFFE2E8F0),
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
-                                            val verSize = listOf(version, sizeStr).filter(String::isNotBlank).joinToString(" · ")
-                                            if (verSize.isNotBlank()) {
-                                                Text(
-                                                    verSize,
-                                                    Modifier
-                                                        .background(Color(0xBD080C18), shape)
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                    fontSize = 10.sp,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    color = Color(0xFFE2E8F0),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-                                        if (!builtin && error.isEmpty()) {
-                                            CompactModToggle(checked = enabled, enabled = ready) { enable(listOf(id), !enabled) }
                                         }
                                     }
 
@@ -641,22 +632,27 @@ internal fun LibraryMods(ui: LauncherUi) {
                                         color = colors.onSurface,
                                     )
                                 }
-                                if (hasUpdate) {
-                                    Text(
-                                        "↑ ${match!!.optString("version")}",
-                                        Modifier
-                                            .clip(btnShape)
-                                            .background(colors.primary)
-                                            .clickable {
-                                                val upd = match.updateTarget(id, title)
-                                                queue.enqueue("workshop.download", upd, title, "tModLoader 创意工坊")
-                                                ui.notify("${ui.t("已加入更新队列")}：$title")
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.onPrimary,
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (hasUpdate) {
+                                        Text(
+                                            "↑ ${match.optString("version")}",
+                                            Modifier
+                                                .clip(btnShape)
+                                                .background(colors.primary)
+                                                .clickable {
+                                                    val upd = match.updateTarget(id, title)
+                                                    queue.enqueue("workshop.download", upd, title, "tModLoader 创意工坊")
+                                                    ui.notify("${ui.t("已加入更新队列")}：$title")
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.onPrimary,
+                                        )
+                                    }
+                                    if (!builtin && error.isEmpty()) {
+                                        CompactModToggle(checked = enabled, enabled = ready) { enable(listOf(id), !enabled) }
+                                    }
                                 }
                             }
                         }
