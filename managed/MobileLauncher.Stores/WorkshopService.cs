@@ -128,48 +128,119 @@ internal static class WorkshopService
             item.kvtags.Any(tag => tag.key == "name" && tag.value == name) ? item : null;
     }
 
+    private static async Task<(PublishedFileDetails? Item, bool SafeForUpdate)> FindModForCheckAsync(
+        SteamClient client, string name, CancellationToken ct)
+    {
+        if (name.Length is < 1 or > 128) throw new ArgumentException("无效的模组名称");
+        var service = client.GetHandler<SteamUnifiedMessages>()!.CreateService<PublishedFile>();
+        var request = new CPublishedFile_QueryFiles_Request {
+            appid = 1281930, creator_appid = 1281930, page = 1, numperpage = 10,
+            query_type = 12, // RankedByTotalUniqueSubscriptions so the official mod is first
+            filetype = 0, return_details = true, return_kv_tags = true, return_metadata = true,
+            return_previews = true, return_vote_data = true
+        };
+        request.required_kv_tags.Add(new() { key = "name", value = name });
+        var response = await service.QueryFiles(request).ToTask().WaitAsync(ct);
+        if (response.Result != EResult.OK) throw new IOException($"Steam 工坊查询失败：{response.Result}");
+        var candidates = response.Body.publishedfiledetails
+            .Where(item => item.consumer_appid == 1281930 && item.publishedfileid != 0 && !item.banned)
+            .Where(item => item.kvtags.Count == 0 ||
+                item.kvtags.Any(tag => tag.key.Equals("name", StringComparison.OrdinalIgnoreCase) &&
+                    tag.value.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(item => item.subscriptions)
+            .ToList();
+        if (candidates.Count == 0) return (null, false);
+        var top = candidates[0];
+        if (top.kvtags.Count == 0)
+        {
+            top = await GetDetailsAsync(client, 1281930, top.publishedfileid, ct);
+            if (top.consumer_appid != 1281930 || top.banned ||
+                !top.kvtags.Any(tag => tag.key.Equals("name", StringComparison.OrdinalIgnoreCase) &&
+                    tag.value.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                return (null, false);
+        }
+        // Only allow automatic update prompts when unambiguous (single match, or dominant official listing).
+        var safeForUpdate = response.Body.total == 1 ||
+            candidates.Count == 1 ||
+            (candidates.Count >= 2 && top.subscriptions >= 100 && top.subscriptions >= candidates[1].subscriptions * 10);
+        return (top, safeForUpdate);
+    }
+
     internal static async Task<JsonObject> CheckModsAsync(SteamClient client, JsonArray mods, CancellationToken ct)
     {
         if (mods.Count is < 1 or > 8) throw new ArgumentException("每批可检查 1–8 个模组");
         var results = new JsonObject();
-        foreach (var mod in mods)
+        var entries = mods.Select(m => m!.AsObject()).ToList();
+        foreach (var mod in entries)
+            results[mod["id"]!.GetValue<string>()] = null;
+
+        using var gate = new SemaphoreSlim(4, 4);
+        var tasks = entries.Select(async mod =>
         {
-            var name = mod!["id"]!.GetValue<string>();
-            results[name] = null;
-            var item = await FindModAsync(client, name, ct);
-            if (item == null) continue;
-            string? Tag(string key) => item.kvtags.FirstOrDefault(tag => tag.key == key)?.value;
-            var summary = Tag("versionsummary");
-            const string marker = "[quote=GithubActions(Don't Modify)]Version Summary:";
-            var description = item.file_description ?? "";
-            var start = description.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-            if (start >= 0) {
-                start += marker.Length;
-                var end = description.IndexOf("[/quote]", start, StringComparison.OrdinalIgnoreCase);
-                if (end > start) summary += ";" + description[start..end].Trim();
-            }
-            var latest = CompatibleModVersion(summary, Tag("modloaderversion"), Tag("version"), mod["loader"]?.GetValue<string>());
-            if (latest == null || !Version.TryParse(mod["version"]?.GetValue<string>(), out var installed)) continue;
-            var bannerUrl = item.previews?.FirstOrDefault(p => p.preview_type == 0 && !string.IsNullOrWhiteSpace(p.url) &&
-                    !string.Equals(p.url, item.preview_url, StringComparison.OrdinalIgnoreCase))?.url
-                ?? item.preview_url ?? "";
-            var previewCount = (string.IsNullOrWhiteSpace(item.preview_url) ? 0 : 1) +
-                (item.previews?.Count(p => p.preview_type == 0 && !string.IsNullOrWhiteSpace(p.url) &&
-                    !string.Equals(p.url, item.preview_url, StringComparison.OrdinalIgnoreCase)) ?? 0);
-            results[name] = new JsonObject
+            var name = mod["id"]!.GetValue<string>();
+            await gate.WaitAsync(ct);
+            try
             {
-                ["id"] = item.publishedfileid.ToString(),
-                ["version"] = latest.ToString(),
-                ["update"] = latest > installed,
-                ["previewUrl"] = item.preview_url ?? "",
-                ["bannerUrl"] = bannerUrl,
-                ["previewCount"] = previewCount,
-                ["commentCount"] = item.num_comments_public,
-                ["subscriptions"] = item.subscriptions,
-                ["votesUp"] = item.vote_data?.votes_up ?? 0,
-                ["modSide"] = Tag("modside") ?? "",
-            };
-        }
+                var (item, safeForUpdate) = await FindModForCheckAsync(client, name, ct);
+                if (item == null) return (name, (JsonObject?)null);
+
+                string? Tag(string key) => item.kvtags.FirstOrDefault(tag => tag.key.Equals(key, StringComparison.OrdinalIgnoreCase))?.value;
+                var summary = Tag("versionsummary");
+                const string marker = "[quote=GithubActions(Don't Modify)]Version Summary:";
+                var description = item.file_description ?? "";
+                var start = description.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (start >= 0) {
+                    start += marker.Length;
+                    var end = description.IndexOf("[/quote]", start, StringComparison.OrdinalIgnoreCase);
+                    if (end > start) summary += ";" + description[start..end].Trim();
+                }
+                var latest = CompatibleModVersion(summary, Tag("modloaderversion"), Tag("version"), mod["loader"]?.GetValue<string>());
+                var hasInstalled = Version.TryParse(mod["version"]?.GetValue<string>(), out var installed);
+                var canUpdate = safeForUpdate && latest != null && hasInstalled && latest > installed;
+
+                var extraPreviewUrl = item.previews?.FirstOrDefault(p => p.preview_type == 0 && !string.IsNullOrWhiteSpace(p.url) &&
+                        !string.Equals(p.url, item.preview_url, StringComparison.OrdinalIgnoreCase))?.url;
+                if (string.IsNullOrWhiteSpace(extraPreviewUrl) && !string.IsNullOrWhiteSpace(description))
+                {
+                    foreach (Match m in BbCodeImgRegex.Matches(description))
+                    {
+                        var imgUrl = m.Groups[1].Value.Trim();
+                        if (imgUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(imgUrl, item.preview_url, StringComparison.OrdinalIgnoreCase))
+                        {
+                            extraPreviewUrl = imgUrl;
+                            break;
+                        }
+                    }
+                }
+                var bannerUrl = extraPreviewUrl ?? item.preview_url ?? "";
+                var previewCount = (string.IsNullOrWhiteSpace(item.preview_url) ? 0 : 1) +
+                    (item.previews?.Count(p => p.preview_type == 0 && !string.IsNullOrWhiteSpace(p.url) &&
+                        !string.Equals(p.url, item.preview_url, StringComparison.OrdinalIgnoreCase)) ?? 0);
+                if (previewCount <= 1 && !string.IsNullOrWhiteSpace(extraPreviewUrl)) previewCount = 2;
+
+                var payload = new JsonObject
+                {
+                    ["id"] = item.publishedfileid.ToString(),
+                    ["version"] = latest?.ToString() ?? Tag("version") ?? "",
+                    ["update"] = canUpdate,
+                    ["previewUrl"] = item.preview_url ?? "",
+                    ["bannerUrl"] = bannerUrl,
+                    ["previewCount"] = previewCount,
+                    ["commentCount"] = item.num_comments_public,
+                    ["subscriptions"] = item.subscriptions,
+                    ["votesUp"] = item.vote_data?.votes_up ?? 0,
+                    ["modSide"] = Tag("modside") ?? "",
+                };
+                return (name, payload);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { return (name, (JsonObject?)null); }
+            finally { gate.Release(); }
+        }).ToArray();
+
+        foreach (var (name, payload) in await Task.WhenAll(tasks))
+            results[name] = payload;
         return results;
     }
 

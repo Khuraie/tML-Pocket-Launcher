@@ -129,11 +129,11 @@ private fun groupIntoSections(fields: List<ConfigFieldModel>, filterQuery: Strin
             curHeader = f.header
         }
         val matches = q.isEmpty() ||
-            f.label.lowercase().contains(q) ||
+            stripTerrariaAndBbCode(f.label).lowercase().contains(q) ||
             f.key.lowercase().contains(q) ||
-            f.tooltip.lowercase().contains(q) ||
-            curHeader.lowercase().contains(q) ||
-            f.nestedFields.any { it.label.lowercase().contains(q) || it.key.lowercase().contains(q) }
+            stripTerrariaAndBbCode(f.tooltip).lowercase().contains(q) ||
+            stripTerrariaAndBbCode(curHeader).lowercase().contains(q) ||
+            f.nestedFields.any { stripTerrariaAndBbCode(it.label).lowercase().contains(q) || it.key.lowercase().contains(q) }
         if (matches) curList += f
     }
     if (curList.isNotEmpty()) result += ConfigSection(curHeader, curList)
@@ -307,7 +307,7 @@ internal fun ModConfigEditorTab(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    tab.displayName,
+                                    stripTerrariaAndBbCode(tab.displayName).ifBlank { tab.className },
                                     fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (active) colors.primary else colors.onSurface,
@@ -433,6 +433,10 @@ internal fun ModConfigEditorTab(
                             } else {
                                 sections.forEach { section ->
                                     if (section.header.isNotBlank()) {
+                                        val dark = colors.surface.isDarkSurface()
+                                        val headerText = remember(section.header, dark, colors.primary) {
+                                            formatTerrariaRichText(section.header, darkSurface = dark, accentColor = colors.primary)
+                                        }
                                         Row(
                                             Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -440,7 +444,7 @@ internal fun ModConfigEditorTab(
                                         ) {
                                             HorizontalDivider(Modifier.width(18.dp), color = colors.primary.copy(alpha = 0.6f))
                                             Text(
-                                                section.header,
+                                                headerText,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = colors.primary,
@@ -593,11 +597,19 @@ private fun SchemaConfigFieldRow(
     val btnShape = if (LocalLauncherSkin.current == "liquid") RoundedCornerShape(999.dp) else shape
     val modified = valuesDiffer(currentValue, field.defaultValue)
 
+    val dark = colors.surface.isDarkSurface()
+    val richLabel = remember(field.label, dark, colors.primary) {
+        formatTerrariaRichText(field.label, darkSurface = dark, accentColor = colors.primary)
+    }
+    val richTooltip = remember(field.tooltip, dark, colors.primary) {
+        formatTerrariaRichText(field.tooltip, darkSurface = dark, accentColor = colors.primary)
+    }
+
     val headerLabel: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    field.label,
+                    richLabel,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.onSurface,
@@ -624,9 +636,9 @@ private fun SchemaConfigFieldRow(
                     )
                 }
             }
-            if (field.tooltip.isNotBlank()) {
+            if (richTooltip.text.isNotBlank()) {
                 Text(
-                    field.tooltip,
+                    richTooltip,
                     fontSize = 11.sp,
                     color = colors.onSurfaceVariant,
                     lineHeight = 14.sp,
@@ -786,7 +798,7 @@ private fun SchemaConfigFieldRow(
         "enum" -> {
             val currentStr = currentValue?.toString().orEmpty().ifBlank { field.enumValues.firstOrNull().orEmpty() }
             val currentIdx = field.enumValues.indexOfFirst { it.equals(currentStr, ignoreCase = true) }.coerceAtLeast(0)
-            val currentLabel = field.enumLabels.getOrElse(currentIdx) { currentStr }
+            val currentLabel = stripTerrariaAndBbCode(field.enumLabels.getOrElse(currentIdx) { currentStr }).ifBlank { currentStr }
             var menuOpen by remember { mutableStateOf(false) }
             Row(
                 Modifier
@@ -814,7 +826,7 @@ private fun SchemaConfigFieldRow(
                     )
                     LauncherSelectMenu(menuOpen, { menuOpen = false }) {
                         field.enumValues.forEachIndexed { idx, opt ->
-                            val lbl = field.enumLabels.getOrElse(idx) { opt }
+                            val lbl = stripTerrariaAndBbCode(field.enumLabels.getOrElse(idx) { opt }).ifBlank { opt }
                             DropdownMenuItem(
                                 text = { Text(lbl, fontSize = 12.sp) },
                                 onClick = {

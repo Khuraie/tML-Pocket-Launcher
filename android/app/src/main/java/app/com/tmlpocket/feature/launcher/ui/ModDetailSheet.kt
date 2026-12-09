@@ -34,10 +34,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val bbCodeStrip = Regex("""\[/?[a-zA-Z0-9*=:#/._-]+\]""")
-private fun cleanWorkshopDesc(raw: String): String =
-    bbCodeStrip.replace(raw, "").replace(Regex("\n{3,}"), "\n\n").trim()
-
 internal fun formatCompactCount(n: Long): String = when {
     n >= 1_000_000L -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
     n >= 1_000L -> String.format(Locale.US, "%.1fk", n / 1_000.0).replace(".0k", "k")
@@ -137,7 +133,7 @@ internal fun ModDetailSheet(
                     other.optJSONArray("dependencies").objects().any {
                         !it.optBoolean("optional") && it.optString("name").equals(localId, ignoreCase = true)
                     })
-        }.map { it.optString("title").ifBlank { it.optString("id") } }
+        }.map { stripTerrariaAndBbCode(it.optString("title")).ifBlank { it.optString("id") } }
     }
 
     LaunchedEffect(workshopId) {
@@ -210,9 +206,14 @@ internal fun ModDetailSheet(
         }
     }
 
-    val title = detail?.optString("title")?.takeIf { it.isNotBlank() }
-        ?: localMod?.optString("title")?.replace(Regex("""\[c/[0-9a-fA-F]{6}:([^\]]*)]""")) { it.groupValues[1] }?.takeIf { it.isNotBlank() }
+    val darkSurface = colors.surface.isDarkSurface()
+    val rawTitle = detail?.optString("title")?.takeIf { it.isNotBlank() }
+        ?: localMod?.optString("title")?.takeIf { it.isNotBlank() }
         ?: localId.ifBlank { workshopId }
+    val title = stripTerrariaAndBbCode(rawTitle).ifBlank { localId.ifBlank { workshopId } }
+    val richTitle = remember(rawTitle, darkSurface, colors.primary) {
+        formatTerrariaRichText(rawTitle, darkSurface = darkSurface, accentColor = colors.primary)
+    }
     val author = localMod?.optString("author")?.takeIf { it.isNotBlank() }
         ?: detail?.optString("author")?.takeIf { it.isNotBlank() }
         ?: detail?.optString("creator")?.takeIf { it.isNotBlank() && it != "0" }
@@ -223,11 +224,14 @@ internal fun ModDetailSheet(
         .filter(String::isNotBlank)
         .joinToString(" · ")
 
-    val previews = remember(detail) {
+    val previews = remember(detail, target.updateMatch) {
         val arr = detail?.optJSONArray("previews").objects()
         if (arr.isNotEmpty()) arr
         else {
-            val fallbackUrl = detail?.optString("previewUrl").orEmpty()
+            val fallbackUrl = detail?.optString("bannerUrl")?.takeIf { it.isNotBlank() }
+                ?: detail?.optString("previewUrl")?.takeIf { it.isNotBlank() }
+                ?: target.updateMatch?.optString("bannerUrl")?.takeIf { it.isNotBlank() }
+                ?: target.updateMatch?.optString("previewUrl").orEmpty()
             if (fallbackUrl.isNotBlank()) listOf(JSONObject().put("type", "image").put("url", fallbackUrl).put("filename", title))
             else emptyList()
         }
@@ -283,7 +287,7 @@ internal fun ModDetailSheet(
                                 }
                             }
                             Column(Modifier.weight(1f)) {
-                                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(richTitle, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -353,12 +357,24 @@ internal fun ModDetailSheet(
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = colors.primary,
                                             )
-                                            Text(
-                                                cleanWorkshopDesc(ch.optString("description")).ifBlank { ui.t("无文字说明") },
-                                                fontSize = 12.sp,
-                                                color = colors.onSurface,
-                                                lineHeight = 18.sp,
-                                            )
+                                            val formattedChange = remember(ch.optString("description"), darkSurface, colors.primary) {
+                                                formatTerrariaRichText(ch.optString("description"), darkSurface = darkSurface, accentColor = colors.primary)
+                                            }
+                                            if (formattedChange.text.isNotBlank()) {
+                                                Text(
+                                                    formattedChange,
+                                                    fontSize = 12.sp,
+                                                    color = colors.onSurface,
+                                                    lineHeight = 18.sp,
+                                                )
+                                            } else {
+                                                Text(
+                                                    ui.t("无文字说明"),
+                                                    fontSize = 12.sp,
+                                                    color = colors.onSurfaceVariant,
+                                                    lineHeight = 18.sp,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -435,7 +451,10 @@ internal fun ModDetailSheet(
                                                         }
                                                         Text(cm.optString("timestamp"), fontSize = 10.sp, color = colors.onSurfaceVariant)
                                                     }
-                                                    Text(cm.optString("text"), fontSize = 12.sp, lineHeight = 17.sp)
+                                                    val formattedComment = remember(cm.optString("text"), darkSurface, colors.primary) {
+                                                        formatTerrariaRichText(cm.optString("text"), darkSurface = darkSurface, accentColor = colors.primary)
+                                                    }
+                                                    Text(formattedComment, fontSize = 12.sp, lineHeight = 17.sp)
                                                 }
                                             }
                                         }
@@ -683,17 +702,28 @@ internal fun ModDetailSheet(
                                         Text(detailError, fontSize = 12.sp, color = colors.error)
                                     }
 
-                                    val desc = cleanWorkshopDesc(
-                                        detail?.optString("fullDescription")?.takeIf { it.isNotBlank() }
-                                            ?: detail?.optString("description")?.takeIf { it.isNotBlank() }
-                                            ?: localMod?.optString("description").orEmpty(),
-                                    )
-                                    Text(
-                                        desc.take(3500).ifBlank { ui.t("暂无模组简介。") },
-                                        fontSize = 12.sp,
-                                        color = colors.onSurfaceVariant,
-                                        lineHeight = 18.sp,
-                                    )
+                                    val rawDesc = detail?.optString("fullDescription")?.takeIf { it.isNotBlank() }
+                                        ?: detail?.optString("description")?.takeIf { it.isNotBlank() }
+                                        ?: localMod?.optString("description").orEmpty()
+                                    val formattedDesc = remember(rawDesc, darkSurface, colors.primary) {
+                                        val parsed = formatTerrariaRichText(rawDesc, darkSurface = darkSurface, accentColor = colors.primary)
+                                        if (parsed.length > 4000) parsed.subSequence(0, 4000) else parsed
+                                    }
+                                    if (formattedDesc.text.isNotBlank()) {
+                                        Text(
+                                            formattedDesc,
+                                            fontSize = 12.sp,
+                                            color = colors.onSurfaceVariant,
+                                            lineHeight = 18.sp,
+                                        )
+                                    } else {
+                                        Text(
+                                            ui.t("暂无模组简介。"),
+                                            fontSize = 12.sp,
+                                            color = colors.onSurfaceVariant,
+                                            lineHeight = 18.sp,
+                                        )
+                                    }
                                 }
                             }
 
@@ -761,8 +791,9 @@ internal fun ModDetailSheet(
                                             HorizontalDivider(color = colors.outline)
                                             Text(ui.t("依赖模组"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                             localDeps.forEach { dep ->
+                                                val depTitle = stripTerrariaAndBbCode(dep.optString("title", dep.optString("name"))).ifBlank { dep.optString("name") }
                                                 Text(
-                                                    "• ${dep.optString("title", dep.optString("name"))} (${dep.optString("status")})",
+                                                    "• $depTitle (${dep.optString("status")})",
                                                     fontSize = 11.sp,
                                                     color = colors.onSurfaceVariant,
                                                 )

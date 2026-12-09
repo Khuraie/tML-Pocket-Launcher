@@ -150,7 +150,7 @@ internal fun SteamCloudImportSheet(
                         ) {
                             subscribedMods.forEach { mod ->
                                 val id = mod.optString("id")
-                                val title = mod.optString("title").ifBlank { id }
+                                val title = stripTerrariaAndBbCode(mod.optString("title")).ifBlank { id }
                                 val checked = selectedModIds.containsKey(id)
                                 Row(
                                     Modifier
@@ -262,7 +262,7 @@ internal fun SteamCloudImportSheet(
                             val chosen = selectedModIds.values.toList()
                             chosen.forEach { mod ->
                                 val id = mod.optString("id")
-                                val title = mod.optString("title").ifBlank { id }
+                                val title = stripTerrariaAndBbCode(mod.optString("title")).ifBlank { id }
                                 queue.enqueue(
                                     "workshop.download",
                                     params("appId" to 1281930, "id" to id, "title" to title),

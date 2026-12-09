@@ -21,7 +21,6 @@ namespace MobileLauncher.Stores;
 internal static class TmodConfigInspector
 {
     private const int MaxEntryBytes = 48 * 1024 * 1024;
-    private static readonly Regex TerrariaColorTag = new(@"\[c/[0-9a-fA-F]{6}:([^\]]*)\]", RegexOptions.Compiled);
     private static readonly Regex HjsonKeyValue = new(@"^\s*""?([A-Za-z0-9_.$@-]+)""?\s*:\s*(.*)$", RegexOptions.Compiled);
     private static readonly Regex BackingFieldRegex = new(@"^<(.+)>k__BackingField$", RegexOptions.Compiled);
 
@@ -1392,9 +1391,10 @@ internal static class TmodConfigInspector
     private static string CleanDisplay(string text)
     {
         if (string.IsNullOrEmpty(text)) return "";
-        var stripped = TerrariaColorTag.Replace(text, "$1");
-        stripped = Regex.Replace(stripped, @"\[i(?:/[^\]]+)?\:[^\]]+\]", "").Trim();
-        return stripped;
+        // Remove item/glyph tags first so nested [c/RRGGBB:text [i:123]] stays clean; preserve [c/RRGGBB:...] for rich UI color rendering.
+        var cleaned = Regex.Replace(text, @"\[(?:i|g)(?:/[^\]]+)?\:[^\]]+\]", "", RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\[(?:n|a):([^\]]*)\]", "$1", RegexOptions.IgnoreCase);
+        return Regex.Replace(cleaned, @"[ \t]{2,}", " ").Trim();
     }
 
     private static string Humanize(string key)

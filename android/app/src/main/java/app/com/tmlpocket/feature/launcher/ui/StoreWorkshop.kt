@@ -480,7 +480,9 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
             ) {
                 items(results, key = { it.optString("id") }) { item ->
                     val id = item.optString("id")
-                    val name = item.optString("title").ifBlank { id }
+                    val rawName = item.optString("title").ifBlank { id }
+                    val name = stripTerrariaAndBbCode(rawName).ifBlank { id }
+                    val richName = remember(rawName) { formatTerrariaRichText(rawName, darkSurface = true, accentColor = colors.primary) }
                     val tags = item.optJSONArray("tags").storeStrings()
                     val internalName = item.tag("name")
                     val author = item.optString("author").ifBlank { item.tag("author") }
@@ -586,7 +588,7 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
                                     }
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            name,
+                                            richName,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = androidx.compose.ui.graphics.Color.White,
