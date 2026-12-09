@@ -289,4 +289,5 @@ dependencies {
     implementation(libs.xz)
     val discordSdk = file("libs/discord_partner_sdk.aar")
     if (discordSdk.isFile) implementation(files(discordSdk))
+    testImplementation("junit:junit:4.13.2")
 }

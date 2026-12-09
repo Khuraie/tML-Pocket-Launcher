@@ -19,7 +19,7 @@ internal class ImportedVulkanDrivers(context: Context) {
     companion object {
         const val MAX_BYTES = 256L * 1024 * 1024
         private val idPattern = Regex("custom-[0-9a-f]{64}")
-        private val libraryPattern = Regex("[A-Za-z0-9_][A-Za-z0-9_.+-]{0,159}\\.so(?:\\.[0-9]+)*")
+        internal val libraryPattern = Regex("[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,159}\\.so(?:\\.[0-9]+)*")
     }
 
     fun find(id: String): Driver? {
@@ -108,6 +108,7 @@ internal class ImportedVulkanDrivers(context: Context) {
             require(libraryPattern.matches(library) && File(stage, library).isFile) { "找不到驱动清单指定的入口库" }
             if (cancelled()) throw InterruptedIOException("已取消")
             val installed = File(root, id)
+            if (installed.exists() && find(id) == null) installed.deleteRecursively()
             check(stage.renameTo(installed) || find(id) != null) { "无法保存驱动包" }
             return checkNotNull(find(id))
         } finally {
