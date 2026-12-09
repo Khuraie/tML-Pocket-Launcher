@@ -11,14 +11,25 @@ internal object SteamWorkshopPreview {
         "steamuserimages-a.akamaihd.net",
         "steamusercontent-a.akamaihd.net",
         "images.steamusercontent.com",
+        "steamcdn-a.akamaihd.net",
+        "avatars.fastly.steamstatic.com",
+        "avatars.akamai.steamstatic.com",
+        "avatars.steamstatic.com",
+        "shared.fastly.steamstatic.com",
+        "shared.akamai.steamstatic.com",
+        "img.youtube.com",
+        "i.ytimg.com",
+        "i.imgur.com",
+        "raw.githubusercontent.com",
     )
     private val imageTypes = setOf("image/gif", "image/jpeg", "image/png", "image/webp")
     private const val MAX_BYTES = 4 * 1024 * 1024
 
     internal fun isAllowed(address: String): Boolean = runCatching {
         val uri = URI(address)
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return@runCatching false
         uri.scheme.equals("https", true) &&
-            uri.host?.lowercase(Locale.ROOT) in hosts &&
+            (host in hosts || host.endsWith(".steamusercontent.com") || host.endsWith(".steamstatic.com")) &&
             uri.userInfo == null &&
             (uri.port == -1 || uri.port == 443)
     }.getOrDefault(false)

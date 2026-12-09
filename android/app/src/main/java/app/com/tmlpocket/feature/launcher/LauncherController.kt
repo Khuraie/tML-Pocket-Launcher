@@ -238,6 +238,7 @@ internal class LauncherController(private val context: Context) {
         val memInfo = readMemoryInfo()
         return result
             .put("runtime", runtime)
+            .put("gameRunning", gameRunning())
             .put("ready", data.optBoolean("ready") && runtime)
             .put("effectiveRuntime", effectiveRuntime.major)
             .put("releaseSource", client.source.label)
@@ -324,7 +325,17 @@ internal class LauncherController(private val context: Context) {
     }
 
     fun request(name: String, params: JSONObject, reply: (Result<Any>) -> Unit) {
-        if (name in setOf("releases", "workshop.query", "workshop.details", "store.gog.installers")) {
+        if (name in setOf(
+                "releases",
+                "workshop.query",
+                "workshop.details",
+                "workshop.changeHistory",
+                "workshop.comments.get",
+                "workshop.comments.post",
+                "workshop.vote",
+                "steam.cloud.list",
+                "store.gog.installers",
+            )) {
             if (!closed) workshopReadWorker.execute {
                 val result = runCatching {
                     if (name == "releases") readReleaseCatalog(params, client, releases) { closed }
@@ -334,7 +345,7 @@ internal class LauncherController(private val context: Context) {
             }
             return
         }
-        if (name in setOf("files.roots", "files.list", "files.image", "files.export", "mods.icons", "textures.list", "import", "controls.read", "controls.packs.list", "controls.packs.preview")) {
+        if (name in setOf("files.roots", "files.list", "files.image", "files.export", "mods.icons", "mods.configs.list", "mods.configs.read", "textures.list", "import", "controls.read", "controls.packs.list", "controls.packs.preview")) {
             if (!closed)
                 filesWorker.execute {
                     if (name == "import") {
@@ -368,6 +379,14 @@ internal class LauncherController(private val context: Context) {
                                         app.com.tmlpocket.feature.mods.DownloadedTextures(gameStorage.userData()).list()
                                     }
                                     "mods.icons" -> mods.icons(params.getJSONArray("ids").strings())
+                                    "mods.configs.list" -> app.com.tmlpocket.feature.mods.ModConfigRepository.list(
+                                        gameStorage.userData(),
+                                        params.optString("modId").takeIf { it.isNotBlank() },
+                                    )
+                                    "mods.configs.read" -> app.com.tmlpocket.feature.mods.ModConfigRepository.read(
+                                        gameStorage.userData(),
+                                        params.getString("file"),
+                                    )
                                     "controls.read" -> mobileControls.read()
                                     "controls.packs.preview" -> controlPacks.preview(params.getString("id"), mobileControls)
                                     "controls.packs.list" -> controlPacks.list(mobileControls)
@@ -736,6 +755,25 @@ internal class LauncherController(private val context: Context) {
                 "mods.delete" -> {
                     mods.delete(params.getString("id"))
                     true
+                }
+                "mods.configs.save" -> {
+                    check(!gameRunning()) { "游戏正在运行，请先关闭游戏再保存模组配置" }
+                    app.com.tmlpocket.feature.mods.ModConfigRepository.save(
+                        gameStorage.userData(),
+                        params.getString("file"),
+                        params.getString("content"),
+                    )
+                }
+                "mods.configs.reset" -> {
+                    check(!gameRunning()) { "游戏正在运行，请先关闭游戏再重置模组配置" }
+                    app.com.tmlpocket.feature.mods.ModConfigRepository.reset(
+                        gameStorage.userData(),
+                        params.getString("file"),
+                    )
+                }
+                "steam.cloud.import" -> {
+                    check(!gameRunning()) { "游戏正在运行，请先关闭游戏再导入 Steam 云存档" }
+                    importSteamCloudFiles(params.getJSONArray("files"), cancelled)
                 }
                 "packs.save" -> {
                     val name = params.getString("name")
@@ -1517,6 +1555,73 @@ internal class LauncherController(private val context: Context) {
                 .put("backend", option.backend.id))
         }
         return result
+    }
+
+    private fun importSteamCloudFiles(files: JSONArray, cancelled: () -> Boolean): JSONObject {
+        val userData = gameStorage.userData()
+        val stagingRoot = File(context.cacheDir, "steam-cloud-import").apply { mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        val backupRoot = File(userData, "CloudBackups/$stamp")
+        var imported = 0
+        var backedUp = 0
+        val errors = JSONArray()
+        for (i in 0 until files.length()) {
+            if (cancelled()) throw java.io.InterruptedIOException("已取消")
+            val entry = files.optJSONObject(i) ?: continue
+            val appId = entry.optInt("appId")
+            val filename = entry.optString("filename")
+            val kind = entry.optString("kind")
+            val leaf = File(filename.replace('\\', '/')).name
+            val lower = leaf.lowercase(java.util.Locale.ROOT)
+            val validExt = lower.endsWith(".wld") || lower.endsWith(".twld") || lower.endsWith(".plr") || lower.endsWith(".tplr")
+            if (leaf.isBlank() || leaf == "." || leaf == ".." || !validExt) {
+                errors.put("跳过无效文件名：$filename")
+                continue
+            }
+            val subDir = if (kind == "world" || lower.endsWith(".wld") || lower.endsWith(".twld")) "Worlds" else "Players"
+            val staged = File(stagingRoot, "${System.nanoTime()}-$leaf")
+            try {
+                progress("正在导入云存档 (${i + 1}/${files.length()})：$leaf", ((i * 100) / files.length().coerceAtLeast(1)))
+                stores.request(
+                    "steam.cloud.download",
+                    JSONObject()
+                        .put("appId", appId)
+                        .put("filename", filename)
+                        .put("destination", staged.absolutePath),
+                    cancelled,
+                )
+                val destDir = File(userData, subDir).apply { mkdirs() }
+                val dest = File(destDir, leaf)
+                if (dest.isFile) {
+                    val backupDir = File(backupRoot, subDir).apply { mkdirs() }
+                    dest.copyTo(File(backupDir, leaf), overwrite = true)
+                    backedUp++
+                }
+                val tmpDest = File(destDir, ".cloud-${System.nanoTime()}-$leaf.tmp")
+                try {
+                    staged.copyTo(tmpDest, overwrite = true)
+                    if (!tmpDest.renameTo(dest)) {
+                        java.nio.file.Files.move(
+                            tmpDest.toPath(),
+                            dest.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        )
+                    }
+                } finally {
+                    if (tmpDest.exists()) tmpDest.delete()
+                }
+                imported++
+            } catch (err: Throwable) {
+                errors.put("$leaf: ${err.message ?: "导入失败"}")
+            } finally {
+                if (staged.exists()) staged.delete()
+            }
+        }
+        return JSONObject()
+            .put("imported", imported)
+            .put("backedUp", backedUp)
+            .put("backupDir", if (backedUp > 0) backupRoot.absolutePath else "")
+            .put("errors", errors)
     }
 
     private fun gameRunning(): Boolean =

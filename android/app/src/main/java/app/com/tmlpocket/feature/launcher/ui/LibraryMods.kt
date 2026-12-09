@@ -3,19 +3,35 @@ package app.com.tmlpocket.feature.launcher.ui
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.com.tmlpocket.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -53,7 +69,8 @@ internal fun LibraryThumbnail(data: String, placeholder: @Composable () -> Unit 
         Image(
             it,
             null,
-            Modifier.size(52.dp).then(if (liquid) Modifier.clip(GlassSquircleShape(14.dp)) else Modifier),
+            Modifier.size(44.dp).then(if (liquid) Modifier.clip(GlassSquircleShape(12.dp)) else Modifier),
+            contentScale = ContentScale.Crop,
         )
     }
 }
@@ -91,9 +108,12 @@ internal fun LibraryMods(ui: LauncherUi) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
     var sort by rememberSaveable { mutableStateOf("name") }
+    var viewMode by rememberSaveable { mutableStateOf("cards") } // "cards" | "compact"
     var required by remember { mutableStateOf<JSONObject?>(null) }
     var pendingBulkEnabled by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var detailTarget by remember { mutableStateOf<ModDetailTarget?>(null) }
     val scope = rememberCoroutineScope()
+
     LaunchedEffect(instance, candidateKey, refresh) {
         if (candidates.isEmpty()) return@LaunchedEffect
         try {
@@ -125,11 +145,18 @@ internal fun LibraryMods(ui: LauncherUi) {
             required = (result as? JSONObject)?.optJSONObject("missingDependencies")
         } }
     }
-    val sorted by produceState<List<JSONObject>>(emptyList(), mods, Triple(query, filter, sort)) {
+    val sorted by produceState<List<JSONObject>>(emptyList(), mods, matches, Triple(query, filter, sort)) {
         value = withContext(Dispatchers.Default) {
             mods.filter { mod ->
-                val text = listOf(mod.modTitle(), mod.optString("author"), mod.optString("id")).joinToString(" ")
-                (filter == "all" || mod.optBoolean("enabled") == (filter == "on")) && text.contains(query.trim(), true)
+                val id = mod.optString("id")
+                val text = listOf(mod.modTitle(), mod.optString("author"), id).joinToString(" ")
+                val matchesFilter = when (filter) {
+                    "on" -> mod.optBoolean("enabled")
+                    "off" -> !mod.optBoolean("enabled")
+                    "updates" -> matches[id]?.optBoolean("update") == true
+                    else -> true
+                }
+                matchesFilter && text.contains(query.trim(), true)
             }.sortedWith(compareByDescending<JSONObject> {
                 when (sort) {
                     "size" -> it.optLong("size")
@@ -140,61 +167,316 @@ internal fun LibraryMods(ui: LauncherUi) {
             }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.modTitle() })
         }
     }
+
     val topInset = LocalLiquidTopInset.current
-    LazyVerticalGrid(GridCells.Adaptive(320.dp), modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = topInset + 4.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                LibraryModToolbar(ui, query, { query = it }, filter, { filter = it }, sort, { sort = it },
-                    updateLabel = when {
-                        checking -> "正在检查"
-                        pendingUpdates.isNotEmpty() -> "一键更新"
-                        updates.isNotEmpty() -> "更新中"
-                        else -> "检查更新"
-                    },
-                    canUpdate = !checking && candidates.isNotEmpty() && (updates.isEmpty() || pendingUpdates.isNotEmpty()),
-                    update = { if (pendingUpdates.isNotEmpty()) confirmUpdates = true else if (updates.isEmpty()) refresh++ },
-                    canManage = ready && manageable.isNotEmpty(), manage = { pendingBulkEnabled = it })
-                if (sorted.isEmpty() && (mods.isEmpty() || filter != "all" || query.isNotBlank())) LibraryEmptyMods(ui, mods.isNotEmpty()) { query = ""; filter = "all" }
-            }
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.small
+    val skin = LocalLauncherSkin.current
+    val btnShape = if (skin == "liquid") RoundedCornerShape(999.dp) else shape
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = when {
+            maxWidth < 520.dp -> 1
+            viewMode == "compact" -> 2
+            maxWidth >= 900.dp -> 3
+            else -> 2
         }
-        itemsIndexed(sorted, key = { index, mod -> mod.getString("id") + ":" + index }) { _, mod ->
-            val id = mod.getString("id")
-            val title = mod.modTitle()
-            val error = mod.libraryString("error")
-            val builtin = mod.optBoolean("builtin")
-            val match = matches[id]
-            val detail = listOf(mod.libraryString("version"), mod.libraryString("author").ifEmpty { id },
-                librarySize(mod.optLong("size")), if (builtin) ui.t("内置触控") else "").filter(String::isNotBlank).joinToString(" · ")
-            LibraryCard(title, detail, icon = {
-                if (icons[id].isNullOrBlank()) Icon(androidx.compose.ui.res.painterResource(app.com.tmlpocket.R.drawable.launcher_mod),
-                    null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
-                else LibraryThumbnail(icons[id].orEmpty())
-            }) {
-                if (error.isNotBlank()) Text(ui.t(error), color = MaterialTheme.colorScheme.error)
-                if (match?.optBoolean("update") == true) {
-                    StoreWorkshopDownload(ui, match.updateTarget(id, title), title)
-                } else if (matches.containsKey(id)) Text(ui.t(if (match == null) "未找到可确认的工坊版本" else "已是最新兼容版本"))
-                LibraryActions {
-                    if (error.isEmpty()) LibraryDetails(ui, title) {
-                        if (mod.libraryString("description").isNotBlank()) Text(mod.libraryString("description"))
-                        Text(ui.t("模组依赖状态"), style = MaterialTheme.typography.titleSmall)
-                        val deps = mod.optJSONArray("dependencies").objects()
-                        if (deps.isEmpty()) Text(mod.optJSONArray("deps").libraryStrings().joinToString(", ").ifBlank { ui.t("没有声明依赖。") })
-                        deps.forEach { LibraryDependency(ui, it) }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topInset + 4.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LibraryModToolbar(
+                        ui = ui,
+                        query = query,
+                        change = { query = it },
+                        filter = filter,
+                        setFilter = { filter = it },
+                        sort = sort,
+                        setSort = { sort = it },
+                        updateLabel = when {
+                            checking -> "正在检查"
+                            pendingUpdates.isNotEmpty() -> "一键更新"
+                            updates.isNotEmpty() -> "更新中"
+                            else -> "检查更新"
+                        },
+                        canUpdate = !checking && candidates.isNotEmpty() && (updates.isEmpty() || pendingUpdates.isNotEmpty()),
+                        update = { if (pendingUpdates.isNotEmpty()) confirmUpdates = true else if (updates.isEmpty()) refresh++ },
+                        canManage = ready && manageable.isNotEmpty(),
+                        manage = { pendingBulkEnabled = it },
+                        viewMode = viewMode,
+                        onToggleViewMode = { viewMode = if (viewMode == "cards") "compact" else "cards" },
+                    )
+                    if (sorted.isEmpty() && (mods.isEmpty() || filter != "all" || query.isNotBlank())) {
+                        LibraryEmptyMods(ui, mods.isNotEmpty()) { query = ""; filter = "all" }
                     }
-                    if (!builtin) {
-                        val enabled = mod.optBoolean("enabled")
-                        LibraryToggle(ui.t(if (enabled) "已启用" else "已停用"), enabled, ready && error.isEmpty()) { enable(listOf(id), it) }
-                        LibraryConfirm(ui, "删除模组", title, ui.t("模组文件将从当前目录删除，依赖它的模组会一并停用；存档保留。"), ready) {
-                            ui.action("mods.delete", params("id" to id))
+                }
+            }
+            itemsIndexed(sorted, key = { index, mod -> mod.getString("id") + ":" + index }) { _, mod ->
+                val id = mod.getString("id")
+                val title = mod.modTitle().ifBlank { id }
+                val author = mod.libraryString("author").ifEmpty { id }
+                val version = mod.libraryString("version")
+                val error = mod.libraryString("error")
+                val builtin = mod.optBoolean("builtin")
+                val enabled = mod.optBoolean("enabled")
+                val match = matches[id]
+                val hasUpdate = match?.optBoolean("update") == true
+                val workshopId = match?.optString("id").orEmpty()
+                val iconData = icons[id].orEmpty()
+                val sizeStr = librarySize(mod.optLong("size"))
+
+                fun openSheet(tab: String) {
+                    detailTarget = ModDetailTarget(
+                        appId = 1281930,
+                        workshopId = workshopId,
+                        localMod = mod,
+                        localIconData = iconData,
+                        updateMatch = match,
+                        initialTab = tab,
+                    )
+                }
+
+                if (viewMode == "compact") {
+                    // Compact density row for 30-60+ mod lists (NO Delete button on card)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .alpha(if (enabled || builtin) 1f else 0.72f)
+                            .background(colors.surface)
+                            .border(1.dp, if (enabled) colors.primary else colors.outline, shape)
+                            .clickable { openSheet("overview") }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .width(3.dp)
+                                .height(36.dp)
+                                .background(if (enabled) colors.primary else colors.outline, shape),
+                        )
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(shape)
+                                .background(colors.surfaceVariant)
+                                .border(1.dp, if (enabled) colors.primary else colors.outline, shape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (iconData.isBlank()) Icon(painterResource(R.drawable.launcher_mod), null, Modifier.size(22.dp), tint = colors.primary)
+                            else LibraryThumbnail(iconData)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                if (hasUpdate) {
+                                    Text(
+                                        "↑ ${match!!.optString("version")}",
+                                        Modifier.background(colors.primary, shape).padding(horizontal = 5.dp, vertical = 1.dp),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.onPrimary,
+                                    )
+                                }
+                            }
+                            Text(
+                                listOf(author, version, sizeStr).filter(String::isNotBlank).joinToString(" · "),
+                                fontSize = 11.sp,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!builtin && error.isEmpty()) {
+                            Text(
+                                "⚙",
+                                Modifier
+                                    .clip(btnShape)
+                                    .background(colors.surfaceVariant.copy(alpha = 0.5f))
+                                    .border(1.dp, colors.outline, btnShape)
+                                    .clickable { openSheet("config") }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                fontSize = 12.sp,
+                            )
+                            Switch(
+                                checked = enabled,
+                                onCheckedChange = { enable(listOf(id), it) },
+                                enabled = ready,
+                            )
+                        }
+                    }
+                } else {
+                    // Rich Adaptive Manage Card (Atmospheric header + live dot + Config/Details/Update dock + NO Delete button)
+                    val cardBg = if (skin == "liquid") colors.surface.copy(alpha = 0.72f) else colors.surface
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .alpha(if (enabled || builtin) 1f else 0.78f)
+                            .background(cardBg)
+                            .border(1.dp, if (enabled) colors.primary else colors.outline, shape)
+                            .clickable { openSheet("overview") },
+                    ) {
+                        // Atmospheric Tinted Header
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            colors.primaryContainer.copy(alpha = if (enabled) 0.85f else 0.35f),
+                                            colors.surface.copy(alpha = 0.92f),
+                                        ),
+                                    ),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(Modifier.size(44.dp)) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .clip(shape)
+                                            .background(colors.background.copy(alpha = 0.5f))
+                                            .border(1.5.dp, if (enabled) colors.primary else colors.outline, shape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (iconData.isBlank()) Icon(painterResource(R.drawable.launcher_mod), null, Modifier.size(24.dp), tint = colors.primary)
+                                        else LibraryThumbnail(iconData)
+                                    }
+                                    // Live enabled status dot
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(if (enabled || builtin) Color(0xFF4ADE80) else Color(0xFF64748B))
+                                            .border(1.5.dp, colors.background, CircleShape),
+                                    )
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(author, fontSize = 11.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        val side = mod.libraryString("side").ifBlank { if (builtin) ui.t("内置") else "Mod" }
+                                        Text(
+                                            side,
+                                            Modifier.background(colors.background.copy(alpha = 0.45f), shape).padding(horizontal = 5.dp, vertical = 1.dp),
+                                            fontSize = 10.sp,
+                                            color = colors.onSurface,
+                                        )
+                                        Text(
+                                            listOf(version, sizeStr).filter(String::isNotBlank).joinToString(" · "),
+                                            Modifier.background(colors.background.copy(alpha = 0.35f), shape).padding(horizontal = 5.dp, vertical = 1.dp),
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (!builtin && error.isEmpty()) {
+                                    Switch(
+                                        checked = enabled,
+                                        onCheckedChange = { enable(listOf(id), it) },
+                                        enabled = ready,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (error.isNotBlank()) {
+                            Text(
+                                ui.t(error),
+                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                fontSize = 11.sp,
+                                color = colors.error,
+                            )
+                        }
+
+                        HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
+
+                        // Bottom Quick Dock: Config · Details/Comments · Inline Update (NO Delete button!)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (!builtin && error.isEmpty()) {
+                                    Text(
+                                        "⚙ ${ui.t("配置")}",
+                                        Modifier
+                                            .clip(btnShape)
+                                            .background(colors.surfaceVariant.copy(alpha = 0.45f))
+                                            .border(1.dp, colors.outline, btnShape)
+                                            .clickable { openSheet("config") }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                                Text(
+                                    if (workshopId.isNotBlank()) "${ui.t("详情")} · 💬" else ui.t("详情"),
+                                    Modifier
+                                        .clip(btnShape)
+                                        .background(colors.surfaceVariant.copy(alpha = 0.45f))
+                                        .border(1.dp, colors.outline, btnShape)
+                                        .clickable { openSheet("overview") }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            if (hasUpdate) {
+                                Text(
+                                    "↑ ${match!!.optString("version")}",
+                                    Modifier
+                                        .clip(btnShape)
+                                        .background(colors.primary)
+                                        .clickable {
+                                            val upd = match.updateTarget(id, title)
+                                            queue.enqueue("workshop.download", upd, title, "tModLoader 创意工坊")
+                                            ui.notify("${ui.t("已加入更新队列")}：$title")
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onPrimary,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+
+    // Shared Adaptive Mod Detail Sheet (with Overview, Comments, Change Notes, Config & safe 2-tap Delete)
+    detailTarget?.let { activeTarget ->
+        val freshLocal = mods.find { it.optString("id") == activeTarget.localMod?.optString("id") } ?: activeTarget.localMod
+        ModDetailSheet(
+            ui = ui,
+            target = activeTarget.copy(localMod = freshLocal),
+            onToggleEnabled = { modId, next -> enable(listOf(modId), next) },
+            onDeleted = { detailTarget = null },
+            onClose = { detailTarget = null },
+        )
+    }
+
     if (confirmUpdates && pendingUpdates.isNotEmpty()) {
         LauncherAlertDialog(onDismissRequest = { confirmUpdates = false },
             title = { Text(ui.t("更新全部模组？")) },

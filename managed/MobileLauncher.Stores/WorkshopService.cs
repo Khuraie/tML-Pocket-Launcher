@@ -1,6 +1,8 @@
 using System.IO.Compression;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using SteamKit2;
 using SteamKit2.CDN;
 using SteamKit2.Internal;
@@ -179,11 +181,12 @@ internal static class WorkshopService
         var request = new CPublishedFile_GetDetails_Request
         {
             appid = appId,
+            includeadditionalpreviews = true,
             includechildren = true,
             includekvtags = true,
             includemetadata = true,
             includevotes = true,
-            short_description = true
+            short_description = false
         };
         request.publishedfileids.Add(publishedFileId);
         var response = await service.GetDetails(request).ToTask().WaitAsync(ct);
@@ -471,14 +474,278 @@ internal static class WorkshopService
          uri.Host == "steamcontent.com" || uri.Host.EndsWith(".steamcontent.com", StringComparison.OrdinalIgnoreCase) ||
          uri.Host is "steamuserimages-a.akamaihd.net" or "steamusercontent-a.akamaihd.net" or "steamcontent-a.akamaihd.net" or "steamcdn-a.akamaihd.net");
 
+    private static readonly Regex BbCodeImgRegex = new(@"\[img\](https?://[^\s\[\]""'<>]+)\[/img\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CommentBlockRegex = new(@"<div[^>]*class=""commentthread_comment\b[^""]*""[^>]*>(.*?)(?=<div[^>]*class=""commentthread_comment\b|$)", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex AuthorNameRegex = new(@"class=""hoverunderline commentthread_author_link""[^>]*>\s*(?:<bdi>)?(.*?)(?:</bdi>)?\s*</a>", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex TimestampRegex = new(@"class=""commentthread_comment_timestamp""[^>]*>(.*?)</span>", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex AvatarRegex = new(@"class=""commentthread_comment_avatar"".*?<img[^>]*src=""([^""]+)""", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CommentTextRegex = new(@"class=""commentthread_comment_text""[^>]*>(.*?)</div>", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex BrTagRegex = new(@"<br\s*/?>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex HtmlTagRegex = new(@"<[^>]+>", RegexOptions.Compiled);
+
+    private static readonly HashSet<string> VersionTagSet = new(StringComparer.OrdinalIgnoreCase)
+        { "1.3", "1.4.3", "1.4.4", "1.4.4-Transitive" };
+    private static readonly HashSet<string> SideTagSet = new(StringComparer.OrdinalIgnoreCase)
+        { "Both", "Client", "Server", "NoSync" };
+    private static readonly HashSet<string> LanguageTagSet = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "English", "German", "Italian", "French", "Spanish", "Russian", "Chinese",
+        "Simplified Chinese", "Traditional Chinese", "Portuguese", "Brazilian Portuguese", "Polish", "Japanese", "Korean"
+    };
+
+    internal static async Task<JsonObject> GetChangeHistoryAsync(SteamClient client, ulong publishedFileId, uint count, CancellationToken ct)
+    {
+        if (publishedFileId == 0) throw new ArgumentOutOfRangeException(nameof(publishedFileId));
+        var unified = client.GetHandler<SteamUnifiedMessages>() ?? throw new IOException("Steam Workshop 服务不可用");
+        var service = unified.CreateService<PublishedFile>();
+        var req = new CPublishedFile_GetChangeHistory_Request
+        {
+            publishedfileid = publishedFileId,
+            total_only = false,
+            startindex = 0,
+            count = Math.Clamp(count, 1u, 30u),
+        };
+        var resp = await service.GetChangeHistory(req).ToTask().WaitAsync(ct);
+        if (resp.Result != EResult.OK) throw new IOException($"Steam 更新日志读取失败：{resp.Result}");
+
+        var changes = new JsonArray();
+        foreach (var entry in resp.Body.changes ?? [])
+        {
+            changes.Add(new JsonObject
+            {
+                ["timestamp"] = entry.timestamp,
+                ["description"] = entry.change_description ?? "",
+            });
+        }
+        return new JsonObject
+        {
+            ["id"] = publishedFileId.ToString(),
+            ["total"] = resp.Body.total,
+            ["changes"] = changes,
+        };
+    }
+
+    internal static async Task<JsonObject> VoteAsync(SteamClient client, ulong publishedFileId, bool voteUp, CancellationToken ct)
+    {
+        if (publishedFileId == 0) throw new ArgumentOutOfRangeException(nameof(publishedFileId));
+        var unified = client.GetHandler<SteamUnifiedMessages>() ?? throw new IOException("Steam Workshop 服务不可用");
+        var service = unified.CreateService<PublishedFile>();
+        var resp = await service.Vote(new CPublishedFile_Vote_Request
+        {
+            publishedfileid = publishedFileId,
+            vote_up = voteUp,
+        }).ToTask().WaitAsync(ct);
+        if (resp.Result != EResult.OK) throw new IOException($"Steam 投票失败：{resp.Result}");
+        return new JsonObject { ["ok"] = true, ["voteUp"] = voteUp };
+    }
+
+    internal static async Task<JsonObject> GetCommentsAsync(ulong creatorSteamId64, ulong publishedFileId, uint start, uint count, CancellationToken ct)
+    {
+        if (creatorSteamId64 == 0 || publishedFileId == 0)
+            throw new ArgumentException("缺少工坊作者或项目编号");
+        var safeCount = Math.Clamp(count, 1u, 30u);
+        var url = $"https://steamcommunity.com/comment/PublishedFile_Public/render/{creatorSteamId64}/{publishedFileId}/?start={start}&count={safeCount}";
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "tML-Pocket-Launcher");
+        using var resp = await http.GetAsync(url, ct);
+        resp.EnsureSuccessStatusCode();
+        var raw = await resp.Content.ReadAsStringAsync(ct);
+        var json = JsonNode.Parse(raw)?.AsObject() ?? throw new IOException("Steam 评论数据解析失败");
+        if (json["success"]?.GetValue<bool>() != true)
+            throw new IOException(json["error"]?.GetValue<string>() ?? "无法读取 Steam 评论");
+
+        var total = json["total_count"]?.GetValue<int>() ?? 0;
+        var html = json["comments_html"]?.GetValue<string>() ?? "";
+        var comments = ParseCommentsHtml(html);
+        return new JsonObject
+        {
+            ["total"] = total,
+            ["start"] = start,
+            ["count"] = safeCount,
+            ["comments"] = comments,
+        };
+    }
+
+    internal static async Task<JsonObject> PostCommentAsync(
+        SteamClient client,
+        string refreshToken,
+        ulong creatorSteamId64,
+        ulong publishedFileId,
+        string text,
+        CancellationToken ct)
+    {
+        var trimmed = text?.Trim() ?? "";
+        if (trimmed.Length is 0 or > 1000) throw new ArgumentException("评论内容需为 1–1000 个字符");
+        var steamId64 = client.SteamID?.ConvertToUInt64()
+            ?? throw new InvalidOperationException("请先登录 Steam 账户");
+        var unified = client.GetHandler<SteamUnifiedMessages>()
+            ?? throw new IOException("Steam 认证服务不可用");
+        var auth = unified.CreateService<Authentication>();
+        var tokenResp = await auth.GenerateAccessTokenForApp(new CAuthentication_AccessToken_GenerateForApp_Request
+        {
+            refresh_token = refreshToken,
+            steamid = steamId64,
+        }).ToTask().WaitAsync(ct);
+        if (tokenResp.Result != EResult.OK || string.IsNullOrWhiteSpace(tokenResp.Body.access_token))
+            throw new IOException($"无法获取 Steam 社区令牌：{tokenResp.Result}");
+
+        var sessionId = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+        var loginCookie = $"{steamId64}%7C%7C{Uri.EscapeDataString(tokenResp.Body.access_token)}";
+        var url = $"https://steamcommunity.com/comment/PublishedFile_Public/post/{creatorSteamId64}/{publishedFileId}/";
+
+        using var handler = new HttpClientHandler { UseCookies = false };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        req.Headers.TryAddWithoutValidation("Cookie", $"sessionid={sessionId}; steamLoginSecure={loginCookie}");
+        req.Headers.TryAddWithoutValidation("Referer", $"https://steamcommunity.com/sharedfiles/filedetails/?id={publishedFileId}");
+        req.Headers.TryAddWithoutValidation("Origin", "https://steamcommunity.com");
+        req.Headers.TryAddWithoutValidation("User-Agent", "tML-Pocket-Launcher");
+        req.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["comment"] = trimmed,
+            ["count"] = "15",
+            ["sessionid"] = sessionId,
+            ["feature2"] = "-1",
+        });
+
+        using var resp = await http.SendAsync(req, ct);
+        var raw = await resp.Content.ReadAsStringAsync(ct);
+        JsonObject? json = null;
+        try { json = JsonNode.Parse(raw)?.AsObject(); } catch { }
+        if (json == null)
+            throw new IOException($"Steam 评论提交失败（HTTP {(int)resp.StatusCode}）");
+        if (json["success"]?.GetValue<bool>() != true)
+        {
+            var err = json["error"]?.GetValue<string>();
+            throw new IOException(string.IsNullOrWhiteSpace(err) ? "Steam 拒绝发表评论（可能受限于账户权限或频率限制）" : err);
+        }
+        var total = json["total_count"]?.GetValue<int>() ?? 0;
+        var html = json["comments_html"]?.GetValue<string>() ?? "";
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["total"] = total,
+            ["comments"] = ParseCommentsHtml(html),
+        };
+    }
+
+    private static JsonArray ParseCommentsHtml(string html)
+    {
+        var list = new JsonArray();
+        foreach (Match block in CommentBlockRegex.Matches(html))
+        {
+            var inner = block.Groups[1].Value;
+            var authorMatch = AuthorNameRegex.Match(inner);
+            var timeMatch = TimestampRegex.Match(inner);
+            var textMatch = CommentTextRegex.Match(inner);
+            if (!textMatch.Success) continue;
+
+            var avatarMatch = AvatarRegex.Match(inner);
+            var isCreator = inner.Contains("commentthread_author_badge", StringComparison.OrdinalIgnoreCase)
+                || inner.Contains("workshop_author_badge", StringComparison.OrdinalIgnoreCase)
+                || inner.Contains("commentthread_comment_author_icon", StringComparison.OrdinalIgnoreCase);
+
+            var rawText = BrTagRegex.Replace(textMatch.Groups[1].Value, "\n");
+            var cleanText = WebUtility.HtmlDecode(HtmlTagRegex.Replace(rawText, "")).Trim();
+            var author = authorMatch.Success
+                ? WebUtility.HtmlDecode(HtmlTagRegex.Replace(authorMatch.Groups[1].Value, "")).Trim()
+                : "Steam User";
+            var time = timeMatch.Success
+                ? WebUtility.HtmlDecode(HtmlTagRegex.Replace(timeMatch.Groups[1].Value, "")).Trim()
+                : "";
+
+            list.Add(new JsonObject
+            {
+                ["author"] = author,
+                ["timestamp"] = time,
+                ["isCreator"] = isCreator,
+                ["avatar"] = avatarMatch.Success ? WebUtility.HtmlDecode(avatarMatch.Groups[1].Value) : "",
+                ["text"] = cleanText,
+            });
+        }
+        return list;
+    }
+
     internal static JsonObject MapItem(uint appId, PublishedFileDetails item)
     {
         var tags = new JsonArray();
+        var tmlVersions = new JsonArray();
+        var languages = new JsonArray();
+        var features = new JsonArray();
+        string? modSideFromTag = null;
         foreach (var tag in item.tags ?? [])
-            if (!string.IsNullOrWhiteSpace(tag.tag)) tags.Add(tag.tag);
+        {
+            var t = tag.tag?.Trim();
+            if (string.IsNullOrWhiteSpace(t)) continue;
+            tags.Add(t);
+            if (VersionTagSet.Contains(t)) tmlVersions.Add(t);
+            else if (LanguageTagSet.Contains(t)) languages.Add(t);
+            else if (SideTagSet.Contains(t)) modSideFromTag ??= t;
+            else features.Add(t);
+        }
         var kvTags = new JsonObject();
         foreach (var tag in item.kvtags ?? [])
             if (!string.IsNullOrWhiteSpace(tag.key)) kvTags[tag.key] = tag.value;
+
+        var modSide = kvTags["modside"]?.GetValue<string>() ?? modSideFromTag ?? "";
+
+        var previews = new JsonArray();
+        var seenPreviewUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(item.preview_url) && seenPreviewUrls.Add(item.preview_url))
+        {
+            previews.Add(new JsonObject
+            {
+                ["type"] = "image",
+                ["url"] = item.preview_url,
+                ["filename"] = item.title ?? "",
+            });
+        }
+        var hasExtraImages = false;
+        foreach (var p in item.previews ?? [])
+        {
+            if (p.preview_type == 0 && !string.IsNullOrWhiteSpace(p.url) && seenPreviewUrls.Add(p.url))
+            {
+                hasExtraImages = true;
+                previews.Add(new JsonObject
+                {
+                    ["type"] = "image",
+                    ["url"] = p.url,
+                    ["filename"] = p.filename ?? "",
+                });
+            }
+            else if (p.preview_type == 1 && !string.IsNullOrWhiteSpace(p.youtubevideoid))
+            {
+                var ytThumb = $"https://img.youtube.com/vi/{p.youtubevideoid}/hqdefault.jpg";
+                if (seenPreviewUrls.Add(ytThumb))
+                {
+                    previews.Add(new JsonObject
+                    {
+                        ["type"] = "youtube",
+                        ["youtubeId"] = p.youtubevideoid,
+                        ["url"] = ytThumb,
+                        ["filename"] = p.filename ?? "YouTube",
+                    });
+                }
+            }
+        }
+        if (!hasExtraImages && !string.IsNullOrWhiteSpace(item.file_description))
+        {
+            foreach (Match m in BbCodeImgRegex.Matches(item.file_description))
+            {
+                var imgUrl = m.Groups[1].Value.Trim();
+                if (imgUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && seenPreviewUrls.Add(imgUrl))
+                {
+                    previews.Add(new JsonObject
+                    {
+                        ["type"] = "image",
+                        ["url"] = imgUrl,
+                        ["filename"] = "",
+                    });
+                    if (previews.Count >= 12) break;
+                }
+            }
+        }
+
         var dependencyIds = new JsonArray();
         if (appId == 1281930)
             foreach (var id in item.children.Select(child => child.publishedfileid)
@@ -490,17 +757,24 @@ internal static class WorkshopService
             ["id"] = item.publishedfileid.ToString(),
             ["title"] = item.title ?? "",
             ["description"] = string.IsNullOrWhiteSpace(item.short_description) ? item.file_description ?? "" : item.short_description,
+            ["fullDescription"] = item.file_description ?? item.short_description ?? "",
             ["creator"] = item.creator.ToString(),
             ["previewUrl"] = item.preview_url ?? "",
+            ["previews"] = previews,
             ["fileName"] = item.filename ?? "",
             ["fileSize"] = item.file_size,
             ["contentHandle"] = item.hcontent_file.ToString(),
             ["subscriptions"] = item.subscriptions,
+            ["favorited"] = item.favorited,
             ["views"] = item.views,
             ["votesUp"] = item.vote_data?.votes_up ?? 0,
             ["votesDown"] = item.vote_data?.votes_down ?? 0,
             ["timeCreated"] = item.time_created,
             ["timeUpdated"] = item.time_updated,
+            ["modSide"] = modSide,
+            ["tmlVersions"] = tmlVersions,
+            ["languages"] = languages,
+            ["features"] = features,
             ["tags"] = tags,
             ["keyValues"] = kvTags,
             ["dependencyIds"] = dependencyIds
