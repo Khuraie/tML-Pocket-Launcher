@@ -4,6 +4,9 @@ public static class AndroidDisplayResolution
 {
     public const int DefaultMinWidth = 800;
     public const int DefaultMinHeight = 720;
+    public const int MinRenderResolutionPercent = 25;
+    public const int MinScaledWidth = 480;
+    public const int MinScaledHeight = 270;
     public const int MinCustomWidth = 640;
     public const int MinCustomHeight = 480;
     public const int MaxCustomWidth = 3840;
@@ -77,9 +80,14 @@ public static class AndroidDisplayResolution
         }
 
         (int normW, int normH) = NormalizeLandscape(displayWidth, displayHeight);
-        if (renderPercent is >= 50 and < 100)
+        if (renderPercent is >= MinRenderResolutionPercent and < 100)
         {
-            (normW, normH) = Scale(normW, normH, renderPercent, minWidth, minHeight);
+            int scaledFloorW = Math.Min(minWidth, MinScaledWidth);
+            int scaledFloorH = Math.Min(minHeight, MinScaledHeight);
+            (normW, normH) = Scale(normW, normH, renderPercent, scaledFloorW, scaledFloorH);
+            targetWidth = Math.Max(normW, scaledFloorW);
+            targetHeight = Math.Max(normH, scaledFloorH);
+            return true;
         }
 
         targetWidth = Math.Max(normW, minWidth);

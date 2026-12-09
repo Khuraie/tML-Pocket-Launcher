@@ -941,41 +941,39 @@ private fun RendererSettings(ui: LauncherUi) {
                 LauncherButton(onClick = { ui.action("renderDiagnostics.share") }) { Text(ui.t("导出报告")) }
             }
         }
-        Choice(ui, "内部渲染分辨率", resolutionMode, linkedMapOf(
-            "100" to "原始分辨率（关闭）",
-            "fixed" to "2400 × 1080",
-            "1600x720" to "$defaultWidth × $defaultHeight",
-            "75" to "75%",
-            "60" to "60%（受游戏最低分辨率限制）",
-            "custom" to "自定义分辨率",
-        )) {
-            when (it) {
-                "custom" -> {
-                    draftWidth = savedCustomW.toString()
-                    draftHeight = savedCustomH.toString()
-                    editCustomResolution = true
-                }
-                "1600x720" -> ui.action("settings.save", params("preferences" to params(
+        MorphingResolutionSlider(
+            ui = ui,
+            currentPercent = p.optInt("renderResolutionPercent", 100),
+            fixed1080p = p.optBoolean("fixed1080p"),
+            customEnabled = customEnabled,
+            customWidth = savedCustomW,
+            customHeight = savedCustomH,
+            onSelectPercent = { pct ->
+                ui.action("settings.save", params("preferences" to params(
+                    "fixed1080p" to false,
+                    "customResolutionEnabled" to false,
+                    "renderResolutionPercent" to pct,
+                )))
+            },
+            onSelectPreset1600 = {
+                ui.action("settings.save", params("preferences" to params(
                     "customResolutionEnabled" to true,
                     "customResolutionWidth" to defaultWidth,
                     "customResolutionHeight" to defaultHeight,
                 )))
-                else -> {
-                    val patch = params("fixed1080p" to (it == "fixed"), "customResolutionEnabled" to false)
-                    if (it != "fixed") patch.put("renderResolutionPercent", it.toInt())
-                    ui.action("settings.save", params("preferences" to patch))
-                }
-            }
-        }
-        if (resolutionMode == "custom") {
-            SettingsRow(ui, "自定义分辨率", "${savedCustomW} × ${savedCustomH}") {
-                LauncherButton(onClick = {
-                    draftWidth = savedCustomW.toString()
-                    draftHeight = savedCustomH.toString()
-                    editCustomResolution = true
-                }) { Text(ui.t("编辑分辨率")) }
-            }
-        }
+            },
+            onSelectPreset1080p = {
+                ui.action("settings.save", params("preferences" to params(
+                    "fixed1080p" to true,
+                    "customResolutionEnabled" to false,
+                )))
+            },
+            onEditCustom = {
+                draftWidth = savedCustomW.toString()
+                draftHeight = savedCustomH.toString()
+                editCustomResolution = true
+            },
+        )
         Choice(ui, "游戏帧率上限", p.optString("gameFrameRateCap", "60"),
             linkedMapOf("60" to "60 FPS", "120" to "120 FPS", "0" to "无限制")) {
             ui.save("gameFrameRateCap", it.toInt())
