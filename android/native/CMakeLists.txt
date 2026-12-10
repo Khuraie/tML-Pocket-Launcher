@@ -234,6 +234,12 @@ target_include_directories(main PRIVATE
     "${DOTNETHOST_DIR}/include"
 )
 
+target_compile_options(main PRIVATE
+    "$<$<CONFIG:Debug>:-O2>"
+    "$<$<NOT:$<CONFIG:Debug>>:-O3;-flto=thin;-ffunction-sections;-fdata-sections>"
+)
+target_link_options(main PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections>")
+
 target_link_libraries(main PRIVATE
     dotnethost
     SDL3-shared

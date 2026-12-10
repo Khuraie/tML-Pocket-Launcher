@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <array>
@@ -101,9 +102,9 @@ using Clock = std::chrono::steady_clock;
 std::mutex scheduling_lock;
 pid_t game_tid = 0;
 cpu_set_t baseline{}, economical{};
-int target_fps = 0;
+std::atomic<int> target_fps{0};
 bool parked = false;
-bool paused = false;
+std::atomic<bool> paused{false};
 Clock::time_point steady_since{}, last_sample{}, retry_after{};
 
 bool apply_mask(const cpu_set_t& mask) {
@@ -157,19 +158,22 @@ void mobile_launcher::configure_game_thread_scheduling() {
     for (int i = 0; i < CPU_SETSIZE; ++i)
         if (CPU_ISSET(i, &candidates) && scores[i] < fastest) CPU_SET(i, &economical);
     if (CPU_COUNT(&economical) && !CPU_EQUAL(&baseline, &economical))
-        target_fps = std::atoi(cap);
+        target_fps.store(std::atoi(cap), std::memory_order_release);
 }
 
 void mobile_launcher::sample_game_frame_rate(int fps) {
+    const int target = target_fps.load(std::memory_order_acquire);
+    if (target <= 0 || paused.load(std::memory_order_relaxed)) return;
+    thread_local const pid_t tid = gettid();
     std::lock_guard guard(scheduling_lock);
-    if (target_fps <= 0 || paused || gettid() != game_tid) return;
+    if (target_fps.load(std::memory_order_relaxed) <= 0 || paused.load(std::memory_order_relaxed) || tid != game_tid) return;
     const auto now = Clock::now();
     if (now - last_sample > std::chrono::seconds(3)) restore_baseline();
     last_sample = now;
-    if (fps * 100 < target_fps * 95) {
+    if (fps * 100 < target * 95) {
         restore_baseline();
         retry_after = now + std::chrono::seconds(20);
-    } else if (!parked && now >= retry_after && fps * 100 >= target_fps * 98) {
+    } else if (!parked && now >= retry_after && fps * 100 >= target * 98) {
         if (steady_since == Clock::time_point{}) steady_since = now;
         if (now - steady_since >= std::chrono::seconds(8)) {
             parked = apply_mask(economical);
@@ -182,6 +186,6 @@ void mobile_launcher::sample_game_frame_rate(int fps) {
 
 void mobile_launcher::pause_game_scheduling(bool pause) {
     std::lock_guard guard(scheduling_lock);
-    paused = pause;
+    paused.store(pause, std::memory_order_release);
     if (pause) restore_baseline();
 }

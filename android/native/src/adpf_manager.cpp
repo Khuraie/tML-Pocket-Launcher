@@ -59,6 +59,7 @@ struct AdpfState {
     APerformanceHintSession* session = nullptr;
     std::int32_t session_tid = 0;
     std::int64_t target_nanos = 0;
+    std::int64_t failed_target_nanos = 0;
     std::int32_t target_scale_pct = 100;
     bool logged_report_error = false;
 };
@@ -206,7 +207,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
     }
 
     std::int64_t clamped_target = adpf_clamp_target_duration_nanos(target_duration_nanos);
-    const std::int32_t tid = static_cast<std::int32_t>(gettid());
+    thread_local const std::int32_t tid = static_cast<std::int32_t>(gettid());
 
     bool use_java_fallback = false;
     {
@@ -270,7 +271,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
                 }
             }
 
-            if (g_state.target_nanos != clamped_target) {
+            if (g_state.target_nanos != clamped_target && g_state.failed_target_nanos != clamped_target) {
                 const int rc = g_state.update_target(g_state.session, clamped_target);
                 if (rc == 0) {
                     log_info_fmt(
@@ -278,6 +279,9 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
                         static_cast<long long>(g_state.target_nanos),
                         static_cast<long long>(clamped_target));
                     g_state.target_nanos = clamped_target;
+                    g_state.failed_target_nanos = 0;
+                } else {
+                    g_state.failed_target_nanos = clamped_target;
                 }
             }
 
