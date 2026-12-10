@@ -495,7 +495,7 @@ internal static partial class MobileJoystickInput
 			pendingGrappleDirection = null;
 			grappleContactThisFrame = int.MinValue;
 			radialsByContact.Clear();
-			if (Main.hasFocus && config?.EnableMobileControls == true && (config.UseMobileInventory && Main.playerInventory || MobileChatSystem.IsOpen || Main.drawingPlayerChat) && !Main.gameMenu && !Main.dedServ && !Main.ingameOptionsWindow && !Main.inFancyUI)
+			if (Main.hasFocus && config?.EnableMobileControls == true && (MobileInventorySystem.Active || MobileChatSystem.Enabled && (MobileChatSystem.IsOpen || Main.drawingPlayerChat)) && !Main.gameMenu && !Main.dedServ && !Main.ingameOptionsWindow && !Main.inFancyUI)
 				ReadTouchContacts(config);
 			else {
 				mouseWasDown = false;
@@ -684,13 +684,13 @@ internal static partial class MobileJoystickInput
 	internal static bool InventoryGameplayControls => Main.playerInventory && Main.LocalPlayer.talkNPC < 0 && CanShowPanelControls;
 
 	internal static bool ShowNpcControls => !Main.gameMenu && Main.hasFocus && Main.LocalPlayer.talkNPC >= 0
-		&& !AutoHiddenForKeyboardMouse && CanShowPanelControls;
+		&& CanShowPanelControls;
 
 	private static bool CanShowPanelControls => !Main.gameMenu && !Main.hideUI
 		&& !Main.mapFullscreen && !Main.ingameOptionsWindow && !Main.inFancyUI && !Main.editChest && !Main.editSign
 		&& !Main.hairWindow && !Main.CreativeMenu.Enabled && !Main.LocalPlayer.creativeInterface
 		&& (!Main.LocalPlayer.tileEntityAnchor.InUse || MobileInventorySystem.Active)
-		&& !Main.LocalPlayer.dead && !Main.LocalPlayer.ghost && !PlayerInput.UsingGamepad
+		&& !Main.LocalPlayer.dead && !Main.LocalPlayer.ghost && !PlayerInput.UsingGamepad && !AutoHiddenForKeyboardMouse
 		&& !MobileMenuSystem.EditingInterfaceLayout && !MobileMenuSystem.EditingCustomControls
 		&& MobileJoystickConfig.Instance?.EnableMobileControls == true;
 

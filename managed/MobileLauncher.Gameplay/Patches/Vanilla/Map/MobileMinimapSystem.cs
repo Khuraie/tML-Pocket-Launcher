@@ -53,6 +53,7 @@ public partial class MobileMinimapSystem : MobileSystem
 
 	// Layout stays active while menus suspend gameplay input.
 	private bool UseMobileMap => viewportHookApplied && !Main.gameMenu && !Main.mapFullscreen && Main.mapStyle == 1
+		&& !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse
 		&& MobileJoystickConfig.Instance is { EnableMobileControls: true, UseMobileMinimap: true };
 
 	internal static Rectangle TouchBounds()

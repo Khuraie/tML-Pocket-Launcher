@@ -159,6 +159,7 @@ public sealed class MobileControlsSession : IDisposable
     {
         // Claim NPC dialog / external UI touch ownership first, then publish touch edges before mods poll them.
         if (ready) {
+            MobileTouchInput.RefreshInputMode();
             if (TryGet<MobileNpcDialogSystem>(out var npcDialog)) npcDialog.PostUpdateInput();
             if (TryGet<MobileExternalUiSystem>(out var externalUi)) externalUi.PostUpdateInput();
             Get<MobileJoystickSystem>().PostUpdateInput();

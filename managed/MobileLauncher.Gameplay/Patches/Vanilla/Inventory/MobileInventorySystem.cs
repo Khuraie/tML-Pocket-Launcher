@@ -345,7 +345,7 @@ public partial class MobileInventorySystem : MobileSystem
 
 	private void DrawInventory(On_Main.orig_DrawInventory orig, Main self)
 	{
-		if (MobileMenuSystem.EditingInterfaceLayout || Main.ingameOptionsWindow && Enabled && Main.playerInventory) return;
+		if (MobileMenuSystem.EditingInterfaceLayout || Main.ingameOptionsWindow && CanEditMobileInventory && Main.playerInventory) return;
 		if (!Main.ingameOptionsWindow) UpdateGuideSession();
 		if (!Active) {
 			repeatingOutput = null;
