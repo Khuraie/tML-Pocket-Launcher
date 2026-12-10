@@ -38,6 +38,7 @@ public class MobileJoystickPlayer
 		if (MobileChatSystem.IsOpen && Main.drawingPlayerChat) {
 			if (MobileJoystickInput.WasActionPressed(MobileControlAction.Heal)) player.QuickHeal();
 			if (MobileJoystickInput.WasActionPressed(MobileControlAction.Mana)) player.QuickMana();
+			if (MobileJoystickInput.WasActionPressed(MobileControlAction.Buff)) player.QuickBuff();
 			if (MobileJoystickInput.WasActionPressed(MobileControlAction.Mount)
 				|| MobileJoystickInput.WasActionPressed(MobileControlAction.QuickMount)) player.QuickMount();
 		}
@@ -98,9 +99,7 @@ public class MobileJoystickPlayer
 		Main.SmartCursorWanted_Mouse = MobileJoystickInput.SmartCursorEnabled && !Main.playerInventory;
 		player.controlSmart = Main.SmartCursorWanted_Mouse;
 
-		if (MobileJoystickInput.WasActionPressed(MobileControlAction.Buff)) {
-			player.QuickBuff();
-		}
+		// QuickBuff/QuickHeal/QuickMana/QuickMount are injected via PlayerInput.Triggers in PostUpdateInput.
 		MobileWorldInteraction.SetControls(player);
 		if (MobileCalamityUiSystem.Dragging && !MobileJoystickInput.AttackHeld && !MobileJoystickInput.IsActionDown(MobileControlAction.UseItem))
 			player.controlUseItem = player.controlUseTile = false;

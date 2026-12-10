@@ -47,7 +47,7 @@ internal static partial class MobileJoystickInput
                 if (contact.Id != interactFingerId) continue;
                 found = true;
                 interactContactThisFrame = contact.Id;
-                if (contact.State == TouchLocationState.Invalid || !IsButtonAvailable(interactButton) || (!Main.mouseItem.IsAir && !MobileInventorySystem.Active)
+                if (contact.State == TouchLocationState.Invalid || !IsButtonAvailable(interactButton) || (MouseItemBlocksWorld && !MobileInventorySystem.Active)
                     || interactHoldInWorld && !CanHoldInteractInWorld || interactStartedInBag && !MobileInventorySystem.Active) {
                     interactFingerId = int.MinValue;
                     break;
@@ -78,7 +78,7 @@ internal static partial class MobileJoystickInput
         if (!InteractHeld && interactContactThisFrame == int.MinValue) {
             foreach (MobileTouchContact contact in Contacts) {
                 if (contact.State != TouchLocationState.Pressed || IsGrappleContact(contact.Id) || IsRadialContact(contact.Id)
-                    || contact.Id == joystickFingerId || contact.Id == attackFingerId || (!Main.mouseItem.IsAir && !MobileInventorySystem.Active)
+                    || contact.Id == joystickFingerId || contact.Id == attackFingerId || (MouseItemBlocksWorld && !MobileInventorySystem.Active)
                     || PanelBlocksHudContact(contact)) continue;
                 foreach (MobileControlButton button in Layout.Buttons) {
                     if (button.Action != MobileControlAction.Interact || !IsButtonAvailable(button)

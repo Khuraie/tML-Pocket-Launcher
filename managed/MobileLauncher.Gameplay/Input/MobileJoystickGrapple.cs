@@ -43,9 +43,9 @@ internal static partial class MobileJoystickInput
 				if (contact.Id != Grapple.ContactId) continue;
 				found = true;
 				grappleContactThisFrame = contact.Id;
-				if (!IsButtonAvailable(Grapple.Button) || !Main.mouseItem.IsAir) { Grapple.Reset(); break; }
+				if (!IsButtonAvailable(Grapple.Button) || MouseItemBlocksWorld) { Grapple.Reset(); break; }
 				Vector2? direction = Grapple.Update(contact, out bool tap);
-				if (direction.HasValue && Main.LocalPlayer.QuickGrapple_GetItemToUse() != null) {
+				if (direction.HasValue) {
 					pendingTapAim = tap;
 					pendingGrappleDirection = direction;
 					CurrentActions.Add(MobileControlAction.Grapple);
@@ -57,7 +57,7 @@ internal static partial class MobileJoystickInput
 		if (!Grapple.Active) {
 			foreach (MobileTouchContact contact in Contacts) {
 				if (contact.State != TouchLocationState.Pressed || IsGrappleContact(contact.Id) || IsRadialContact(contact.Id)
-					|| contact.Id == joystickFingerId || contact.Id == attackFingerId || !Main.mouseItem.IsAir
+					|| contact.Id == joystickFingerId || contact.Id == attackFingerId || MouseItemBlocksWorld
 					|| PanelBlocksHudContact(contact)) continue;
 				foreach (MobileControlButton button in Layout.Buttons) {
 					if (button.Action != MobileControlAction.Grapple || !IsButtonAvailable(button)

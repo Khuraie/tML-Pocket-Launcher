@@ -6,7 +6,8 @@ import org.json.JSONObject
 
 internal class StoreRepository(private val context: Context) {
     private val credentials = StoreCredentials(context)
-    private var attemptedRestore = false
+    private val restoreLock = Any()
+    @Volatile private var attemptedRestore = false
 
     fun onResume() {
         if (attemptedRestore) StoreRuntime.request(context, "steam.resume")
@@ -19,12 +20,16 @@ internal class StoreRepository(private val context: Context) {
         progress: (String, Int) -> Unit = { _, _ -> },
     ): Any {
         if (method == "status" && !attemptedRestore) {
-            attemptedRestore = true
-            credentials.read("steam")?.let {
-                runCatching { StoreRuntime.request(context, "steam.login", it) }
-            }
-            credentials.read("gog")?.let {
-                runCatching { StoreRuntime.request(context, "gog.restore", it) }
+            synchronized(restoreLock) {
+                if (!attemptedRestore) {
+                    attemptedRestore = true
+                    credentials.read("steam")?.let {
+                        runCatching { StoreRuntime.request(context, "steam.login", it) }
+                    }
+                    credentials.read("gog")?.let {
+                        runCatching { StoreRuntime.request(context, "gog.restore", it) }
+                    }
+                }
             }
         }
         val result = StoreRuntime.request(context, method, params, cancelled, progress)

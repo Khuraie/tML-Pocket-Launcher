@@ -47,6 +47,15 @@ public sealed class MobileControlsSession : IDisposable
     internal static readonly ILog Logger = LogManager.GetLogger("MobileControls");
 
     internal static T Get<T>() where T : MobileSystem => (T)current.instances[typeof(T)];
+    private static bool TryGet<T>(out T system) where T : MobileSystem
+    {
+        if (current != null && current.instances.TryGetValue(typeof(T), out var found)) {
+            system = (T)found;
+            return true;
+        }
+        system = null;
+        return false;
+    }
 
     public static IDisposable Initialize()
     {
@@ -148,21 +157,24 @@ public sealed class MobileControlsSession : IDisposable
 
     private void PostInput(Action next)
     {
-        // PlayerInput has sampled hardware. Publish touch edges before mods poll them in PostUpdateInput.
+        // Claim NPC dialog / external UI touch ownership first, then publish touch edges before mods poll them.
         if (ready) {
+            if (TryGet<MobileNpcDialogSystem>(out var npcDialog)) npcDialog.PostUpdateInput();
+            if (TryGet<MobileExternalUiSystem>(out var externalUi)) externalUi.PostUpdateInput();
             Get<MobileJoystickSystem>().PostUpdateInput();
             Get<MobileAssignedKeybinds>().PostUpdateInput();
         }
         next();
         if (ready) {
             foreach (var system in loaded)
-                if (system is not (MobileJoystickSystem or MobileAssignedKeybinds)) system.PostUpdateInput();
+                if (system is not (MobileJoystickSystem or MobileAssignedKeybinds or MobileNpcDialogSystem or MobileExternalUiSystem)) system.PostUpdateInput();
         }
     }
 
     private void UpdateModUI(Action<GameTime> next, GameTime time)
     {
         if (!ready) { next(time); return; }
+        MobileJoystickInput.ClearSynthesizedWorldMouseLeft();
         using var scale = new MobileUiScale.ModScope(true);
         using var pointer = new MobileModPopupTouch.PointerScope(true, Main.UIScale, customPanel: true);
         next(time);

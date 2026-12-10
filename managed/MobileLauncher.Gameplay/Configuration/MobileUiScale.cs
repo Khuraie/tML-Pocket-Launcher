@@ -78,6 +78,7 @@ internal static class MobileUiScale
 	}
 
 	internal static float ModLayerScale => ScreenMaxScale() * MobileJoystickConfig.Instance.ModUiScale;
+	internal static float EffectiveModScale => MobileJoystickConfig.Instance?.EnableMobileControls == true ? ModLayerScale : Main.UIScale;
 
 	// Keep the mod's viewport, hit testing and draw matrix in the same coordinate system.
 	internal readonly struct ModScope : IDisposable

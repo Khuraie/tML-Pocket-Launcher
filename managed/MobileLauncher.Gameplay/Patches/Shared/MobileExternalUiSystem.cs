@@ -94,7 +94,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 	{
 		if (panel == null) return Rectangle.Empty;
 		CalculatedStyle bounds = panel.GetOuterDimensions();
-		float scale = Main.UIScale;
+		float scale = MobileUiScale.EffectiveModScale;
 		int x = (int)MathF.Floor(bounds.X * scale), y = (int)MathF.Floor(bounds.Y * scale);
 		return new Rectangle(x, y, (int)MathF.Ceiling((bounds.X + bounds.Width) * scale) - x,
 			(int)MathF.Ceiling((bounds.Y + bounds.Height) * scale) - y);

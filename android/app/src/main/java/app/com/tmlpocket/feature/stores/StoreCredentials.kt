@@ -15,6 +15,7 @@ import org.json.JSONObject
 internal class StoreCredentials(context: Context) {
     private val preferences =
         context.getSharedPreferences("store-credentials", Context.MODE_PRIVATE)
+    private val lock = Any()
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -37,45 +38,51 @@ internal class StoreCredentials(context: Context) {
     }
 
     fun read(platform: String): JSONObject? {
-        val encoded = preferences.getString(platform, null) ?: return null
-        return runCatching {
-                val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-                require(bytes.size > 28)
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(
-                    Cipher.DECRYPT_MODE,
-                    key(),
-                    GCMParameterSpec(128, bytes.copyOfRange(0, 12)),
-                )
-                cipher.updateAAD(platform.toByteArray())
-                JSONObject(
-                    String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
-                )
-            }
-            .getOrElse {
-                clear(platform)
-                null
-            }
+        synchronized(lock) {
+            val encoded = preferences.getString(platform, null) ?: return null
+            return runCatching {
+                    val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+                    require(bytes.size > 28)
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(
+                        Cipher.DECRYPT_MODE,
+                        key(),
+                        GCMParameterSpec(128, bytes.copyOfRange(0, 12)),
+                    )
+                    cipher.updateAAD(platform.toByteArray())
+                    JSONObject(
+                        String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+                    )
+                }
+                .getOrElse {
+                    clear(platform)
+                    null
+                }
+        }
     }
 
     fun save(platform: String, value: JSONObject) {
-        if (read(platform)?.toString() == value.toString()) return
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(platform.toByteArray())
-        val bytes = cipher.iv + cipher.doFinal(value.toString().toByteArray())
-        check(
-            preferences
-                .edit()
-                .putString(platform, Base64.encodeToString(bytes, Base64.NO_WRAP))
-                .commit()
-        ) {
-            "无法保存商店登录状态"
+        synchronized(lock) {
+            if (read(platform)?.toString() == value.toString()) return
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            cipher.updateAAD(platform.toByteArray())
+            val bytes = cipher.iv + cipher.doFinal(value.toString().toByteArray())
+            check(
+                preferences
+                    .edit()
+                    .putString(platform, Base64.encodeToString(bytes, Base64.NO_WRAP))
+                    .commit()
+            ) {
+                "无法保存商店登录状态"
+            }
         }
     }
 
     fun clear(platform: String) {
-        preferences.edit().remove(platform).commit()
+        synchronized(lock) {
+            preferences.edit().remove(platform).commit()
+        }
     }
 
     companion object {

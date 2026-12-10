@@ -157,12 +157,12 @@ internal fun ModConfigEditorTab(
     var saving by remember(modId) { mutableStateOf(false) }
     var configTabs by remember(modId) { mutableStateOf<List<ConfigTabModel>>(emptyList()) }
     var activeIndex by rememberSaveable(modId) { mutableIntStateOf(0) }
-    var rawJson by remember(modId, activeIndex) { mutableStateOf("{}") }
-    var draftJson by remember(modId, activeIndex) { mutableStateOf<JSONObject?>(null) }
+    var rawJson by remember(modId) { mutableStateOf("{}") }
+    var draftJson by remember(modId) { mutableStateOf<JSONObject?>(null) }
     var rawMode by rememberSaveable(modId) { mutableStateOf(false) }
     var fieldFilter by rememberSaveable(modId, activeIndex) { mutableStateOf("") }
-    var dirty by remember(modId, activeIndex) { mutableStateOf(false) }
-    var errorMsg by remember(modId, activeIndex) { mutableStateOf("") }
+    var dirty by remember(modId) { mutableStateOf(false) }
+    var errorMsg by remember(modId) { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
 
     fun selectTab(tabs: List<ConfigTabModel>, idx: Int) {
