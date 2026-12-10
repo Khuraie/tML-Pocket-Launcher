@@ -475,8 +475,9 @@ object GameRuntime {
         Log.i(TAG, "Xiaomi CoreCLR startup profile enabled (store=$forStore, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT}, managed thread stack=1 MiB)")
     }
 
-    private fun configureTurnipEnvironment(context: Context) {
-        val shaderCache = File(context.cacheDir, "turnip-shader-cache")
+    private fun configureTurnipEnvironment(context: Context, driverId: String) {
+        val safeId = driverId.ifBlank { "turnip" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val shaderCache = File(File(context.cacheDir, "turnip-shader-cache"), safeId)
         if (shaderCache.isDirectory || shaderCache.mkdirs()) {
             setEnvironment("MESA_SHADER_CACHE_DIR", shaderCache.absolutePath)
             setEnvironment("MESA_DISK_CACHE_SINGLE_FILE", "1")
@@ -490,7 +491,7 @@ object GameRuntime {
         selectedDriver: String,
         dxvk: Boolean,
     ): Boolean {
-        configureTurnipEnvironment(context)
+        configureTurnipEnvironment(context, selectedDriver)
         val options = System.getenv("TU_DEBUG").orEmpty().split(',').filterTo(linkedSetOf()) { it.isNotBlank() }
         // Preserve the Adreno DXVK tiled-frame workaround alongside the sysmem option.
         if (dxvk) options.add("noubwc")

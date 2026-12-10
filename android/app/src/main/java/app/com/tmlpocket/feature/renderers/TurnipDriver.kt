@@ -9,6 +9,7 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.FutureTask
@@ -25,10 +26,15 @@ object TurnipDriver {
     val compatible: Boolean by lazy {
         Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a" &&
             Os.sysconf(OsConstants._SC_PAGESIZE) == 4096L && runCatching {
-                // Leave SDL's render thread and Compose's EGL context untouched.
-                val probe = FutureTask { isAdreno() }
-                Thread(probe, "Turnip GPU check").start()
-                probe.get()
+                val knownRenderer = EngineEffectsConfig.cachedGpuRenderer
+                if (knownRenderer.isNotEmpty()) {
+                    knownRenderer.contains("Adreno", ignoreCase = true)
+                } else {
+                    // Leave SDL's render thread and Compose's EGL context untouched.
+                    val probe = FutureTask { isAdreno() }
+                    Thread(probe, "Turnip GPU check").start()
+                    probe.get()
+                }
             }.getOrDefault(false)
     }
 
@@ -123,9 +129,11 @@ object TurnipDriver {
                 } finally { tmp.delete() }
             }
             // Turnip reads Mesa options during the Vulkan probe. Preserve explicit overrides.
+            val safeId = id.ifBlank { "turnip" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val cacheDir = File(File(context.cacheDir, "turnip-shader-cache"), safeId).apply { mkdirs() }
             Os.setenv("MESA_SHADER_CACHE_DISABLE", "false", false)
             Os.setenv("MESA_DISK_CACHE_SINGLE_FILE", "1", false)
-            Os.setenv("MESA_SHADER_CACHE_DIR", context.cacheDir.absolutePath, false)
+            Os.setenv("MESA_SHADER_CACHE_DIR", cacheDir.absolutePath, false)
             System.loadLibrary("tml_turnip")
             pending.parentFile?.mkdirs()
             runCatching { pending.writeText(token) }
