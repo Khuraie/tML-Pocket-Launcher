@@ -422,6 +422,7 @@ object GameRuntime {
             "FNA3D_OPENGL_DRIVER",
             "FNA3D_OPENGL_LIBRARY",
             "FNA3D_OPENGL_FORCE_CORE_PROFILE",
+            "FNA3D_OPENGL_USE_MAP_BUFFER_RANGE",
             "RALCORE_NATIVEDIR",
             "LIBGL_ES",
             "LIBGL_NOERROR",

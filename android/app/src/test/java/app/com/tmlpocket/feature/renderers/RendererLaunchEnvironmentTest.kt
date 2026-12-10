@@ -61,4 +61,14 @@ class RendererLaunchEnvironmentTest {
         RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir)
         assertEquals("""{"maxGlslCacheSize":128}""", configFile.readText())
     }
+
+    @Test
+    fun angleDisablesMapBufferRangeToAvoidVulkanBufferHazards() {
+        val libDir = temp.newFolder("angle-libs")
+        val staged = StagedRenderer("dev.tml:angle", RendererBackend.ANGLE, libDir)
+
+        val env = RendererLaunchEnvironment.forRenderer(staged)
+        assertEquals("0", env["FNA3D_OPENGL_USE_MAP_BUFFER_RANGE"])
+        assertEquals(File(libDir, "libGLESv2_angle.so").absolutePath, env["FNA3D_OPENGL_LIBRARY"])
+    }
 }
