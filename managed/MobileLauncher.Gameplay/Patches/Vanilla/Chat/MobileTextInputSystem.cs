@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -24,6 +25,8 @@ public sealed class MobileTextInputSystem : MobileSystem
     private Hook startTextHook, stopTextHook;
     private static bool fnaField;
     [ThreadStatic] private static bool managingFna;
+    private static readonly List<char> overflowKeys = new(32);
+    private static int seenKeyCount;
 
     [DllImport("main", EntryPoint = "tml_pocket_bridge_take_keyboard_request")]
     private static extern int TakeKeyboardRequest();
@@ -49,12 +52,37 @@ public sealed class MobileTextInputSystem : MobileSystem
     {
         if (!Main.dedServ) {
             On_Main.GetInputText += ReadText;
+            On_Main.clrInput += ClearInput;
             On_Main.HandleIME += HandleIme;
             On_PlayerInput.UpdateInput += BeforeUpdateInput;
+            Platform.Get<IImeService>().AddKeyListener(CaptureOverflowKey);
             startTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StartTextInput)), (Action<Action>)StartFnaInput);
             stopTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StopTextInput)), (Action<Action>)StopFnaInput);
             MobileTextInputApi.Register();
         }
+    }
+
+    private static void ClearInput(On_Main.orig_clrInput orig)
+    {
+        overflowKeys.Clear();
+        seenKeyCount = 0;
+        orig();
+    }
+
+    // Terraria's Main listener hardcodes `if (keyCount < 10)`, dropping characters
+    // beyond 10 per frame when Android IME autocorrect/suggestions send backspaces + replacement text.
+    private static void CaptureOverflowKey(char keyStroke)
+    {
+        int current = Main.keyCount;
+        if (current < seenKeyCount) {
+            overflowKeys.Clear();
+            seenKeyCount = 0;
+        }
+        if (current > seenKeyCount) {
+            seenKeyCount = current;
+            return;
+        }
+        if (overflowKeys.Count < 512) overflowKeys.Add(keyStroke);
     }
 
     private static string ReadText(On_Main.orig_GetInputText orig, string oldString, bool allowMultiLine)
@@ -77,23 +105,29 @@ public sealed class MobileTextInputSystem : MobileSystem
         bool shortcut = control && !alt
             || shift && (keyboard.IsKeyDown(Keys.Insert) || keyboard.IsKeyDown(Keys.Delete));
         if (MobileJoystickConfig.Instance?.EnableMobileControls != true || !Main.hasFocus
-            || keyboard.IsKeyDown(Keys.Back) || shortcut)
+            || keyboard.IsKeyDown(Keys.Back) || shortcut) {
+            overflowKeys.Clear();
+            seenKeyCount = 0;
             return orig(oldString, allowMultiLine);
+        }
 
         bool backspace = false;
         for (int i = 0; i < Main.keyCount; i++)
             backspace |= Main.keyInt[i] == '\b';
-        if (!backspace) return orig(oldString, allowMultiLine);
+        if (!backspace && overflowKeys.Count == 0) {
+            seenKeyCount = 0;
+            return orig(oldString, allowMultiLine);
+        }
 
-        // SDL soft keys can be pressed and released within one event poll. FNA
-        // still queues their text events, but vanilla only deletes held keys.
-        // Replay the text in order so typing + deleting in one frame stays correct.
+        // SDL soft keys can be pressed and released within one event poll, and IME
+        // autocorrect/suggestions can exceed Terraria's hardcoded 10-char per-frame buffer.
+        // Replay Main.keyInt followed by any overflow characters in exact arrival order.
         StringBuilder text = new(oldString ?? "");
         int retained = 0;
-        for (int i = 0; i < Main.keyCount; i++) {
-            int key = Main.keyInt[i];
+        void ApplyKey(int key, string keyStr)
+        {
             if (key == '\b') {
-                if (text.Length == 0) continue;
+                if (text.Length == 0) return;
                 string current = text.ToString();
                 var snippets = ChatManager.ParseMessage(current, Color.White);
                 int start = snippets.Count > 0 && snippets[^1].DeleteWhole
@@ -101,14 +135,22 @@ public sealed class MobileTextInputSystem : MobileSystem
                     : StringInfo.ParseCombiningCharacters(current)[^1];
                 text.Length = start;
             }
-            else if (key >= 32 && key != 127) text.Append(Main.keyString[i]);
-            else {
+            else if (key >= 32 && key != 127) text.Append(keyStr);
+            else if (retained < Main.keyInt.Length) {
                 // Keep Enter/Escape and other controls for the vanilla handler.
                 Main.keyInt[retained] = key;
-                Main.keyString[retained++] = Main.keyString[i];
+                Main.keyString[retained++] = keyStr;
             }
         }
+        for (int i = 0; i < Main.keyCount; i++)
+            ApplyKey(Main.keyInt[i], Main.keyString[i]);
+        for (int i = 0; i < overflowKeys.Count; i++) {
+            char ch = overflowKeys[i];
+            ApplyKey(ch, ch.ToString());
+        }
+        overflowKeys.Clear();
         Main.keyCount = retained;
+        seenKeyCount = 0;
         return orig(text.ToString(), allowMultiLine);
     }
 
@@ -275,7 +317,11 @@ public sealed class MobileTextInputSystem : MobileSystem
     {
         if (!Main.dedServ) {
             MobileTextInputApi.Unregister();
+            Platform.Get<IImeService>().RemoveKeyListener(CaptureOverflowKey);
+            overflowKeys.Clear();
+            seenKeyCount = 0;
             On_Main.GetInputText -= ReadText;
+            On_Main.clrInput -= ClearInput;
             On_Main.HandleIME -= HandleIme;
             On_PlayerInput.UpdateInput -= BeforeUpdateInput;
             OnWorldUnload();

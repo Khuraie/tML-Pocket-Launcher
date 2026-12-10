@@ -6,6 +6,7 @@ import android.text.Editable;
 import android.view.*;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.TextAttribute;
 import android.widget.EditText;
 
 public class SDLInputConnection extends BaseInputConnection
@@ -39,6 +40,7 @@ public class SDLInputConnection extends BaseInputConnection
 
         if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
             if (SDLActivity.onNativeSoftReturnKey()) {
+                clearText();
                 return true;
             }
         }
@@ -58,6 +60,37 @@ public class SDLInputConnection extends BaseInputConnection
         SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ENTER);
         SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ENTER);
         SDLActivity.mSingleton.onGameEditorDone();
+        clearText();
+        return true;
+    }
+
+    public void clearText() {
+        Editable content = getEditable();
+        if (content != null) {
+            content.clear();
+        }
+        mCommittedText = "";
+    }
+
+    @Override
+    public boolean finishComposingText() {
+        boolean result = super.finishComposingText();
+        Editable content = getEditable();
+        if (content != null && !mCommittedText.equals(content.toString())) {
+            updateText();
+        }
+        return result;
+    }
+
+    @Override
+    public boolean replaceText(int start, int end, CharSequence text, int newCursorPosition, TextAttribute textAttribute) {
+        if (Build.VERSION.SDK_INT < 34) {
+            return false;
+        }
+        if (!super.replaceText(start, end, text, newCursorPosition, textAttribute)) {
+            return false;
+        }
+        updateText();
         return true;
     }
 
@@ -144,6 +177,7 @@ public class SDLInputConnection extends BaseInputConnection
                     int codePoint = pendingText.codePointAt(offset);
                     if (codePoint == '\n') {
                         if (SDLActivity.onNativeSoftReturnKey()) {
+                            clearText();
                             return;
                         }
                     }
