@@ -12,7 +12,6 @@ object RendererLaunchEnvironment {
         renderer: StagedRenderer?,
         cacheRoot: File? = null,
         diagnostics: Boolean = false,
-        cpuCount: Int = Runtime.getRuntime().availableProcessors(),
     ): Map<String, String> =
         if (renderer == null) emptyMap()
         else buildMap {
@@ -20,9 +19,7 @@ object RendererLaunchEnvironment {
                 put("DXVK_DXGI_PATH", File(renderer.libraryDirectory, "libdxvk_dxgi.so").absolutePath)
                 put("DXVK_D3D11_PATH", File(renderer.libraryDirectory, "libdxvk_d3d11.so").absolutePath)
                 put("DXVK_LOG_PATH", "none")
-                put("DXVK_LOG_LEVEL", if (diagnostics) "info" else "error")
-                val compilerThreads = (cpuCount / 2).coerceIn(2, 4)
-                put("DXVK_CONFIG", "dxvk.numCompilerThreads = $compilerThreads; dxgi.maxFrameLatency = 2")
+                put("DXVK_LOG_LEVEL", if (diagnostics) "info" else "warn")
                 put("TML_VULKAN_GLES_FALLBACK", "1")
                 put("FNA3D_FORCE_DRIVER", "D3D11")
                 return@buildMap

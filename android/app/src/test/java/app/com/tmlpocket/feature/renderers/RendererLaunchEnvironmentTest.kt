@@ -13,19 +13,19 @@ class RendererLaunchEnvironmentTest {
     val temp = TemporaryFolder()
 
     @Test
-    fun dxvkConfiguresMobileThreadsLatencyAndLogSuppression() {
+    fun dxvkLeavesFrameLatencyAndCompilerThreadsAtNativeDefaults() {
         val libDir = temp.newFolder("dxvk-libs")
         val cacheDir = temp.newFolder("cache")
         val staged = StagedRenderer("dev.tml:dxvk", RendererBackend.DXVK, libDir)
 
-        val normal = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = false, cpuCount = 8)
+        val normal = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = false)
         assertEquals("none", normal["DXVK_LOG_PATH"])
-        assertEquals("error", normal["DXVK_LOG_LEVEL"])
-        assertEquals("dxvk.numCompilerThreads = 4; dxgi.maxFrameLatency = 2", normal["DXVK_CONFIG"])
+        assertEquals("warn", normal["DXVK_LOG_LEVEL"])
+        assertFalse(normal.containsKey("DXVK_CONFIG"))
 
-        val diag = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = true, cpuCount = 2)
+        val diag = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = true)
         assertEquals("info", diag["DXVK_LOG_LEVEL"])
-        assertEquals("dxvk.numCompilerThreads = 2; dxgi.maxFrameLatency = 2", diag["DXVK_CONFIG"])
+        assertFalse(diag.containsKey("DXVK_CONFIG"))
     }
 
     @Test
