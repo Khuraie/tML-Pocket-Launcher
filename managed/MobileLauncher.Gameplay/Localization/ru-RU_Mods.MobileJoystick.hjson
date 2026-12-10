@@ -761,6 +761,7 @@
     "PropertyPngError": "PNG ≤ 256 × 256, 128 KiB",
     "MoreControlProperties": "Дополнительные свойства",
     "InterfaceLayoutEditor": "Редактор макета интерфейса",
+    "InventoryCameraShift": "Сдвигать камеру при открытии инвентаря или НИП",
     "InvasionProgress": "Ход вторжения",
     "Inventory": "Инвентарь",
     "InventoryControls": "Управление инвентарём",

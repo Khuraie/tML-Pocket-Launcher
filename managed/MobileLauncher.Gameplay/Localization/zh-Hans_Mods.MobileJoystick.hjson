@@ -876,6 +876,7 @@ UI: {
 	PropertyPngError: "请选择不超过 256 × 256、128 KiB 的 PNG。"
 	MoreControlProperties: 更多属性
 	InterfaceLayoutEditor: 界面布局编辑器
+	InventoryCameraShift: 打开背包或对话时移动镜头
 	InvasionProgress: 入侵进度条
 	Inventory: 背包
 	InventoryControls: 背包操作

@@ -11,6 +11,8 @@ namespace MobileJoystick;
 public class MobileJoystickPlayer
 {
 	internal static bool CursorUseApplied { get; private set; }
+	private static bool hadWorldItemUse;
+	private static int lastUsedItemSlot = -1;
 
 	public static void SetControls(Player player)
 	{
@@ -29,6 +31,8 @@ public class MobileJoystickPlayer
 		if (npcHud) player.controlUseItem = player.controlUseTile = false;
 		bool mobileBag = Main.playerInventory && MobileInventorySystem.Active;
 		if (!MobileJoystickInput.EnabledThisFrame) {
+			hadWorldItemUse = false;
+			lastUsedItemSlot = -1;
 			if (mobileBag) CursorUseApplied = MobileInventorySystem.ApplyCursorUse(player);
 			return;
 		}
@@ -74,16 +78,23 @@ public class MobileJoystickPlayer
 		}
 
 		if (canUseWorldItem && MobileJoystickInput.ItemUseControlHeld) {
-			// Release the UI latch once per press. ItemCheck owns automatic reuse while held.
+			// Explicit world-use controls are never UI clicks; clear stale UI latches and re-arm on slot transitions.
+			player.delayUseItem = false;
 			if (MobileJoystickInput.AttackJustPressed || MobileJoystickInput.WasActionPressed(MobileControlAction.UseItem)
-				|| MobileJoystickInput.WasActionPressed(MobileControlAction.SwapUseInteract)) {
-				player.delayUseItem = false;
+				|| MobileJoystickInput.WasActionPressed(MobileControlAction.SwapUseInteract)
+				|| !hadWorldItemUse || lastUsedItemSlot != player.selectedItem) {
 				player.releaseUseItem = true;
 			}
+			hadWorldItemUse = true;
+			lastUsedItemSlot = player.selectedItem;
 			ApplyTouchAim();
 			player.controlUseItem = true;
 			player.mouseInterface = false;
 			Main.blockMouse = false;
+		}
+		else {
+			hadWorldItemUse = false;
+			lastUsedItemSlot = -1;
 		}
 
 		if (MobileJoystickInput.IsActionDown(MobileControlAction.Grapple)) {
@@ -95,8 +106,9 @@ public class MobileJoystickPlayer
 		// QuickMount is consumed before SetControls; injected in PostUpdateInput.
 		if (MobileJoystickInput.IsActionDown(MobileControlAction.AutoSelect)) PlayerInput.Triggers.Current.SmartSelect = true;
 
-		// The mobile toggle owns both states, including the off transition.
-		Main.SmartCursorWanted_Mouse = MobileJoystickInput.SmartCursorEnabled && !Main.playerInventory;
+		// Keep smart cursor active when mining with touch sticks while the mobile bag is open.
+		Main.SmartCursorWanted_Mouse = MobileJoystickInput.SmartCursorEnabled
+			&& (!Main.playerInventory || MobileJoystickInput.InventoryGameplayControls && MobileJoystickInput.ItemUseControlHeld);
 		player.controlSmart = Main.SmartCursorWanted_Mouse;
 
 		// QuickBuff/QuickHeal/QuickMana/QuickMount are injected via PlayerInput.Triggers in PostUpdateInput.
@@ -107,9 +119,9 @@ public class MobileJoystickPlayer
 		if (mobileBag) CursorUseApplied = MobileInventorySystem.ApplyCursorUse(player);
 		if (canUseWorldItem && MobileJoystickInput.IsActionDown(MobileControlAction.MouseLeftAndRight)) {
 			player.controlUseItem = player.controlUseTile = true;
+			player.delayUseItem = false;
 			if (MobileJoystickInput.WasActionPressed(MobileControlAction.MouseLeftAndRight)) {
 				player.releaseUseItem = player.releaseUseTile = true;
-				player.delayUseItem = false;
 			}
 			player.mouseInterface = false;
 			Main.blockMouse = false;

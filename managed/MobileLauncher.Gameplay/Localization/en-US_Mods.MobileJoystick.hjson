@@ -876,6 +876,7 @@ UI: {
 	PropertyPngError: "Choose a PNG up to 256 × 256 and 128 KiB."
 	MoreControlProperties: More properties
 	InterfaceLayoutEditor: Interface layout editor
+	InventoryCameraShift: Shift camera when bag or NPC opens
 	InvasionProgress: Invasion progress
 	Inventory: Inventory
 	InventoryControls: Inventory controls

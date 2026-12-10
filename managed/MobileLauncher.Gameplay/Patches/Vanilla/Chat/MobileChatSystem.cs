@@ -203,7 +203,7 @@ public sealed class MobileChatSystem : MobileSystem
 		}
 		wheel = mouse.ScrollWheelValue;
 		pointerWasDown = down; lastPointer = pointer;
-		if (down || BlocksControl(pointer)) Main.LocalPlayer.mouseInterface = true;
+		if (down || !MobileTouchInput.UsingTouch && BlocksControl(pointer)) Main.LocalPlayer.mouseInterface = true;
 	}
 
 	private bool ReadChatPointer(ref Vector2 point, out bool cancelled)

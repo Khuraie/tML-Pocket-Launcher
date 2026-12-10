@@ -116,6 +116,7 @@ internal static class MobileSettingsCatalog
 				Choice("MinimapSize", () => new[] { Text("Small"), Text("Large") },
 					() => c.LargeMinimap ? 1 : 0, v => c.LargeMinimap = v == 1);
 				items[^1].ModSetting = true;
+				Toggle("InventoryCameraShift", () => c.InventoryCameraShift, v => c.InventoryCameraShift = v, true);
 				Toggle("ItemNames", () => Main.showItemText, v => Main.showItemText = v);
 				Toggle("HighlightNewItems", () => ItemSlot.Options.HighlightNewItems, v => ItemSlot.Options.HighlightNewItems = v);
 				Toggle("OpaqueTooltips", () => Main.SettingsEnabled_OpaqueBoxBehindTooltips, v => Main.SettingsEnabled_OpaqueBoxBehindTooltips = v);

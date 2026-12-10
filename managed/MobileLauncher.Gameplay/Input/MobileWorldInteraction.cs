@@ -257,7 +257,7 @@ internal static partial class MobileWorldInteraction
 			Main.SmartCursorWanted_Mouse = player.controlSmart = false;
 			player.controlUseTile = false;
 			player.controlUseItem = true;
-			if (directToolStarted) player.delayUseItem = false;
+			player.delayUseItem = false;
 			// Re-arm single-use placeables only after Terraria finishes the previous use.
 			if (directToolStarted || placementHeld && player.itemAnimation == 0 && player.itemTime == 0)
 				player.releaseUseItem = true;
@@ -439,10 +439,11 @@ internal static partial class MobileWorldInteraction
 
 	private static bool OverUi(Vector2 point)
 	{
+		if (MobileChatSystem.BlocksControl(point)) return true;
 		// The bag hit-tests each finger. Vanilla's hover flags can still refer to a slot
 		// even when the next finger starts on an uncovered tile.
 		if (Main.playerInventory) {
-			if (MobileCalamityUiSystem.HitsInteractivePanel(point) || MobileChatSystem.BlocksControl(point)) return true;
+			if (MobileCalamityUiSystem.HitsInteractivePanel(point)) return true;
 		}
 		else if (Main.blockMouse || Main.LocalPlayer.lastMouseInterface && !MobileJoystickInput.HasAnyControlTouch) return true;
 		return MobileMinimapSystem.TouchBounds().Contains(point.ToPoint());

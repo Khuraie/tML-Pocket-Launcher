@@ -129,6 +129,7 @@ public class MobileJoystickConfig
 	public bool UseMobileMinimap { get; set; } = true;
 
 	public bool LargeMinimap { get; set; }
+	public bool InventoryCameraShift { get; set; } = true;
 	public int PerformanceHudDetail { get; set; } = 1;
 
 	public MobileControlLayoutMode ControlLayout { get; set; } = DefaultControlLayout;

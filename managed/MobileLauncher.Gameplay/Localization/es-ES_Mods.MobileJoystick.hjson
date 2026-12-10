@@ -761,6 +761,7 @@
     "PropertyPngError": "PNG ≤ 256 × 256, 128 KiB",
     "MoreControlProperties": "Más propiedades",
     "InterfaceLayoutEditor": "Editor de diseño de interfaz",
+    "InventoryCameraShift": "Desplazar cámara al abrir inventario o PNJ",
     "InvasionProgress": "Progresos en la invasión",
     "Inventory": "Inventario",
     "InventoryControls": "Controles de inventario",

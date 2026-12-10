@@ -28,7 +28,7 @@ internal static class MobileDashInput
         bool pressed = MobileJoystickInput.WasActionPressed(MobileControlAction.Dash);
         if (!pressed && next == TapPhase.Idle) return;
         if (!MobileJoystickInput.EnabledThisFrame || Main.gamePaused || Main.mapFullscreen || Main.playerInventory
-            || Main.drawingPlayerChat || MobileChatSystem.IsOpen || MobileJoystickInput.ControlsHidden) {
+            || Main.drawingPlayerChat || MobileJoystickInput.ControlsHidden) {
             Reset();
             return;
         }

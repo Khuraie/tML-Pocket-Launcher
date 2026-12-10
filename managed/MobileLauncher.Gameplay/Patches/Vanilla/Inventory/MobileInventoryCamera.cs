@@ -9,7 +9,8 @@ public partial class MobileInventorySystem
 	private readonly MobileInventoryCameraMotion inventoryCamera = new();
 	private float previousInventoryCameraOffset;
 	private Vector2 previousInventoryCameraPosition;
-	internal static bool CameraOpen => (Active || MobileNpcDialogSystem.IsTalking)
+	internal static bool CameraOpen => MobileJoystickConfig.Instance?.InventoryCameraShift != false
+		&& (Active || MobileNpcDialogSystem.IsTalking)
 		&& !Main.mapFullscreen && !MobileMenuSystem.EditingCustomControls;
 
 	private void UpdateInventoryCamera(On_Main.orig_DoDraw_UpdateCameraPosition orig)
