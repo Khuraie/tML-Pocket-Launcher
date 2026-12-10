@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 
 namespace MobileLauncher.Bootstrap.Runtime;
@@ -12,6 +15,7 @@ public sealed class GameAssemblyResolver : IDisposable
     private readonly string _assemblyDirectory;
     private readonly string? _compatibilityDirectory;
     private readonly Lazy<IReadOnlyDictionary<string, string[]>> _assemblyIndex;
+    private readonly ConcurrentDictionary<string, bool> _referenceAssemblyCache = new(StringComparer.OrdinalIgnoreCase);
 
     public GameAssemblyResolver(string assemblyDirectory, string? compatibilityDirectory = null)
     {
@@ -50,9 +54,9 @@ public sealed class GameAssemblyResolver : IDisposable
         }
 
         var resolvedPath = candidates.FirstOrDefault(candidate =>
-            MatchesAssembly(candidate, requestedAssembly, requireExactVersion: true));
+            !IsReferenceAssembly(candidate) && MatchesAssembly(candidate, requestedAssembly, requireExactVersion: true));
         resolvedPath ??= candidates.FirstOrDefault(candidate =>
-            MatchesAssembly(candidate, requestedAssembly, requireExactVersion: false));
+            !IsReferenceAssembly(candidate) && MatchesAssembly(candidate, requestedAssembly, requireExactVersion: false));
         if (resolvedPath is null)
         {
             return null;
@@ -63,14 +67,27 @@ public sealed class GameAssemblyResolver : IDisposable
 
     private Assembly? OnResolving(AssemblyLoadContext context, AssemblyName requestedAssembly)
     {
-        var path = FindAssemblyPath(requestedAssembly);
-        if (path is null)
+        for (int attempt = 0; attempt < 4; attempt++)
         {
-            return null;
+            var path = FindAssemblyPath(requestedAssembly);
+            if (path is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                Console.WriteLine($"[MobileLauncher.Bootstrap] Resolved {requestedAssembly.FullName} from {path}");
+                return context.LoadFromAssemblyPath(path);
+            }
+            catch (BadImageFormatException)
+            {
+                // Mark non-standard metadata-only/reference DLLs and retry remaining candidates.
+                _referenceAssemblyCache[path] = true;
+            }
         }
 
-        Console.WriteLine($"[MobileLauncher.Bootstrap] Resolved {requestedAssembly.FullName} from {path}");
-        return context.LoadFromAssemblyPath(path);
+        return null;
     }
 
     private Assembly? OnAssemblyResolve(object? sender, ResolveEventArgs args) =>
@@ -90,7 +107,6 @@ public sealed class GameAssemblyResolver : IDisposable
         }
 
         return Directory.EnumerateFiles(libraryDirectory, "*.dll", SearchOption.AllDirectories)
-            .Where(path => !IsReferenceAssembly(path))
             .Select(path => (Name: Path.GetFileName(path)!, Path: path))
             .GroupBy(file => file.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
@@ -128,32 +144,62 @@ public sealed class GameAssemblyResolver : IDisposable
             !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ANDROID_ROOT"));
     }
 
-    private static bool IsReferenceAssembly(string path)
+    private bool IsReferenceAssembly(string path) =>
+        _referenceAssemblyCache.GetOrAdd(path, static p => ProbeIsReferenceAssembly(p));
+
+    private static bool ProbeIsReferenceAssembly(string path)
     {
-        var probeContext = new AssemblyLoadContext(
-            $"MobileLauncher.Bootstrap.ReferenceProbe.{Guid.NewGuid():N}",
-            isCollectible: true);
         try
         {
-            // Probe from bytes so collectible assembly inspection never locks the
-            // user's package files on Windows while the context awaits GC.
             using var stream = File.OpenRead(path);
-            probeContext.LoadFromStream(stream);
+            using var peReader = new PEReader(stream);
+            if (!peReader.HasMetadata)
+            {
+                return false;
+            }
+
+            var reader = peReader.GetMetadataReader();
+            if (!reader.IsAssembly)
+            {
+                return false;
+            }
+
+            foreach (var handle in reader.GetAssemblyDefinition().GetCustomAttributes())
+            {
+                var attribute = reader.GetCustomAttribute(handle);
+                StringHandle attrTypeName = default;
+                StringHandle attrNamespace = default;
+                if (attribute.Constructor.Kind == HandleKind.MemberReference)
+                {
+                    var memberRef = reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor);
+                    if (memberRef.Parent.Kind == HandleKind.TypeReference)
+                    {
+                        var typeRef = reader.GetTypeReference((TypeReferenceHandle)memberRef.Parent);
+                        attrTypeName = typeRef.Name;
+                        attrNamespace = typeRef.Namespace;
+                    }
+                }
+                else if (attribute.Constructor.Kind == HandleKind.MethodDefinition)
+                {
+                    var methodDef = reader.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor);
+                    var typeDef = reader.GetTypeDefinition(methodDef.GetDeclaringType());
+                    attrTypeName = typeDef.Name;
+                    attrNamespace = typeDef.Namespace;
+                }
+
+                if (!attrTypeName.IsNil &&
+                    reader.StringComparer.Equals(attrTypeName, "ReferenceAssemblyAttribute") &&
+                    reader.StringComparer.Equals(attrNamespace, "System.Runtime.CompilerServices"))
+                {
+                    return true;
+                }
+            }
+
             return false;
         }
-        catch (BadImageFormatException exception)
-        {
-            return exception.Message.Contains(
-                "Reference assemblies cannot be loaded",
-                StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception exception) when (exception is IOException or FileLoadException)
+        catch (Exception exception) when (exception is IOException or BadImageFormatException or UnauthorizedAccessException)
         {
             return false;
-        }
-        finally
-        {
-            probeContext.Unload();
         }
     }
 

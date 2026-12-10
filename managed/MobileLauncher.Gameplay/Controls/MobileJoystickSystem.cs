@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameInput;
 using Terraria.GameContent;
@@ -33,6 +34,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		On_Main.DrawCursor += DrawNativeCursor;
 		On_Main.DrawThickCursor += DrawNativeCursorBorder;
 		On_Main.Draw += DrawTitleCursor;
+		On_Main.DrawInterface += ClearSynthesizedMouseBeforeInterface;
 		On_Player.QuickGrapple += MobileJoystickInput.AimNativeGrapple;
 		On_Player.LookForTileInteractions += MobileWorldInteraction.LookForInteractions;
 		IL_Player.ItemCheck_ManageRightClickFeatures += MobileWorldInteraction.AllowCombatAlternateUse;
@@ -56,6 +58,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			On_Main.DrawCursor -= DrawNativeCursor;
 			On_Main.DrawThickCursor -= DrawNativeCursorBorder;
 			On_Main.Draw -= DrawTitleCursor;
+			On_Main.DrawInterface -= ClearSynthesizedMouseBeforeInterface;
 		}
 		if (!Main.dedServ) On_Player.QuickGrapple -= MobileJoystickInput.AimNativeGrapple;
 		if (!Main.dedServ) On_Player.LookForTileInteractions -= MobileWorldInteraction.LookForInteractions;
@@ -97,6 +100,12 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileModKeybinds.Apply();
 		MobileDashInput.ApplyHorizontalTriggers();
 		if (MobileJoystickInput.EnabledThisFrame) MobileMouseButtons.RememberPointer();
+	}
+
+	private static void ClearSynthesizedMouseBeforeInterface(On_Main.orig_DrawInterface orig, Main self, GameTime gameTime)
+	{
+		MobileJoystickInput.ClearSynthesizedWorldMouseLeft();
+		orig(self, gameTime);
 	}
 
 	private static void ApplyItemCheckInput(On_Player.orig_ItemCheck orig, Player player)
@@ -515,8 +524,15 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, slot.Width / 52f * .9f, 32f, Color.White);
 
 		if (item.stack > 1) {
-			Terraria.UI.Chat.ChatManager.DrawColorCodedStringWithShadow(spriteBatch, FontAssets.ItemStack.Value, FormatStack(item.stack),
-				new Vector2(slot.X + 3f * scale, slot.Bottom - 15f * scale), Color.White, 0f, Vector2.Zero, new Vector2(.72f * scale));
+			var font = FontAssets.ItemStack.Value;
+			string stackText = FormatStack(item.stack);
+			Vector2 pos = new(slot.X + 3f * scale, slot.Bottom - 15f * scale);
+			Vector2 textScale = new(.72f * scale);
+			Color shadow = Color.Black;
+			Vector2[] dirs = Terraria.UI.Chat.ChatManager.ShadowDirections;
+			for (int i = 0; i < dirs.Length; i++)
+				spriteBatch.DrawString(font, stackText, pos + dirs[i] * 2f, shadow, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+			spriteBatch.DrawString(font, stackText, pos, Color.White, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
 		}
 	}
 

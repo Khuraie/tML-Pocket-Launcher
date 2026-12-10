@@ -146,8 +146,16 @@ internal static class MobileJoystickLayout
 	private static MobileCustomControl FindHotbarButton(MobileCustomPreset preset, MobileControlAction action)
 	{
 		MobileCustomControl first = null;
-		string defaultId = "button-" + action;
-		string launcherBinding = "ACTION_" + action;
+		string defaultId = action switch {
+			MobileControlAction.Inventory => "button-Inventory",
+			MobileControlAction.Settings => "button-Settings",
+			_ => "button-" + action
+		};
+		string launcherBinding = action switch {
+			MobileControlAction.Inventory => "ACTION_Inventory",
+			MobileControlAction.Settings => "ACTION_Settings",
+			_ => "ACTION_" + action
+		};
 		foreach (var control in preset.Controls) {
 			if (control.Kind != MobileCustomControlKind.Button) continue;
 			if (control.Launcher == null ? control.Action != action

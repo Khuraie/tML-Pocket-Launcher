@@ -74,22 +74,29 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		drawingHudBuffs = false;
 	}
 
-	private static ulong cachedToolbarTick = ulong.MaxValue;
-	private static int cachedToolbarWidth, cachedToolbarHeight;
+	private readonly record struct ToolbarKey(MobileJoystickConfig Config, int Width, int Height, bool Overlay, float UiScaleWanted,
+		float ControlScale, int EdgePadding, MobileControlLayoutMode Mode, bool ShowTopButtons, MobileHotbarOrientation Orientation,
+		MobileInterfaceLayoutProfile Profile, int ProfileVersion, MobileCustomPreset Preset, int PresetControlCount);
+	private static bool hasCachedToolbar;
+	private static ToolbarKey cachedToolbarKey;
 	private readonly record struct ToolbarGeometry(Rectangle Bounds, Rectangle TopRow, Rectangle AlphaDown, Rectangle AlphaUp);
 	private static ToolbarGeometry cachedToolbar;
-	private static bool cachedOverlayVisible;
 
 	private static Rectangle Toolbar(int width, int height) => GetToolbar(width, height).Bounds;
 
 	private static ToolbarGeometry GetToolbar(int width, int height)
 	{
-		ulong tick = Main.GameUpdateCount;
+		var config = MobileJoystickConfig.Instance;
 		bool overlay = MobileJoystickLayout.OverlayMapVisible;
-		if (tick == cachedToolbarTick && width == cachedToolbarWidth && height == cachedToolbarHeight && overlay == cachedOverlayVisible && !MobileMenuSystem.DrawingEditorHud) {
+		var profile = MobileMenuSystem.InterfaceLayoutDraft ?? config?.InterfaceLayout;
+		var preset = MobileJoystickLayout.GetCustomPreset(config);
+		var key = new ToolbarKey(config, width, height, overlay, Main.UIScaleWanted, config?.ControlScale ?? 1.8f,
+			config?.EdgePadding ?? 18, config?.ControlLayout ?? default, config?.ShowTopButtons ?? false,
+			config?.HotbarOrientation ?? MobileHotbarOrientation.Vertical, profile, profile?.Version ?? 0,
+			preset, preset?.Controls?.Count ?? 0);
+		if (hasCachedToolbar && key.Equals(cachedToolbarKey) && !MobileMenuSystem.DrawingEditorHud && !MobileMenuSystem.EditingCustomControls) {
 			return cachedToolbar;
 		}
-		var config = MobileJoystickConfig.Instance;
 		Rectangle bounds = Rectangle.Empty, topRow = Rectangle.Empty, down = Rectangle.Empty, up = Rectangle.Empty;
 		foreach (var button in MobileJoystickLayout.CreateControlsLayout(config, width, height).Buttons) {
 			if (!MobileJoystickLayout.IsToolbarButton(button) || button.Center.X < width * .5f || button.Center.Y >= height * .25f) continue;
@@ -99,10 +106,8 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 			else if (button.Action == MobileControlAction.MapAlphaUp) up = box;
 			else topRow = topRow.IsEmpty ? box : Rectangle.Union(topRow, box);
 		}
-		cachedToolbarTick = tick;
-		cachedToolbarWidth = width;
-		cachedToolbarHeight = height;
-		cachedOverlayVisible = overlay;
+		cachedToolbarKey = key;
+		hasCachedToolbar = true;
 		return cachedToolbar = new(bounds, topRow, down, up);
 	}
 
@@ -233,19 +238,29 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 
 	// Map drawing, hit testing and dependent HUD layers all need the same meter positions.
 	private readonly record struct MeterGeometry(Rectangle Bounds, Point Shift);
-	private readonly record struct MeterKey(ulong Tick, int Width, int Height, bool Inventory, float Ui,
-		MobileInterfaceLayoutProfile Profile, int ProfileVersion, bool VanillaMap, Rectangle Map, bool OverlayVisible);
+	private readonly record struct MeterKey(int Width, int Height, bool Inventory, float Ui,
+		MobileInterfaceLayoutProfile Profile, int ProfileVersion, bool VanillaMap, Rectangle Map, bool OverlayVisible,
+		string ActiveSetKey, int LifeMax, int LifeMax2, int ManaMax, int ManaMax2,
+		MobileHotbarOrientation Orientation, int EdgePadding, float ControlScale, bool ShowTopButtons, bool HorizontalHook);
 	private static MeterKey? meterKey;
 	private static MeterGeometry? cachedLife, cachedMana;
+	private static ReLogic.Content.Asset<Texture2D> fancyHeartSingle, fancyHeartRight, fancyHeartLeft;
 
 	private static MeterGeometry ResolveMeter(MobileInterfaceRegion region, int width, int height)
 	{
 		bool vanillaMap = MobileMinimapSystem.HasVanillaMinimap;
-		var profile = MobileMenuSystem.InterfaceLayoutDraft ?? MobileJoystickConfig.Instance?.InterfaceLayout;
-		var key = new MeterKey(Main.GameUpdateCount, width, height, Main.playerInventory, MobileUiScale.SliderValue,
-			profile, profile?.Version ?? 0, vanillaMap, vanillaMap ? MapObstacle(width, height) : Rectangle.Empty, MobileJoystickLayout.OverlayMapVisible);
+		var config = MobileJoystickConfig.Instance;
+		var profile = MobileMenuSystem.InterfaceLayoutDraft ?? config?.InterfaceLayout;
+		var player = Main.LocalPlayer;
+		string setKey = Main.ResourceSetsManager?.ActiveSetKeyName ?? string.Empty;
+		var key = new MeterKey(width, height, Main.playerInventory, MobileUiScale.SliderValue,
+			profile, profile?.Version ?? 0, vanillaMap, vanillaMap ? MapObstacle(width, height) : Rectangle.Empty,
+			MobileJoystickLayout.OverlayMapVisible, setKey,
+			player?.statLifeMax ?? 0, player?.statLifeMax2 ?? 0, player?.statManaMax ?? 0, player?.statManaMax2 ?? 0,
+			config?.HotbarOrientation ?? MobileHotbarOrientation.Vertical, config?.EdgePadding ?? 18,
+			config?.ControlScale ?? 1.8f, config?.ShowTopButtons ?? false, horizontalHookAvailable);
 		ref var cached = ref (region == MobileInterfaceRegion.Life ? ref cachedLife : ref cachedMana);
-		if (meterKey != key || MobileMenuSystem.DrawingEditorHud) {
+		if (meterKey != key || MobileMenuSystem.DrawingEditorHud || MobileMenuSystem.EditingCustomControls) {
 			meterKey = key;
 			cachedLife = cachedMana = null;
 		} else if (cached is { } known) return known;
@@ -294,8 +309,11 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 				const string folder = "Images/UI/PlayerResourceSets/FancyClassic/Heart_";
 				int rowTop = 15 + (fancy.ConfigKey == "NewWithText" ? 6 : 0) + (hearts > 10 ? 28 : 0);
 				bool single = hearts == 1 || hearts == 11;
-				int endHeight = Main.Assets.Request<Texture2D>(folder + (single ? "Single_Fancy" : "Right_Fancy")).Height() - 4;
-				int rowHeight = single ? endHeight : Math.Max(endHeight, Main.Assets.Request<Texture2D>(folder + "Left").Height());
+				var endAsset = single
+					? (fancyHeartSingle ??= Main.Assets.Request<Texture2D>(folder + "Single_Fancy"))
+					: (fancyHeartRight ??= Main.Assets.Request<Texture2D>(folder + "Right_Fancy"));
+				int endHeight = endAsset.Height() - 4;
+				int rowHeight = single ? endHeight : Math.Max(endHeight, (fancyHeartLeft ??= Main.Assets.Request<Texture2D>(folder + "Left")).Height());
 				bottom = rowTop + rowHeight;
 			}
 			return Pixels(width / ui - 310 + LifeOffset(width, toolbar, ui), 0, 274, bottom - LifeLift);

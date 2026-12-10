@@ -93,6 +93,8 @@ public partial class MobileMenuSystem : MobileSystem
 		&& string.Equals(editor.SelectedModName, name, StringComparison.OrdinalIgnoreCase);
 
 	private static readonly FieldInfo legacyDrawMethod = typeof(LegacyGameInterfaceLayer).GetField("_drawMethod", BindingFlags.Instance | BindingFlags.NonPublic);
+	private sealed class CachedLayerOwner { internal string Name; }
+	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameInterfaceLayer, CachedLayerOwner> layerOwnerCache = new();
 
 	internal static bool ShouldHideModLayer(GameInterfaceLayer layer)
 	{
@@ -105,6 +107,14 @@ public partial class MobileMenuSystem : MobileSystem
 	internal static string GetLayerModName(GameInterfaceLayer layer)
 	{
 		if (MobileExternalUiSystem.SilkyLayerModName(layer) is string consumer) return consumer;
+		if (layerOwnerCache.TryGetValue(layer, out var cached)) return cached.Name;
+		string resolved = ResolveLayerModName(layer);
+		layerOwnerCache.AddOrUpdate(layer, new CachedLayerOwner { Name = resolved });
+		return resolved;
+	}
+
+	private static string ResolveLayerModName(GameInterfaceLayer layer)
+	{
 		string name = layer.Name;
 		int colon = name.IndexOf(':');
 		string prefix = colon > 0 ? name[..colon].Trim() : null;
@@ -114,7 +124,10 @@ public partial class MobileMenuSystem : MobileSystem
 		var owner = layer is LegacyGameInterfaceLayer && legacyDrawMethod?.GetValue(layer) is Delegate draw
 			? draw.Method.DeclaringType?.Assembly : layer.GetType().Assembly;
 		if (owner == null || owner == typeof(GameInterfaceLayer).Assembly || owner == typeof(MobileMenuSystem).Assembly) return null;
-		return ModLoader.Mods.FirstOrDefault(mod => mod.Code == owner && mod.Name != "ModLoader")?.Name;
+		var mods = ModLoader.Mods;
+		for (int i = 0; i < mods.Length; i++)
+			if (mods[i].Code == owner && mods[i].Name != "ModLoader") return mods[i].Name;
+		return null;
 	}
 
 	private static bool TouchEditorOpen => Main.ingameOptionsWindow && MobileControlsSession.Get<MobileMenuSystem>() is { session: true, page: Page.TouchEditor };

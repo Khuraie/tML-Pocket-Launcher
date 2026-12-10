@@ -24,6 +24,8 @@ import java.io.BufferedReader
 import java.io.FileReader
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /** Android implementation used by the CoreCLR-side JniAndroidBridge. */
 object AndroidBridge {
@@ -164,20 +166,18 @@ object AndroidBridge {
     }
 
     private val thermalLock = Any()
+    private val thermalExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "tMLPocketThermal").apply { isDaemon = true }
+    }
+    private var thermalPollFuture: ScheduledFuture<*>? = null
     private var thermalPollingActive = false
     private var lastThermalPollElapsedMs = 0L
     private var lastThermalPressure = THERMAL_PRESSURE_NORMAL
-    private val thermalPollRunnable = object : Runnable {
-        override fun run() {
-            val active = synchronized(thermalLock) { thermalPollingActive }
-            if (!active) return
-            val activity = currentActivity() ?: return
-            pollThermalState(activity)
-            val stillActive = synchronized(thermalLock) { thermalPollingActive }
-            if (stillActive) {
-                mainHandler.postDelayed(this, THERMAL_POLL_INTERVAL_MS)
-            }
-        }
+    private val thermalPollRunnable = Runnable {
+        val active = synchronized(thermalLock) { thermalPollingActive }
+        if (!active) return@Runnable
+        val activity = currentActivity() ?: return@Runnable
+        pollThermalState(activity)
     }
 
     private val javaHintLock = Any()
@@ -227,14 +227,19 @@ object AndroidBridge {
         if (activityReference?.get() !== activity) return
         NativeCoreClr.nativeSetAdpfPaused(false)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val delayMs = synchronized(thermalLock) {
+        synchronized(thermalLock) {
             thermalPollingActive = true
             val now = SystemClock.elapsedRealtime()
             val elapsed = if (lastThermalPollElapsedMs == 0L) THERMAL_POLL_INTERVAL_MS else now - lastThermalPollElapsedMs
-            (THERMAL_POLL_INTERVAL_MS - elapsed).coerceAtLeast(0L)
+            val delayMs = (THERMAL_POLL_INTERVAL_MS - elapsed).coerceAtLeast(0L)
+            thermalPollFuture?.cancel(false)
+            thermalPollFuture = thermalExecutor.scheduleWithFixedDelay(
+                thermalPollRunnable,
+                delayMs,
+                THERMAL_POLL_INTERVAL_MS,
+                TimeUnit.MILLISECONDS,
+            )
         }
-        mainHandler.removeCallbacks(thermalPollRunnable)
-        mainHandler.postDelayed(thermalPollRunnable, delayMs)
     }
 
     fun onActivityPaused(activity: Activity) {
@@ -408,8 +413,9 @@ object AndroidBridge {
     private fun stopThermalPolling() {
         synchronized(thermalLock) {
             thermalPollingActive = false
+            thermalPollFuture?.cancel(false)
+            thermalPollFuture = null
         }
-        mainHandler.removeCallbacks(thermalPollRunnable)
     }
 
     private fun closeJavaHintSession() {

@@ -112,8 +112,14 @@ internal static class MobileKeyboardBindings
 		if (profile == null || MobileTextInputSystem.HasTextReader) return;
 		// The later Main.keyState merge does not populate tModLoader's mod triggers.
 		foreach (var binding in profile.InputModes[InputMode.Keyboard].KeyStatus) {
-			if (binding.Key.Contains('/') && binding.Value.Contains(name, StringComparer.OrdinalIgnoreCase))
-				MobileModKeybinds.Hold(binding.Key);
+			if (!binding.Key.Contains('/')) continue;
+			var list = binding.Value;
+			for (int i = 0; i < list.Count; i++) {
+				if (string.Equals(list[i], name, StringComparison.OrdinalIgnoreCase)) {
+					MobileModKeybinds.Hold(binding.Key);
+					break;
+				}
+			}
 		}
 	}
 	internal static bool IsHeld(string name) => name != null && byName.TryGetValue(name, out Keys key) && held.Contains(key);

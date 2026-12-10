@@ -29,6 +29,8 @@ internal static class MobilePerformanceHud
 	private static bool hasBounds;
 	private static Rectangle measuredDefault;
 	private static Point measuredViewport;
+	private static Point cachedSafeViewportSize;
+	private static Rectangle cachedSafeViewport;
 	private static bool ShowInWorld => Visible && !Main.gameMenu && !Main.hideUI && Main.hasFocus
 		&& (!Main.ingameOptionsWindow || MobileMenuSystem.DrawingEditorHud) && !Main.inFancyUI && !Main.playerInventory && !Main.mapFullscreen
 		&& !Main.drawingPlayerChat && !MobileChatSystem.IsOpen && !Main.editSign && !Main.editChest
@@ -67,8 +69,11 @@ internal static class MobilePerformanceHud
 		}
 
 		int w = PlayerInput.RealScreenWidth, h = PlayerInput.RealScreenHeight;
-		var layout = new MobileInventoryLayout(w, h);
-		var safe = layout.SafeViewport;
+		if (cachedSafeViewportSize.X != w || cachedSafeViewportSize.Y != h) {
+			cachedSafeViewport = new MobileInventoryLayout(w, h).SafeViewport;
+			cachedSafeViewportSize = new Point(w, h);
+		}
+		var safe = cachedSafeViewport;
 		if (safe.Width <= 0 || safe.Height <= 0) { ClearBounds(); return; }
 		var config = MobileJoystickConfig.Instance;
 		int detail = Math.Clamp(config.PerformanceHudDetail, 0, 2);

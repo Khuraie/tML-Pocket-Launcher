@@ -75,10 +75,14 @@ internal class LauncherController(private val context: Context) {
     private fun currentInstallation() = installer.installation(instances.versionId())
     private var migratedTouchMod: File? = null
     private val patches = PatchRepository(context)
-    private val client get() = TmlReleaseClient(TmlReleaseSource.forCountry(
-        runCatching { context.getSystemService(TelephonyManager::class.java)?.networkCountryIso }.getOrNull(),
-        Resources.getSystem().configuration.locales[0].country,
-    ))
+    @Volatile private var cachedReleaseSource: TmlReleaseSource? = null
+    private fun resolveReleaseSource(): TmlReleaseSource =
+        TmlReleaseSource.forCountry(
+            runCatching { context.getSystemService(TelephonyManager::class.java)?.networkCountryIso }.getOrNull(),
+            Resources.getSystem().configuration.locales[0].country,
+        ).also { cachedReleaseSource = it }
+    private val releaseSource get() = cachedReleaseSource ?: resolveReleaseSource()
+    private val client get() = TmlReleaseClient(releaseSource)
     private val releases = java.util.concurrent.ConcurrentHashMap<String, TmlRelease>()
     private val stores = StoreRepository(context)
     private val steamDetails = SteamGameDetailsClient(File(context.cacheDir, "steam-details"))
@@ -123,6 +127,11 @@ internal class LauncherController(private val context: Context) {
     @Volatile private var rendererOptions = emptyList<RendererPluginOption>()
     @Volatile private var cachedPreferences: JSONObject? = null
     private val preferencesVersion = AtomicLong(0L)
+    private var cachedMemInfo: ActivityManager.MemoryInfo? = null
+    private var cachedMemInfoNanos = 0L
+    private var cachedRenderDiagnosticsArmed = false
+    private var cachedHasRenderReport = false
+    private var cachedDiagnosticsNanos = 0L
     private val deviceTotalRamMiB: Long by lazy {
         runCatching {
             val am = context.getSystemService(ActivityManager::class.java) ?: return@runCatching 0L
@@ -235,13 +244,23 @@ internal class LauncherController(private val context: Context) {
         val preferences = currentPreferences()
         val effectiveRuntime = DotnetRuntime.forLaunch(preferences.optString("dotnetRuntime")) { data.optBoolean("net11Installed") }
         val runtime = data.optJSONObject("runtimeAvailability")?.optBoolean(effectiveRuntime.major) == true
-        val memInfo = readMemoryInfo()
+        val nowNanos = System.nanoTime()
+        val memInfo = cachedMemInfo?.takeIf { busy && nowNanos - cachedMemInfoNanos < 2_000_000_000L }
+            ?: readMemoryInfo().also {
+                cachedMemInfo = it
+                cachedMemInfoNanos = nowNanos
+            }
+        if (!busy || nowNanos - cachedDiagnosticsNanos >= 2_000_000_000L) {
+            cachedRenderDiagnosticsArmed = GameCrashReports.armed(context)
+            cachedHasRenderReport = GameCrashReports.latestDiagnostics(context) != null
+            cachedDiagnosticsNanos = nowNanos
+        }
         return result
             .put("runtime", runtime)
             .put("gameRunning", gameRunning())
             .put("ready", data.optBoolean("ready") && runtime)
             .put("effectiveRuntime", effectiveRuntime.major)
-            .put("releaseSource", client.source.label)
+            .put("releaseSource", releaseSource.label)
             .put("systemLocale", context.resources.configuration.locales[0].toLanguageTag())
             .put("busy", busy)
             .put("operationBusy", operationBusy)
@@ -258,8 +277,8 @@ internal class LauncherController(private val context: Context) {
             .put("launchStage", launchStage ?: JSONObject.NULL)
             .put("storageGranted", gameStorage.granted)
             .put("preferences", preferences)
-            .put("renderDiagnosticsArmed", GameCrashReports.armed(context))
-            .put("hasRenderReport", GameCrashReports.latestDiagnostics(context) != null)
+            .put("renderDiagnosticsArmed", cachedRenderDiagnosticsArmed)
+            .put("hasRenderReport", cachedHasRenderReport)
             .put("dotnetRuntimes", JSONArray(DotnetRuntime.supported.map { it.major }))
             .put("renderers", rendererOptionsJson())
             .put("deviceTotalRamMiB", deviceTotalRamMiB)
@@ -275,6 +294,8 @@ internal class LauncherController(private val context: Context) {
 
     fun launcherResumed() {
         handedOff = false
+        cachedReleaseSource = null
+        cachedDiagnosticsNanos = 0L
         emit()
         val instance = data.optString("activeInstance")
         if (closed || busy) return
