@@ -127,11 +127,11 @@ internal class LauncherController(private val context: Context) {
     @Volatile private var rendererOptions = emptyList<RendererPluginOption>()
     @Volatile private var cachedPreferences: JSONObject? = null
     private val preferencesVersion = AtomicLong(0L)
-    private var cachedMemInfo: ActivityManager.MemoryInfo? = null
-    private var cachedMemInfoNanos = 0L
-    private var cachedRenderDiagnosticsArmed = false
-    private var cachedHasRenderReport = false
-    private var cachedDiagnosticsNanos = 0L
+    @Volatile private var cachedMemInfo: ActivityManager.MemoryInfo? = null
+    @Volatile private var cachedMemInfoNanos = 0L
+    @Volatile private var cachedRenderDiagnosticsArmed = false
+    @Volatile private var cachedHasRenderReport = false
+    @Volatile private var cachedDiagnosticsNanos = 0L
     private val deviceTotalRamMiB: Long by lazy {
         runCatching {
             val am = context.getSystemService(ActivityManager::class.java) ?: return@runCatching 0L

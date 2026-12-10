@@ -76,18 +76,14 @@ void log_error_fmt(const char* fmt, ...) {
 }
 
 bool is_enabled_by_env() {
-    static const bool enabled = []() {
-        const char* frame_cap = std::getenv("TML_GAME_FRAME_RATE_CAP");
-        return (frame_cap == nullptr || std::strcmp(frame_cap, "0") != 0) &&
-            !swappy_is_disabled_env_value(std::getenv("TML_PERF_SWAPPY"));
-    }();
-    return enabled;
+    const char* frame_cap = std::getenv("TML_GAME_FRAME_RATE_CAP");
+    return (frame_cap == nullptr || std::strcmp(frame_cap, "0") != 0) &&
+        !swappy_is_disabled_env_value(std::getenv("TML_PERF_SWAPPY"));
 }
 
 bool is_vk_enabled_by_env() {
-    static const bool enabled = is_enabled_by_env() &&
+    return is_enabled_by_env() &&
         !swappy_is_disabled_env_value(std::getenv("TML_PERF_SWAPPY_VK"));
-    return enabled;
 }
 
 void update_any_active_locked() {
