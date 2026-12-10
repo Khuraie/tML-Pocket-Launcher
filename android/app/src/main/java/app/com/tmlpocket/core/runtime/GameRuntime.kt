@@ -414,6 +414,9 @@ object GameRuntime {
         for (name in listOf(
             "DXVK_DXGI_PATH",
             "DXVK_D3D11_PATH",
+            "DXVK_CONFIG",
+            "DXVK_LOG_LEVEL",
+            "DXVK_LOG_PATH",
             "TML_VULKAN_GLES_FALLBACK",
             "SDL_GPU_DRIVER",
             "FNA3D_OPENGL_DRIVER",
@@ -421,6 +424,8 @@ object GameRuntime {
             "FNA3D_OPENGL_FORCE_CORE_PROFILE",
             "RALCORE_NATIVEDIR",
             "LIBGL_ES",
+            "LIBGL_NOERROR",
+            "LIBGL_PSA_FOLDER",
             "MOBILEGL_BACKEND_TYPE",
             "MG_DIR_PATH",
         )) {
@@ -541,7 +546,7 @@ object GameRuntime {
                 RendererPluginRepository.processAbis(),
             )
             val staged = repository.stage(identity)
-            RendererLaunchEnvironment.forRenderer(staged).forEach { (name, value) ->
+            RendererLaunchEnvironment.forRenderer(staged, cacheRoot = context.cacheDir, diagnostics = diagnose).forEach { (name, value) ->
                 setEnvironment(name, value)
             }
             if (staged.backend == RendererBackend.DXVK) {
@@ -549,7 +554,8 @@ object GameRuntime {
                     if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
                         setEnvironment("TML_PERF_SWAPPY_VK", "0")
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
-                    }
+                        Log.i(TAG, "DXVK Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo)")
+                    } else Log.w(TAG, "DXVK Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
                 }
                 // Load in SONAME dependency order from the verified staging directory
                 // after renderer environment variables and custom Vulkan loader are configured.

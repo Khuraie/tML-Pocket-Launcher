@@ -1,0 +1,64 @@
+package app.com.tmlpocket.feature.renderers
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class RendererLaunchEnvironmentTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    @Test
+    fun dxvkConfiguresMobileThreadsLatencyAndLogSuppression() {
+        val libDir = temp.newFolder("dxvk-libs")
+        val cacheDir = temp.newFolder("cache")
+        val staged = StagedRenderer("dev.tml:dxvk", RendererBackend.DXVK, libDir)
+
+        val normal = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = false, cpuCount = 8)
+        assertEquals("none", normal["DXVK_LOG_PATH"])
+        assertEquals("error", normal["DXVK_LOG_LEVEL"])
+        assertEquals("dxvk.numCompilerThreads = 4; dxgi.maxFrameLatency = 2", normal["DXVK_CONFIG"])
+
+        val diag = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = true, cpuCount = 2)
+        assertEquals("info", diag["DXVK_LOG_LEVEL"])
+        assertEquals("dxvk.numCompilerThreads = 2; dxgi.maxFrameLatency = 2", diag["DXVK_CONFIG"])
+    }
+
+    @Test
+    fun gl4esUsesInternalPsaCacheAndDisablesErrorStallsOutsideDiagnostics() {
+        val libDir = temp.newFolder("gl4es-libs")
+        val cacheDir = temp.newFolder("cache")
+        val staged = StagedRenderer("dev.tml:gl4es", RendererBackend.GL4ES, libDir)
+
+        val normal = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = false)
+        assertEquals("1", normal["LIBGL_NOERROR"])
+        val psaDir = File(cacheDir, "gl4es-psa")
+        assertEquals(psaDir.absolutePath, normal["LIBGL_PSA_FOLDER"])
+        assertTrue(psaDir.isDirectory)
+
+        val diag = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = true)
+        assertFalse(diag.containsKey("LIBGL_NOERROR"))
+    }
+
+    @Test
+    fun mobileGluesPersistsCacheInCacheDirAndSeedsConfigWithoutOverwriting() {
+        val libDir = temp.newFolder("mg-libs")
+        val cacheDir = temp.newFolder("cache")
+        val staged = StagedRenderer("dev.tml:mg", RendererBackend.MOBILEGLUES, libDir)
+
+        val env = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir)
+        val mgDir = File(cacheDir, "mobileglues")
+        assertEquals(mgDir.absolutePath, env["MG_DIR_PATH"])
+        val configFile = File(mgDir, "config.json")
+        assertTrue(configFile.isFile)
+        assertEquals("""{"enableANGLE":0,"enableNoError":0,"maxGlslCacheSize":64}""", configFile.readText())
+
+        configFile.writeText("""{"maxGlslCacheSize":128}""")
+        RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir)
+        assertEquals("""{"maxGlslCacheSize":128}""", configFile.readText())
+    }
+}

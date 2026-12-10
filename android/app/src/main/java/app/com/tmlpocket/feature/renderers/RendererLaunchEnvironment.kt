@@ -3,12 +3,26 @@ package app.com.tmlpocket.feature.renderers
 import java.io.File
 
 object RendererLaunchEnvironment {
-    fun forRenderer(renderer: StagedRenderer?): Map<String, String> =
+    // Verified against MobileGlues settings.h: enableANGLE=0 (DisableIfPossible),
+    // enableNoError=0 (Auto), maxGlslCacheSize=64 (MiB; missing config.json forces 0).
+    private const val DEFAULT_MOBILEGLUES_CONFIG =
+        """{"enableANGLE":0,"enableNoError":0,"maxGlslCacheSize":64}"""
+
+    fun forRenderer(
+        renderer: StagedRenderer?,
+        cacheRoot: File? = null,
+        diagnostics: Boolean = false,
+        cpuCount: Int = Runtime.getRuntime().availableProcessors(),
+    ): Map<String, String> =
         if (renderer == null) emptyMap()
         else buildMap {
             if (renderer.backend == RendererBackend.DXVK) {
                 put("DXVK_DXGI_PATH", File(renderer.libraryDirectory, "libdxvk_dxgi.so").absolutePath)
                 put("DXVK_D3D11_PATH", File(renderer.libraryDirectory, "libdxvk_d3d11.so").absolutePath)
+                put("DXVK_LOG_PATH", "none")
+                put("DXVK_LOG_LEVEL", if (diagnostics) "info" else "error")
+                val compilerThreads = (cpuCount / 2).coerceIn(2, 4)
+                put("DXVK_CONFIG", "dxvk.numCompilerThreads = $compilerThreads; dxgi.maxFrameLatency = 2")
                 put("TML_VULKAN_GLES_FALLBACK", "1")
                 put("FNA3D_FORCE_DRIVER", "D3D11")
                 return@buildMap
@@ -22,6 +36,13 @@ object RendererLaunchEnvironment {
                     put("FNA3D_OPENGL_FORCE_ES3", "0")
                     put("LIBGL_ES", "3")
                     put("FNA3D_MOJOSHADER_PROFILE", "glsl120")
+                    if (!diagnostics) put("LIBGL_NOERROR", "1")
+                    if (cacheRoot != null) {
+                        val psaDir = File(cacheRoot, "gl4es-psa")
+                        if (psaDir.isDirectory || psaDir.mkdirs()) {
+                            put("LIBGL_PSA_FOLDER", psaDir.absolutePath)
+                        }
+                    }
                 }
                 RendererBackend.MOBILEGL -> {
                     put("FNA3D_OPENGL_LIBRARY", File(renderer.libraryDirectory, "libMobileGL.so").absolutePath)
@@ -35,7 +56,12 @@ object RendererLaunchEnvironment {
                     put("FNA3D_OPENGL_LIBRARY", File(renderer.libraryDirectory, "libmobileglues.so").absolutePath)
                     put("FNA3D_OPENGL_FORCE_ES3", "0")
                     put("FNA3D_MOJOSHADER_PROFILE", "glsles3")
-                    val mgDir = File(renderer.libraryDirectory, "mg-data").apply { mkdirs() }
+                    val mgDir = (if (cacheRoot != null) File(cacheRoot, "mobileglues") else File(renderer.libraryDirectory, "mg-data"))
+                        .apply { mkdirs() }
+                    val configFile = File(mgDir, "config.json")
+                    if (!configFile.exists()) {
+                        runCatching { configFile.writeText(DEFAULT_MOBILEGLUES_CONFIG) }
+                    }
                     put("MG_DIR_PATH", mgDir.absolutePath)
                 }
                 RendererBackend.ANGLE -> {
