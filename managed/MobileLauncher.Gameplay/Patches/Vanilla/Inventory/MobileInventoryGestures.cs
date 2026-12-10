@@ -370,6 +370,24 @@ public partial class MobileInventorySystem
 		return null;
 	}
 
+	private bool pendingRightShift;
+
+	private static bool CanRightClickItem(Item item, out bool needsShift)
+	{
+		needsShift = false;
+		if (item == null || item.IsAir) return false;
+		if (ItemLoader.CanRightClick(item)) return true;
+		if (item.ModItem == null || Main.keyState.IsKeyDown(Keys.LeftShift)) return false;
+		KeyboardState previous = Main.keyState;
+		Main.keyState = WithLeftShift(previous);
+		try {
+			if (!ItemLoader.CanRightClick(item)) return false;
+			needsShift = true;
+			return true;
+		}
+		finally { Main.keyState = previous; }
+	}
+
 	private void RightClickSelectedItem()
 	{
 		if (!Active) return;
@@ -391,27 +409,31 @@ public partial class MobileInventorySystem
 		}
 		var slot = target.Value;
 		if (slot.Locked || slot.Item.IsAir && Main.mouseItem.IsAir) return;
+		bool canRightClick = CanRightClickItem(slot.Item, out bool needsShift);
 		if (itemDetailsSource is { } source && source.SameSlot(slot) && ReferenceEquals(source.Item, itemDetailsItem)) {
 			// Mod tooltip hooks can read Mouse.GetState even for items without a CanRightClick action.
 			selectedRightPointer = slot.Bounds.Center.ToVector2();
-			if (Main.mouseItem.IsAir && slot.Item.ModItem != null && !ItemLoader.CanRightClick(slot.Item) && slot.Item.maxStack == 1) return;
+			if (Main.mouseItem.IsAir && slot.Item.ModItem != null && !canRightClick && slot.Item.maxStack == 1) return;
 		}
 		pendingRightSlot = slot;
 		pendingRightItem = slot.Item;
+		pendingRightShift = needsShift;
 	}
 
 	internal static void DispatchSelectedItemRightClick()
 	{
 		var bag = Instance;
 		if (bag.pendingRightSlot is not { } pending) return;
+		bool withShift = bag.pendingRightShift;
 		bag.pendingRightSlot = null;
+		bag.pendingRightShift = false;
 		if (!Active) return;
 		bool atCursor = (MobileJoystickInput.InventoryInteractRepeat || MobileJoystickInput.HasInteractAim) && MobileJoystickInput.InteractTapUsesCursor;
 		Vector2 point = atCursor ? MobileJoystickInput.InteractAimPosition : pending.Bounds.Center.ToVector2();
 		var target = atCursor ? bag.SlotUnderRightClick(point) : bag.SelectedNativeSlot();
 		if (target is not { } current || !current.SameSlot(pending) || current.Context != pending.Context
 			|| current.Locked || !ReferenceEquals(current.Item, bag.pendingRightItem)) return;
-		MobileMouseButtons.RightClickInventorySlot(current.Items, current.Context, current.Index, point);
+		MobileMouseButtons.RightClickInventorySlot(current.Items, current.Context, current.Index, point, withShift);
 	}
 
 	private static Rectangle ActionInset(Rectangle bounds, int x, int y, int w, int h) => new(
@@ -427,9 +449,10 @@ public partial class MobileInventorySystem
 		}
 		if (selectedSlot < 0 || selectedSlot >= 50) return;
 		Item item = Main.LocalPlayer.inventory[selectedSlot];
-		bool rightClick = ItemLoader.CanRightClick(item);
 		bool equip = item.accessory || item.headSlot >= 0 || item.bodySlot >= 0 || item.legSlot >= 0
 			|| item.mountType != MountID.None || (item.shoot > ProjectileID.None && Main.projHook[item.shoot]);
+		bool canRight = CanRightClickItem(item, out bool shiftRight);
+		bool rightClick = canRight && (!shiftRight || !equip);
 		Rectangle r = layout.SelectedAction;
 		InventoryButtonSurface(r, "SlotPurple", item.IsAir ? Color.White * .3f : Color.White * .86f, !item.IsAir);
 		DrawElement(layout.SelectedAction, item.IsAir ? Color.White * .3f : Color.White, "SlotPurple");
@@ -438,7 +461,7 @@ public partial class MobileInventorySystem
 		MobileItemDrawing.DrawSlot(Main.spriteBatch, ref item, 14, icon.TopLeft());
 		Text(rightClick ? T("OpenUse") : equip ? T("Equip") : T("Use"), ActionInset(r, 0, 42, 62, 20), rightClick ? .65f : .8f);
 		if (item.IsAir || !Click(r)) return;
-		if (rightClick) MobileMouseButtons.RightClickInventoryItem(Main.LocalPlayer, selectedSlot);
+		if (rightClick) MobileMouseButtons.RightClickInventoryItem(Main.LocalPlayer, selectedSlot, shiftRight);
 		else if (equip) { ItemSlot.SwapEquip(Main.LocalPlayer.inventory, 0, selectedSlot); Recipe.FindRecipes(); }
 		else { Main.LocalPlayer.selectedItem = selectedSlot; pendingSelectedUse = true; }
 	}

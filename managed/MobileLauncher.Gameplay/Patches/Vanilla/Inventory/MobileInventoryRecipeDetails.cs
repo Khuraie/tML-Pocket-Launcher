@@ -43,7 +43,7 @@ public partial class MobileInventorySystem
 	private int cachedDetailMaterialsPerRow;
 	private Item cachedDetailItem;
 
-	private static KeyboardState WithLeftShift(KeyboardState previous)
+	internal static KeyboardState WithLeftShift(KeyboardState previous)
 	{
 		if (previous == default) return ShiftOnlyKeyState;
 		if (previous.IsKeyDown(Keys.LeftShift)) return previous;

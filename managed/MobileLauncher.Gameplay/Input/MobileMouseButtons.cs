@@ -18,12 +18,13 @@ internal static class MobileMouseButtons
 	private static bool maskTouchLeft;
 	private static bool rightSnapshot;
 
-	internal static void RightClickInventoryItem(Player player, int slot)
-		=> RightClickInventorySlot(player.inventory, Terraria.UI.ItemSlot.Context.InventoryItem, slot, null);
+	internal static void RightClickInventoryItem(Player player, int slot, bool withShift = false)
+		=> RightClickInventorySlot(player.inventory, Terraria.UI.ItemSlot.Context.InventoryItem, slot, null, withShift);
 
-	internal static void RightClickInventorySlot(Item[] items, int context, int slot, Vector2? position)
+	internal static void RightClickInventorySlot(Item[] items, int context, int slot, Vector2? position, bool withShift = false)
 	{
 		var mouse = PlayerInput.MouseInfo;
+		var previousKeys = Main.keyState;
 		Vector2? savedPointer = controlPointer;
 		int x = Main.mouseX, y = Main.mouseY;
 		Item hover = Main.HoverItem;
@@ -31,6 +32,7 @@ internal static class MobileMouseButtons
 		bool right = Main.mouseRight, release = Main.mouseRightRelease, snapshot = rightSnapshot;
 		try {
 			rightSnapshot = Main.mouseRight = Main.mouseRightRelease = true;
+			if (withShift) Main.keyState = MobileInventorySystem.WithLeftShift(previousKeys);
 			if (position is { } point) {
 				controlPointer = point;
 				Main.mouseX = (int)point.X;
@@ -42,6 +44,7 @@ internal static class MobileMouseButtons
 			Terraria.UI.ItemSlot.RightClick(items, context, slot);
 		}
 		finally {
+			Main.keyState = previousKeys;
 			rightSnapshot = snapshot;
 			controlPointer = savedPointer;
 			Main.mouseX = x;
