@@ -3048,5 +3048,21 @@
   "Android 版资源已就绪": "Los recursos de la edición de Android están listos",
   "首次使用时自动准备资源": "Los recursos se preparan automáticamente la primera vez",
   ".NET 11 运行时尚未安装": "Falta el entorno de ejecución de .NET 11",
-  "首次启动游戏时初始化资源": "Los recursos se inicializan al iniciar el juego por primera vez"
+  "首次启动游戏时初始化资源": "Los recursos se inicializan al iniciar el juego por primera vez",
+  "渲染器插件": "Complementos de renderizado",
+  "应用内下载额外渲染器，无需单独安装 APK。": "Descarga renderizadores adicionales dentro de la app sin instalar APK aparte.",
+  "从官方仓库直接下载并校验渲染器插件，无需单独安装 APK。": "Descarga y verifica SHA-256 de complementos de renderizado directamente desde lanzamientos oficiales.",
+  "渲染器插件已就绪": "Complemento de renderizado listo",
+  "全部渲染器插件已下载完成。": "Todos los complementos de renderizado descargados.",
+  "已删除渲染器插件": "Complemento de renderizado eliminado",
+  "下载全部": "Descargar todo",
+  "刷新列表": "Actualizar",
+  "刷新中…": "Actualizando…",
+  "使用中": "Activo",
+  "外部安装": "APK instalado",
+  "OpenGL ES → Vulkan 转换层": "Traductor OpenGL ES → Vulkan",
+  "Vulkan 渲染（Adreno + Turnip 推荐）": "Motor Vulkan (recomendado en Adreno + Turnip)",
+  "轻量 OpenGL → GLES 转换层": "Traductor ligero OpenGL → GLES",
+  "OpenGL 4.x 兼容层": "Capa de compatibilidad OpenGL 4.x",
+  "完整桌面 OpenGL 翻译层": "Traductor completo de OpenGL de escritorio"
 }

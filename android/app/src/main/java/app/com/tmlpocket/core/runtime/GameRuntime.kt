@@ -17,7 +17,7 @@ import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import app.com.tmlpocket.feature.patches.PatchRepository
-import app.com.tmlpocket.feature.renderers.AndroidRendererPluginPackageSource
+import app.com.tmlpocket.feature.renderers.CombinedRendererPluginPackageSource
 import app.com.tmlpocket.feature.renderers.RendererBackend
 import app.com.tmlpocket.feature.renderers.RendererLaunchEnvironment
 import app.com.tmlpocket.feature.renderers.RendererPluginAssetStager
@@ -74,6 +74,7 @@ object GameRuntime {
             setEnvironment("COREHOST_TRACE", "1")
         }
         setEnvironment("TML_ANDROID", "1")
+        setEnvironment("TML_LAUNCHER_VERSION", "${BuildConfig.VERSION_NAME}:${BuildConfig.VERSION_CODE}")
         val metrics = context.resources.displayMetrics
         val landscapeHeight = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1)
         val verticalDpi = if (metrics.heightPixels <= metrics.widthPixels) metrics.ydpi else metrics.xdpi
@@ -543,7 +544,7 @@ object GameRuntime {
         }
         try {
             val repository = RendererPluginRepository(
-                AndroidRendererPluginPackageSource(context),
+                CombinedRendererPluginPackageSource(context),
                 RendererPluginAssetStager(File(context.filesDir, "renderers")),
                 android.os.Build.VERSION.SDK_INT,
                 RendererPluginRepository.processAbis(),

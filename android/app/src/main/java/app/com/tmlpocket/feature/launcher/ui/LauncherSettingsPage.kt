@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -887,9 +888,14 @@ private fun RendererSettings(ui: LauncherUi) {
     var editCustomResolution by rememberSaveable { mutableStateOf(false) }
     var draftWidth by rememberSaveable { mutableStateOf(savedCustomW.toString()) }
     var draftHeight by rememberSaveable { mutableStateOf(savedCustomH.toString()) }
+    var managePlugins by rememberSaveable { mutableStateOf(false) }
+    val rendererPlugins = ui.state.optJSONArray("rendererPlugins").objects()
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
         Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
+        if (rendererPlugins.isNotEmpty()) {
+            RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
+        }
         if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
         if (renderer in setOf("native","vulkan") || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
@@ -978,6 +984,12 @@ private fun RendererSettings(ui: LauncherUi) {
             ui.save("gameFrameRateCap", it.toInt())
         }
         SettingToggle(ui,"highRefreshRate","解锁高刷新率",true)
+    }
+    LaunchedEffect(Unit) {
+        runCatching { ui.request("renderers.catalog", params("force" to false)) }
+    }
+    if (managePlugins) {
+        RendererPluginsSheet(ui, rendererPlugins) { managePlugins = false }
     }
     if (editCustomResolution) {
         val parsedW = draftWidth.trim().toIntOrNull()
@@ -1193,6 +1205,238 @@ private fun AboutSection(ui: LauncherUi) {
             "RotatingartLauncher 触摸、显示、帧率、控制台与联机适配：GPL-3.0，源码位于 external/tML-Pocket-Patches。MobileJoystick 作者为 yu，游戏补丁源码和素材来源见 managed/MobileLauncher.Gameplay。",
             "完整许可文件随 APK 提供。").forEach { Text(ui.t(it)) }
     } },confirmButton={ SettingAction(ui,"关闭") { sheet="" } })
+}
+
+@Composable
+private fun RendererPluginsRow(
+    ui: LauncherUi,
+    plugins: List<JSONObject>,
+    onManage: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    SettingsRow(ui, "渲染器插件", "应用内下载额外渲染器，无需单独安装 APK。") {
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            plugins.forEach { plugin ->
+                val id = plugin.optString("id")
+                val name = plugin.optString("name", id)
+                val identity = plugin.optString("identity")
+                val sizeBytes = plugin.optLong("sizeBytes", 0L)
+                val installed = plugin.optBoolean("installed")
+                val active = plugin.optBoolean("active")
+                val downloading = plugin.optBoolean("downloading")
+                val progress = plugin.optInt("progress", -1).coerceIn(0, 100)
+                val sizeMb = if (sizeBytes > 0L) String.format(Locale.US, "%.1fM", sizeBytes / (1024.0 * 1024.0)) else ""
+                val label = when {
+                    downloading -> "$name ${progress}%"
+                    active -> "● $name"
+                    installed -> "✓ $name"
+                    sizeMb.isNotEmpty() -> "↓ $name · $sizeMb"
+                    else -> "↓ $name"
+                }
+                val shape = RoundedCornerShape(9.dp)
+                val borderColor = when {
+                    active -> colors.primary
+                    downloading -> colors.primary.copy(alpha = 0.7f)
+                    installed -> colors.primary.copy(alpha = 0.45f)
+                    else -> colors.outlineVariant
+                }
+                val containerColor = when {
+                    active -> colors.primaryContainer.copy(alpha = 0.85f)
+                    installed -> colors.primaryContainer.copy(alpha = 0.35f)
+                    else -> colors.surfaceVariant.copy(alpha = 0.45f)
+                }
+                val contentColor = when {
+                    active -> colors.onPrimaryContainer
+                    installed -> colors.primary
+                    else -> colors.onSurface
+                }
+                Box(
+                    Modifier
+                        .height(30.dp)
+                        .clip(shape)
+                        .background(containerColor)
+                        .border(1.dp, borderColor, shape)
+                        .clickable(enabled = !downloading) {
+                            if (installed) {
+                                ui.save("rendererPlugin", identity)
+                            } else {
+                                ui.run {
+                                    ui.request("renderers.download", params("id" to id))
+                                    ui.notify(ui.t("渲染器插件已就绪") + "：$name")
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (downloading) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .drawBehind {
+                                    drawRect(
+                                        color = colors.primary.copy(alpha = 0.28f),
+                                        size = size.copy(width = size.width * (progress / 100f)),
+                                    )
+                                },
+                        )
+                    }
+                    Text(
+                        label,
+                        Modifier.padding(horizontal = 10.dp),
+                        fontSize = 11.sp,
+                        fontWeight = if (active || installed) FontWeight.SemiBold else FontWeight.Medium,
+                        color = contentColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(9.dp))
+                    .clickable(onClick = onManage)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    ui.t("管理"),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RendererPluginsSheet(
+    ui: LauncherUi,
+    plugins: List<JSONObject>,
+    close: () -> Unit,
+) {
+    var refreshing by remember { mutableStateOf(false) }
+    val anyDownloading = plugins.any { it.optBoolean("downloading") }
+    val anyMissing = plugins.any { !it.optBoolean("installed") }
+    val colors = MaterialTheme.colorScheme
+    SettingsSheet(ui, "渲染器插件", "从官方仓库直接下载并校验渲染器插件，无需单独安装 APK。", close) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (anyMissing) {
+                TextButton(
+                    enabled = !anyDownloading,
+                    onClick = {
+                        ui.run {
+                            ui.request("renderers.download", params("all" to true))
+                            ui.notify(ui.t("全部渲染器插件已下载完成。"))
+                        }
+                    },
+                ) { Text(ui.t("下载全部"), fontSize = 12.sp) }
+            }
+            TextButton(
+                enabled = !refreshing && !anyDownloading,
+                onClick = {
+                    refreshing = true
+                    ui.run {
+                        try {
+                            ui.request("renderers.catalog", params("force" to true))
+                        } finally {
+                            refreshing = false
+                        }
+                    }
+                },
+            ) { Text(ui.t(if (refreshing) "刷新中…" else "刷新列表"), fontSize = 12.sp) }
+        }
+        plugins.forEach { plugin ->
+            val id = plugin.optString("id")
+            val name = plugin.optString("name", id)
+            val pkg = plugin.optString("packageName")
+            val identity = plugin.optString("identity")
+            val tag = plugin.optString("tag")
+            val sizeBytes = plugin.optLong("sizeBytes", 0L)
+            val note = plugin.optString("note")
+            val installed = plugin.optBoolean("installed")
+            val downloaded = plugin.optBoolean("downloaded")
+            val externalInstalled = plugin.optBoolean("externalInstalled")
+            val active = plugin.optBoolean("active")
+            val downloading = plugin.optBoolean("downloading")
+            val progress = plugin.optInt("progress", -1).coerceIn(0, 100)
+            val shape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(colors.surfaceVariant.copy(alpha = 0.35f))
+                    .border(
+                        1.dp,
+                        if (active) colors.primary else colors.outlineVariant.copy(alpha = 0.6f),
+                        shape,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        if (tag.isNotEmpty()) {
+                            Text(tag, fontSize = 11.sp, color = colors.onSurfaceVariant)
+                        }
+                        if (sizeBytes > 0L) {
+                            Text(librarySize(sizeBytes), fontSize = 11.sp, color = colors.onSurfaceVariant)
+                        }
+                        if (active) SettingsBadge(ui.t("使用中"))
+                        else if (externalInstalled && !downloaded) SettingsBadge(ui.t("外部安装"))
+                    }
+                    if (note.isNotEmpty()) {
+                        Text(ui.t(note), fontSize = 11.sp, color = colors.onSurfaceVariant)
+                    }
+                    if (downloading) {
+                        LinearProgressIndicator(
+                            progress = { progress / 100f },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        )
+                    }
+                }
+                when {
+                    downloading -> Text("${progress}%", fontSize = 12.sp, color = colors.primary)
+                    installed -> {
+                        if (!active) {
+                            SettingAction(ui, "使用") { ui.save("rendererPlugin", identity) }
+                        }
+                        if (downloaded) {
+                            SettingAction(ui, "删除") {
+                                ui.run {
+                                    ui.request("renderers.delete", params("packageName" to pkg))
+                                    ui.notify(ui.t("已删除渲染器插件") + "：$name")
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        SettingAction(ui, "下载") {
+                            ui.run {
+                                ui.request("renderers.download", params("id" to id))
+                                ui.notify(ui.t("渲染器插件已就绪") + "：$name")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
