@@ -123,8 +123,10 @@ internal static class MobileTouchInput
             nextContactId = 0;
         }
         HasRawContacts = false;
-        UsingTouch = true;
-        SetKeyboardMouseActive(false);
+        if (!preserveContactIdentities) {
+            UsingTouch = true;
+            SetKeyboardMouseActive(false);
+        }
         suppressMouseUntilRelease = false;
         hudFingerThisSample = null;
         keyboardFingers.Clear();
@@ -339,7 +341,7 @@ internal static class MobileTouchInput
                 if (!scratchPresent.Contains(id)) scratchStaleIds.Add(id);
             for (int i = 0; i < scratchStaleIds.Count; i++) contactIds.Remove(scratchStaleIds[i]);
         }
-        bool keyboardMouse = !PlayerInput.UsingGamepad && Main.hasFocus && HardwareInputActive() != 0;
+        bool keyboardMouse = !PlayerInput.UsingGamepad && HardwareInputActive() != 0;
         UsingTouch = !keyboardMouse && !PlayerInput.UsingGamepad;
         SetKeyboardMouseActive(keyboardMouse);
         int count = scratchResult.Count;

@@ -75,11 +75,23 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (!activityResumed || !hasWindowFocus() || event.pointerCount == 0) return
         val tool = event.getToolType(0)
         if (tool == MotionEvent.TOOL_TYPE_FINGER && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) return
+            // Ignore top-edge system gesture swipes (e.g. pulling down the notification shade)
+            // so hardware KB+M mode isn't dropped right before window focus is lost.
+            val topEdgeSlopPx = 28f * resources.displayMetrics.density
+            if (hardwareDeviceId != null && event.y < topEdgeSlopPx) return
             selectHardwareDevice(null)
         } else if (event.isFromSource(InputDevice.SOURCE_MOUSE) && tool == MotionEvent.TOOL_TYPE_MOUSE &&
             event.device?.let { !it.isVirtual && it.supportsSource(InputDevice.SOURCE_MOUSE) } == true &&
             event.actionMasked in mouseActions) {
             selectHardwareDevice(event.deviceId)
+        }
+    }
+
+    private fun verifyHardwareDeviceStillConnected() {
+        val id = hardwareDeviceId ?: return
+        if (InputDevice.getDevice(id) == null) {
+            selectHardwareDevice(null)
         }
     }
 
@@ -565,7 +577,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         inlineName.close()
         activityResumed = false
-        selectHardwareDevice(null)
         if (!sdlLoadFailed() && sdlHasFocus() && !hasWindowFocus()) {
             clearSdlFocus()
             if (bridgeAttached) AndroidBridge.postFocus(false)
@@ -581,6 +592,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onResume() {
         activityResumed = true
+        verifyHardwareDeviceStillConnected()
         sdlOnResume()
         viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         enterImmersiveMode()
@@ -594,8 +606,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         val keepFocusForIme = !hasFocus && shouldKeepFocusForTextInput()
-        if (!hasFocus && !keepFocusForIme) {
-            selectHardwareDevice(null)
+        if (hasFocus) {
+            verifyHardwareDeviceStillConnected()
         }
         sdlOnWindowFocusChanged(hasFocus)
         if (startupVisible) Log.i(TAG, "Startup window focus=$hasFocus alpha=${window.attributes.alpha} flags=0x${window.attributes.flags.toString(16)}")

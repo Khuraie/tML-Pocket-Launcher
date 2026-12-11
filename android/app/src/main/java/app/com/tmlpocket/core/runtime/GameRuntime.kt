@@ -168,7 +168,8 @@ object GameRuntime {
         // Recompiling a hooked method on ARMv7 can leave its Thumb entry invalid.
         val tiering = if (android.os.Process.is64Bit()) "1" else "0"
         setEnvironment("DOTNET_TieredCompilation", tiering)
-        setEnvironment("DOTNET_TC_QuickJitForLoops", tiering)
+        // Keep QuickJitForLoops disabled so hot game/mod loops compile straight to optimized Tier 1.
+        setEnvironment("DOTNET_TC_QuickJitForLoops", "0")
         setEnvironment("DOTNET_TieredPGO", tiering)
         configureXiaomiStartup(context, forStore = false)
         val frameRateCap = preferences.getInt("gameFrameRateCap")
@@ -266,20 +267,16 @@ object GameRuntime {
         val mib = 1024L * 1024L
         val gib = 1024L * mib
         // Marketed 4 GB / 6 GB phones report ~3.5-3.85 GiB / ~5.4-5.85 GiB in MemTotal.
+        // Size from totalMem (like v0.1.17) instead of transient availMem, which excludes cached
+        // background apps that Android reclaims on demand and otherwise halves the GC heap cap.
         val fourGbClass = 3328L * mib
         val totalCapMiB = if (totalMemBytes >= fourGbClass) {
             (minOf(totalMemBytes * 60L / 100L, totalMemBytes - 2L * gib, 12L * gib).coerceAtLeast(1536L * mib) / mib).toInt()
         } else {
             ((totalMemBytes * 50L / 100L).coerceAtLeast(512L * mib) / mib).toInt()
         }
-        val availMiB = if (availMemBytes > 0L) (availMemBytes / mib).toInt() else Int.MAX_VALUE
-        val targetMiB = minOf(totalCapMiB, availMiB)
-        val capped = targetMiB.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxManagedHeapLimitMiB(totalMemBytes))
-        return if (capped >= 2048) {
-            (capped / 1024) * 1024
-        } else {
-            ((capped / 512) * 512).coerceAtLeast(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB)
-        }
+        val capped = totalCapMiB.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxManagedHeapLimitMiB(totalMemBytes))
+        return ((capped / 256) * 256).coerceAtLeast(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB)
     }
 
     internal fun safeMaxManagedHeapLimitMiB(totalMemBytes: Long): Int {
