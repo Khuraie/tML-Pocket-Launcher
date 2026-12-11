@@ -23,6 +23,8 @@ public sealed partial class MobileExternalUiSystem
 			point = MobileSpriteLayerLayout.NativeScreenPoint(Root, screenPoint) / Scale;
 			if (!Available) return null;
 			var hit = Root.GetElementAt(point);
+			if (ReferenceEquals(Root, starsDialogueRoot) && hit == starsDialogueArea && hit != null
+				&& !StarsDialogueTextContains(point)) return null;
 			return hit != null && !hit.IgnoresMouseInteraction && !IsViewportContainer(hit, Root, Scale)
 				&& (Interface == null || hit != Root) ? hit : null;
 		}
@@ -60,8 +62,112 @@ public sealed partial class MobileExternalUiSystem
 	private static event Action<UIState> InterfaceDrawn;
 	private static event Action InterfacesCleared;
 
+	private static Assembly starsAboveAssembly;
+	private static UIState starsDialogueRoot;
+	private static UIElement starsDialogueArea, starsDialogueNext;
+	private static readonly UIElement[] starsChoices = new UIElement[3];
+	private static HashSet<int> starsSeenFingers = new(), starsDownNow = new();
+	private static int starsDialogueTrace;
+	private static int starsFinger = -1, starsQuietFrames;
+	private static UIElement starsPressed;
+	private static Vector2 starsLastPoint;
+	private static readonly MobileModPopupTouch.Sample quietStarsPointer = new(new Vector2(-10000f), MobileModPopupTouch.Phase.Hover, null);
+
+	private static void ClearStarsDialogue()
+	{
+		ResetStarsFinger();
+		Array.Clear(starsChoices);
+		starsDialogueRoot = null;
+		starsDialogueArea = starsDialogueNext = null;
+	}
+
+	private static bool StarsDialogueTextContains(Vector2 point)
+	{
+		var box = starsDialogueArea.GetDimensions();
+		return box.Width > 0 && box.Height > 0 && point.X >= box.X + box.Width * .12f
+			&& point.X <= box.X + box.Width * .88f && point.Y >= box.Y + box.Height * .61f
+			&& point.Y <= box.Y + box.Height * .95f;
+	}
+
+	private static void ResetStarsFinger()
+	{
+		starsFinger = -1;
+		starsPressed = null;
+		starsQuietFrames = 0;
+	}
+
+	private static UIElement StarsButtonAt(Vector2 point)
+	{
+		if (starsDialogueArea == null || starsDialogueArea.Parent != starsDialogueRoot) return null;
+		foreach (var button in starsChoices)
+			if (button?.Parent == starsDialogueArea && button.ContainsPoint(point)) return button;
+		return starsDialogueNext?.Parent == starsDialogueArea && (starsDialogueNext.ContainsPoint(point) || StarsDialogueTextContains(point)) ? starsDialogueNext : null;
+	}
+
+	private static bool HandleStarsFinger(UIState state, float scale)
+	{
+		if (!ReferenceEquals(state, starsDialogueRoot)) return false;
+		if (!Main.hasFocus || Main.ingameOptionsWindow || Main.playerInventory || Main.mapFullscreen || Main.inFancyUI || MobileChatSystem.IsOpen
+			|| MobileJoystickConfig.Instance is not { EnableMobileControls: true, EnableTouchInput: true } || scale <= 0 || starsDialogueArea?.Parent != state) {
+			ResetStarsFinger();
+			return false;
+		}
+		var touches = MobileTouchInput.GetState();
+		(starsSeenFingers, starsDownNow) = (starsDownNow, starsSeenFingers);
+		starsDownNow.Clear();
+		foreach (var touch in touches)
+			if (touch.State is Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Pressed or Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Moved) starsDownNow.Add(touch.Id);
+		foreach (var touch in touches) {
+			var screen = MobileJoystickInput.ScaleTouchPosition(touch.Position);
+			var point = MobileSpriteLayerLayout.NativeScreenPoint(state, screen) / scale;
+			if (starsFinger < 0) {
+				if (!starsDownNow.Contains(touch.Id) || starsSeenFingers.Contains(touch.Id)) continue;
+				var button = StarsButtonAt(point);
+				if (starsDialogueTrace++ < 120) Console.WriteLine($"[StarsTouch] dialogue press screen={screen} local={point} hit={button?.GetType().Name ?? "-"}");
+				if (button == null) continue;
+				starsFinger = touch.Id;
+				starsPressed = button;
+				starsLastPoint = point;
+			}
+			if (starsFinger != touch.Id) continue;
+			if (Vector2.DistanceSquared(starsLastPoint, point) > 28f * 28f || StarsButtonAt(point) != starsPressed) starsPressed = null;
+			if (touch.State is Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Released or Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Invalid) {
+				var clicked = starsPressed;
+				ResetStarsFinger();
+				starsQuietFrames = 3;
+				if (touch.State == Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Released && clicked != null) {
+					Console.WriteLine($"[StarsTouch] direct dialogue click {(clicked == starsDialogueNext ? "next" : "choice")}");
+					clicked.LeftClick(new UIMouseEvent(clicked, point));
+				}
+			}
+			return true;
+		}
+		if (starsFinger >= 0) { ResetStarsFinger(); starsQuietFrames = 3; }
+		if (starsQuietFrames <= 0) return false;
+		starsQuietFrames--;
+		return true;
+	}
+
+	private static void BindStarsDialogue(UIState state)
+	{
+		if (ReferenceEquals(state, starsDialogueRoot) || state.GetType().Assembly != starsAboveAssembly
+			|| state.GetType().FullName != "StarsAbove.UI.VN.VN") return;
+		ClearStarsDialogue();
+		var type = state.GetType();
+		starsDialogueRoot = state;
+		starsDialogueArea = type.GetField("area", Flags)?.GetValue(state) as UIElement;
+		starsDialogueNext = type.GetField("imageButton", Flags)?.GetValue(state) as UIElement;
+		for (int i = 0; i < starsChoices.Length; i++)
+			starsChoices[i] = type.GetField($"dialogueOption{i + 1}", Flags)?.GetValue(state) as UIElement;
+	}
+
 	private static void FindForeignPanelTypes()
 	{
+		starsAboveAssembly = Terraria.ModLoader.ModLoader.TryGetMod("StarsAbove", out var mod) ? mod.Code : null;
+		// This always-drawn location title has a 1000 x 700 container and no input handlers.
+		// Keep drawing it normally, but never register its transparent bounds as a touch target.
+		if (starsAboveAssembly?.GetType("StarsAbove.UI.CelestialCartography.AreaNameUI") is { } areaNameType)
+			foreignStateCache[areaNameType] = false;
 		FindLegacyViews();
 		FindImproveGameLayout();
 		FindSilkyPanels();
@@ -91,6 +197,8 @@ public sealed partial class MobileExternalUiSystem
 		UnloadImproveGame();
 		UnloadSilkyPanels();
 		legacyViews.Clear();
+		ClearStarsDialogue();
+		starsAboveAssembly = null;
 		foreignStateCache.Clear();
 		rootInteraction.Clear();
 		storageRules.Clear();
@@ -101,8 +209,14 @@ public sealed partial class MobileExternalUiSystem
 	internal static void CaptureLayerOrder(List<GameInterfaceLayer> layers)
 	{
 		layerOrder.Clear();
-		for (int i = 0; i < layers.Count; i++)
-			if (layers[i].Active && layers[i].Name is string name) layerOrder[name] = i;
+		silkyLayerOrder.Clear();
+		finishedSilkyUis.Clear();
+		for (int i = 0; i < layers.Count; i++) {
+			if (!layers[i].Active || layers[i].Name is not string name) continue;
+			layerOrder[name] = i;
+			// Silky may create multiple layers called NONE, and recreates the layer wrappers each draw.
+			if (SilkyLayerUi(layers[i]) is { } ui) silkyLayerOrder[ui] = i;
+		}
 	}
 
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
@@ -132,6 +246,7 @@ public sealed partial class MobileExternalUiSystem
 		heroClickedField = null;
 		InterfacesCleared?.Invoke();
 		MobileModPopupTouch.Reset();
+		inputSystems.Clear();
 		inputInterfaces.Clear();
 		visibleInterfaces.Clear();
 		drawingInterfaces.Clear();
@@ -209,7 +324,10 @@ public sealed partial class MobileExternalUiSystem
 			drawingInterface = previous;
 			if (changeMatrix) MobileItemDrawing.RestartWithTransform(batch, previousMatrix);
 		}
-		if (drawingUiLayer != null && ReferenceEquals(ui.CurrentState, state) && IsForeignState(state))
+		// StarsAbove keeps hidden HUD states attached and returns before base.Draw.
+		// RecordDrawnElement registers those panels when their element tree actually draws.
+		if (drawingUiLayer != null && ReferenceEquals(ui.CurrentState, state) && IsForeignState(state)
+			&& state.GetType().Assembly != starsAboveAssembly)
 			RecordInterface(ui, state, scale);
 	}
 
@@ -217,6 +335,7 @@ public sealed partial class MobileExternalUiSystem
 	{
 		foreach (var panel in drawingInterfaces)
 			if (ReferenceEquals(panel.Interface, ui) && ReferenceEquals(panel.State, state) && panel.LayerName == drawingUiLayer) return;
+		BindStarsDialogue(state);
 		drawingInterfaces.Add(new DrawnInterface(ui, state, scale, drawingUiLayer));
 		drawingRoots.Add(new DrawnRoot(state, ui, scale, drawingUiLayer));
 		InterfaceDrawn?.Invoke(state);
@@ -302,8 +421,20 @@ public sealed partial class MobileExternalUiSystem
 	}
 
 	internal static UIElement FrontmostModRoot(Vector2 point) => FrontmostPanel(point, out _, out _)?.Root;
-	internal static UIState FrontmostModState(Vector2 point) => FrontmostPanel(point, out _, out _)?.Interface?.CurrentState;
-	internal static bool HitsModPopup(Vector2 point) => HitsForeignInterface(point);
+	internal static UIState FrontmostModState(Vector2 point) {
+		var panel = FrontmostPanel(point, out _, out _);
+		return panel?.Interface?.CurrentState ?? (panel?.Root is UIState state && IsWandMenu(state) ? state : null);
+	}
+	internal static bool HitsModPopup(Vector2 point) => HitsForeignInterface(point) || CreateWandUiAt(point) != null;
+
+	private static int starsTouchTraceCount;
+	internal static void TraceStarsPress(MobileTouchContact contact)
+	{
+		if (starsAboveAssembly == null || starsTouchTraceCount >= 160 || contact.State != Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Pressed) return;
+		starsTouchTraceCount++;
+		var panel = FrontmostPanel(contact.Position, out var element, out _);
+		Console.WriteLine($"[StarsTouch] down={contact.Position} layer={panel?.LayerName ?? "-"} element={element?.GetType().Name ?? "-"} blocked={BlocksInventory(contact.Position)} button={MobileJoystickInput.ButtonOwnsContact(contact.Id)}");
+	}
 
 	// Sprite-drawn frameworks have no UIElement click event. Only accept a
 	// down/up that our dispatcher actually assigned to this visible panel layer.
@@ -321,7 +452,7 @@ public sealed partial class MobileExternalUiSystem
 		return false;
 	}
 
-	private static bool HitsForeignInterface(Vector2 point)
+	internal static bool HitsForeignInterface(Vector2 point)
 	{
 		if (!HasAnyForeignPanels || Main.gameMenu || Main.mapFullscreen || MobileJoystickConfig.Instance?.EnableMobileControls != true) return false;
 		return FrontmostPanel(point, out _, out _).HasValue

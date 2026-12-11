@@ -20,7 +20,7 @@ internal static class MobileInteractionArtwork
 
 	internal static bool DrawTarget(SpriteBatch batch, Vector2 center, float size, Color color)
 	{
-		if (MobileJoystickInput.PlaceButtonUsesLeft && MobileJoystickInput.AimOnlyWorld && Main.LocalPlayer.talkNPC < 0) return false;
+		if (MobileJoystickInput.PlaceButtonUsesLeft && MobileJoystickInput.CanUseWorldItem && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0) return false;
 		if (TargetNpc() is NPC npc) return DrawNpc(batch, npc, center, size, color);
 		Item item = TargetItem();
 		if (item == null) return false;

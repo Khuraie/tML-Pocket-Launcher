@@ -16,7 +16,7 @@
 [![GitHub Stars](https://img.shields.io/github/stars/FireworkSky/tML-Pocket-Launcher?style=flat-square&color=9a673d)](https://github.com/FireworkSky/tML-Pocket-Launcher/stargazers)
 [![License](https://img.shields.io/badge/license-GPL--3.0--only-545465?style=flat-square)](LICENSE)
 [![Join the Discord community](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2&style=flat-square)](https://discord.gg/EzChN5tDW)
-[![Sponsor on UniFans](https://img.shields.io/badge/%E2%99%A1-sponsor-007ec6?style=flat-square&labelColor=007ec6)](https://app.unifans.net/c/tmlpocket123456)
+[![Sponsor on Patreon](https://img.shields.io/badge/Patreon-Sponsor-FF424D?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/cw/tMLPocketLauncher)
 
 [Download](https://fireworksky.github.io/tML-Pocket-Launcher/en.html#install) · [Quick start](#quick-start) · [Documentation](docs/README.md) · [Development](docs/development.md) · [Community and contact](#community-and-contact)
 

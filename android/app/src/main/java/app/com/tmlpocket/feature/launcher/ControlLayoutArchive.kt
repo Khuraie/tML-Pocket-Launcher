@@ -23,6 +23,8 @@ internal object ControlLayoutArchive {
     private const val FORMAT = "tml-pocket-controls"
     private val assetName = Regex("""assets/[0-9]{1,4}\.png""")
 
+    // White and Glass are legacy aliases read as Transparent by the game.
+    private val panelColors = setOf("Black", "Rgb", "Transparent", "White", "Glass")
     private const val MANIFEST_BYTES = 32 * 1024
     data class Metadata(val name: String, val author: String, val layoutVersion: String,
                         val description: String, val skippedControls: Int = 0) {
@@ -210,6 +212,20 @@ internal object ControlLayoutArchive {
             if (presets.isNull(slot)) continue
             val preset = presets.getJSONObject(slot)
             if (!preset.isNull("Name")) require(preset.get("Name") is String) { "预设名称无效" }
+            for (key in listOf("KeyboardPanelScale", "MousePanelScale")) {
+                if (!preset.isNull(key)) require(preset.get(key) is Number) { "预设缩放数值无效：$key" }
+            }
+            requireIntegerIn(preset, "KeyboardPanelOpacity", 0L..100L)
+            requireIntegerIn(preset, "MousePanelOpacity", 0L..100L)
+            for (key in listOf("KeyboardPanelRgb", "MousePanelRgb")) {
+                if (preset.has(key)) require(preset.get(key) is Boolean) { "预设面板颜色无效：$key" }
+            }
+            for (key in listOf("KeyboardPanelColor", "MousePanelColor")) {
+                if (preset.has(key)) {
+                    val color = preset.get(key)
+                    require(color is String && color in panelColors) { "预设面板颜色无效：$key" }
+                }
+            }
             if (preset.isNull("Controls")) continue
             val controls = preset.getJSONArray("Controls")
             require(controls.length() <= 256) { "单个预设最多包含 256 个控件" }

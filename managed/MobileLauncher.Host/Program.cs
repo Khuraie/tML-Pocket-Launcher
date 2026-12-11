@@ -44,6 +44,15 @@ IAndroidBridge bridge = isAndroid && Environment.GetEnvironmentVariable("TML_DED
     ? new JniAndroidBridge(gameRoot, cacheRoot)
     : new NullAndroidBridge(gameRoot, cacheRoot);
 
+if (bridge is JniAndroidBridge && int.TryParse(Environment.GetEnvironmentVariable("TML_ANDROID_SDK_INT"), out int sdk) && sdk >= 37)
+{
+    AppContext.SetData("MobileLauncher.RequestLocalNetwork", (Action)(() =>
+    {
+        const string permission = "android.permission.ACCESS_LOCAL_NETWORK";
+        if (!bridge.HasPermission(permission)) bridge.RequestPermission(permission, 8888);
+    }));
+}
+
 try
 {
     if (!File.Exists(assemblyPath) || !Directory.Exists(Path.Combine(contentRoot, "Images")))

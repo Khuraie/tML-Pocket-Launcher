@@ -56,8 +56,15 @@ public partial class MobileMenuSystem
 			if (label != null) return T(label) + " " + (id.StartsWith("CoinAmmo", StringComparison.Ordinal) ? index - 49 : index + 1);
 		}
 		if (id.StartsWith("Gear", StringComparison.Ordinal)) return T("InvArtEquipment") + " " + id[4..].Replace('_', '·');
+		if (element.Material == "LootAllToBag") return T("LootAll");
+		if (element.Material == "DepositAllToChest") return T("DepositAll");
 		string action = id switch {
-			"ShopClose" or "ReforgeClose" => "Close", "ContainerTake" => "TakeSelected",
+			"ShopClose" or "ReforgeClose" => "Close",
+			"LeftAction6" => "Sort",
+			"LeftAction7" when MobileInventorySystem.EditingContainerAction => "Stack",
+			"ContainerAction2" => "Restock",
+			"ContainerAction4" => "SortContainer",
+			"CraftAction" when MobileInventorySystem.EditingContainerAction => "TakeSelected",
 			"SelectedAction" when element.Material == "Chest" => "DepositSelected",
 			"ShopBuy" => "Buy", "ShopSell" => "Sell", "ContainerOption" => Terraria.Main.LocalPlayer.chest == -5 ? "Vacuum" : "Rename",
 			"InfoPhone" => "InfoPhoneButton", "InfoPanel" => "LayoutInfoDisplays",

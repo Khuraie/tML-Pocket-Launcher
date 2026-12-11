@@ -98,7 +98,7 @@ internal static class MobileMenuFrame
 	}
 
 	private static readonly MobileCursorStyle[] cursorStyles = {
-		MobileCursorStyle.Vanilla, MobileCursorStyle.DottedDiagonalCross, MobileCursorStyle.TickedRing
+		MobileCursorStyle.Vanilla, MobileCursorStyle.DottedDiagonalCross, MobileCursorStyle.TickedRing, MobileCursorStyle.HeldItemFlame
 	};
 
 	internal static void CursorStyleField(SpriteBatch batch, Rectangle control, Rectangle row, float scale, MobileCursorStyle style)
@@ -113,16 +113,18 @@ internal static class MobileMenuFrame
 	internal static MobileCursorStyle? CursorStylePicker(SpriteBatch batch, MobileMenuLayout layout, MobileCursorStyle selected,
 		Action<Rectangle> drawHeading, Func<Rectangle, bool> hit, out Rectangle panel)
 	{
-		panel = layout.At(56, 158, 424, 164);
+		// Two rows keep both icons in a paired preview at the same size as the original cards.
+		panel = layout.At(124, 106, 288, 268);
 		DrawTexture(batch, MenuTexture("CreationPopup"), panel, Color.White, layout.Scale, 12);
-		drawHeading(layout.At(68, 164, 400, 42));
+		drawHeading(layout.At(136, 112, 264, 42));
 		MobileCursorStyle? picked = null;
 		for (int i = 0; i < cursorStyles.Length; i++) {
 			MobileCursorStyle style = cursorStyles[i];
-			int x = 68 + i * 136;
-			Rectangle card = layout.At(x, 212, 128, 96);
+			int x = 136 + (i % 2) * 136;
+			int y = 160 + (i / 2) * 104;
+			Rectangle card = layout.At(x, y, 128, 96);
 			DrawTexture(batch, MenuTexture(style == selected ? "CreationOptionSelected" : "CreationOption"), card, Color.White, layout.Scale, 8);
-			MobilePrecisionMagnifier.DrawCursorStylePreview(batch, layout.At(x + 10, 226, 108, 68), style);
+			MobilePrecisionMagnifier.DrawCursorStylePreview(batch, layout.At(x + 10, y + 14, 108, 68), style);
 			if (hit(card)) picked = style;
 		}
 		return picked;

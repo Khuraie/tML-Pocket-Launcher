@@ -8,33 +8,42 @@ internal readonly struct MobileMultiplayerLayout
 	public readonly float Scale;
 	private readonly float x, y;
 
-	public MobileMultiplayerLayout(int width, int height)
+	public MobileMultiplayerLayout(int width, int height, int editingField = -1, float imeCoverage = 0, bool host = false)
 	{
 		(Scale, x, y) = MobileMenuPanelGeometry.Canvas(MobileInterfaceRegion.MultiplayerBrowser, width, height);
+		if (editingField < 0 || imeCoverage <= 0) return;
+		var row = host ? HostOption(editingField) : Field(editingField);
+		var panel = host ? HostPanel : FormPanel;
+		int visibleBottom = (int)(height * (1 - Math.Clamp(imeCoverage, 0f, 1f)));
+		int margin = Math.Max(1, (int)(8 * Scale));
+		// Keep the footer available when it fits, then prioritize the active row.
+		int shift = Math.Min(panel.Bottom + margin - visibleBottom, row.Top - margin);
+		y -= Math.Max(0, shift);
 	}
 
 	public Rectangle At(float left, float top, float width, float height) => new(
 		(int)(x + left * Scale), (int)(y + top * Scale),
 		Math.Max(1, (int)(width * Scale)), Math.Max(1, (int)(height * Scale)));
 	public Rectangle Panel => At(366, 54, 548, 488);
-	public Rectangle Title => At(486, 24, 308, 44);
-	public Rectangle JoinTab => At(466, 76, 174, 46);
-	public Rectangle HostTab => At(640, 76, 174, 46);
-	public Rectangle LocalRow => At(369, 142, 542, 44);
-	public Rectangle LocalStatus => At(379, 186, 522, 60);
-	public Rectangle RemoteRow => RemoteHeader(true);
-	public Rectangle RemoteHeader(bool localExpanded) => At(369, localExpanded ? 246 : 186, 542, 44);
-	public Rectangle RemoteStatus(bool localExpanded) => At(379, localExpanded ? 290 : 230, 522, 58);
-	public Rectangle Status => At(379, 350, 522, 120);
+	public Rectangle Title => At(442, 24, 396, 44);
+	public Rectangle JoinTab => At(426, 76, 214, 46);
+	public Rectangle HostTab => At(640, 76, 214, 46);
+	public Rectangle List => At(379, 138, 522, 332);
+	public Rectangle ListRow(float top, float height) => At(379, 138 + top, 522, height);
 	public Rectangle Back => At(379, 484, 184, 46);
 	public Rectangle Add => At(715, 484, 186, 46);
 	public Rectangle Hint => At(366, 545, 548, 26);
-	public Rectangle FormPanel => At(366, 175, 548, 303);
+	public Rectangle FormPanel => At(366, 175, 548, 253);
 	public Rectangle FormTitle => At(456, 146, 368, 44);
 	public Rectangle Field(int index) => At(379, 199 + index * 52, 522, 46);
-	public Rectangle FormBack => At(379, 420, 184, 46);
-	public Rectangle FormJoin => At(715, 420, 186, 46);
+	public Rectangle FormBack => At(379, 366, 184, 46);
+	public Rectangle FormAdd => At(715, 366, 186, 46);
+	public Rectangle TrustPanel => At(335, 185, 610, 205);
+	public Rectangle TrustText => At(354, 198, 572, 115);
+	public Rectangle TrustButton(int index) => At(348 + 198 * index, 332, 185, 46);
 	public Rectangle HostPanel => At(366, 123, 548, 396);
+	public Rectangle MethodCard(bool integrated) => At(379, integrated ? 284 : 151, 522, 123);
+	public Rectangle MethodHint => At(379, 412, 522, 40);
 	public Rectangle HostTitle => At(486, 95, 308, 44);
 	public Rectangle WorldSummary => At(379, 145, 522, 72);
 	public Rectangle HostOption(int index) => At(379, 235 + index * 52, 522, 48);

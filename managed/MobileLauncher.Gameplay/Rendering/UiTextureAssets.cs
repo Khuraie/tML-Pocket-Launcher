@@ -82,6 +82,16 @@ internal static class UiTextureAssets
         return AssetExists[path] = File.Exists(Resolve(path));
     }
 
+    internal static Texture2D EmbeddedIcon(string name)
+    {
+        string path = "Assets/" + name + ".png";
+        if (!Textures.TryGetValue(path, out var asset)) {
+            using var stream = Open(path) ?? throw new FileNotFoundException(path);
+            Textures[path] = asset = Main.Assets.CreateUntracked<Texture2D>(stream, ".png", AssetRequestMode.ImmediateLoad);
+        }
+        return asset.Value;
+    }
+
     internal static Asset<Texture2D> Request(string path, AssetRequestMode mode = AssetRequestMode.ImmediateLoad)
     {
         var name = Resolve(path);

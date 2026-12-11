@@ -36,6 +36,7 @@
     <string name="webview_update_detail">Чтобы пользоваться лаунчером, обновите Android System WebView и снова откройте лаунчер.</string>
     <string name="share">Поделиться</string>
     <string name="game_tools">Игровые инструменты</string>
+    <string name="game_tools_back_hint">Кнопка «Назад» показывает и скрывает плавающую кнопку</string>
     <string name="game_tools_tuck">Свернуть к краю экрана</string>
     <string name="game_tools_restore">Показать плавающую панель инструментов</string>
     <string name="game_tools_keyboard">Открыть клавиатуру</string>

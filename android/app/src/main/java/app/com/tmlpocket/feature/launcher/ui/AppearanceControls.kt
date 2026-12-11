@@ -5,6 +5,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -12,11 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -85,15 +81,14 @@ internal fun WallpaperCards(ui: LauncherUi, background: String, busy: Boolean, c
     val effectiveBackground = if (liquid && background == "diy") "none" else background
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (compact) 18.dp else 22.dp).padding(bottom = 20.dp)) {
         val width = minOf((maxWidth - gap * (options.size - 1)) / options.size, 132.dp)
-        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+        val shape = if (liquid) GlassSquircleShape(18.dp) else RoundedCornerShape(10.dp)
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             options.forEach { (id, label) ->
                 val selected = id == effectiveBackground
-                val shape = if (liquid) GlassSquircleShape(18.dp) else RoundedCornerShape(10.dp)
                 Box(Modifier.width(width).height(if (compact) 79.dp else 88.dp)
-                    .then(if (selected) Modifier.drawSelectionOutline(colors.primary) else Modifier)
                     .clip(shape).background(if (liquid && selected) colors.primaryContainer else colors.background)
                     .then(if (id == "diy" && !liquid) Modifier.background(tintGradient(hue)) else Modifier)
-                    .border(1.dp, colors.outlineVariant, shape)
+                    .border(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
                     .selectable(selected, enabled = id != "video" || !busy, role = Role.RadioButton) { choose(id) }) {
                     if (id == "custom" && thumbnail != null) {
                         Image(thumbnail.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
@@ -118,12 +113,6 @@ internal fun WallpaperCards(ui: LauncherUi, background: String, busy: Boolean, c
             }
         }
     }
-}
-
-private fun Modifier.drawSelectionOutline(color: Color) = drawBehind {
-    val outset = 3.dp.toPx()
-    drawRoundRect(color, Offset(-outset, -outset), Size(size.width + 2 * outset, size.height + 2 * outset),
-        CornerRadius(13.dp.toPx()), style = Stroke(2.dp.toPx()))
 }
 
 @Composable

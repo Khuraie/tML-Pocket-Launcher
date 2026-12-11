@@ -24,7 +24,7 @@ internal static partial class MobileWorldInteraction
 	private static int aimOnlyFinger = NoContact;
 	private static bool aimOnlyTouchHeld;
 	private static bool DirectRight => rightOnlyContact && OwnsWorldPress || MobileInventorySystem.WorldRightUseHeld;
-	private static bool GuardLeft => DirectRight || suppressTouchMouseTail || suppressStickLeft || machinePressHandled;
+	private static bool GuardLeft => DirectRight || machinePressHandled || !LeftControlHeld && (suppressTouchMouseTail || suppressStickLeft);
 	private static bool BlocksItemUseFromPanel => MobileExternalUiSystem.BlocksWorldClickThrough && !LeftControlHeld;
 	internal static bool MaskAimTouchMouse => suppressStickLeft && MobileJoystickInput.AimOnlyMode;
 
@@ -47,7 +47,7 @@ internal static partial class MobileWorldInteraction
 	internal static bool PrecisionHeld => placementHeld || DirectUseHeld && IsPrecisionItem(Main.LocalPlayer.HeldItem);
 	internal static Vector2 PrecisionPosition => DirectUseHeld && MobileTouchInput.TryGetAimMotion(placementHeld ? aimOnlyFinger : contactId, out var point)
 		? point : placementHeld ? aimTapPosition : target;
-	internal static bool ShowMagnifier => PrecisionHeld;
+	internal static bool ShowMagnifier => PrecisionHeld && !MobileJoystickInput.ActiveGrapple.Dragging;
 	internal static bool IsWorldChest(Point tile)
 	{
 		if (!WorldGen.InWorld(tile.X, tile.Y, 10)) return false;
@@ -117,8 +117,10 @@ internal static partial class MobileWorldInteraction
 			machineFinger = contactId = NoContact;
 			tilePending = directToolPress = rightOnlyContact = worldAltUse = false;
 			UpdateAimOnlyTouch(stickHeld);
-			if (!MobileJoystickInput.HasExternalUiTouch) {
-				Vector2 cursor = MobileJoystickInput.AimOnlyCursor;
+			// Captured mod panels get their own scoped coordinates. Keep HoldItem and
+			// world previews at the parked aim while that finger operates the panel.
+			if (!MobileJoystickInput.HasExternalUiTouch || MobileModPopupTouch.Captured) {
+				Vector2 cursor = MobileJoystickInput.GrappleOwnsCursor ? MobileJoystickInput.GrappleCursor : MobileJoystickInput.AimOnlyCursor;
 				MobileJoystickInput.KeepAimOnlyCursorParked();
 				SetPointer(cursor);
 			}
@@ -282,7 +284,7 @@ internal static partial class MobileWorldInteraction
 		}
 		// The two touch owners remain independent when the weapon button joins the aim stick.
 		player.controlUseItem = ControlMouseChord;
-		player.controlUseTile = aimTap != AimTap.Projectile && !MobileInventorySystem.WorldNpcHeld && (!OwnsWorldPress || tilePending || worldAltUse);
+		player.controlUseTile = aimTap != AimTap.Projectile && !MobileInventorySystem.WorldNpcHeld && !MobileJoystickInput.WorldNpcButtonHeld && (!OwnsWorldPress || tilePending || worldAltUse);
 		if (DirectRight) SuppressLeftTrigger();
 		if (rightPressed) {
 			player.releaseUseTile = true;
@@ -297,7 +299,7 @@ internal static partial class MobileWorldInteraction
 
 	internal static void LookForInteractions(On_Player.orig_LookForTileInteractions orig, Player player)
 	{
-		if (CombatRight && player.whoAmI == Main.myPlayer) {
+		if ((CombatRight || MobileJoystickInput.WorldNpcButtonHeld) && player.whoAmI == Main.myPlayer) {
 			// Vanilla still updates hover information, but gets no world-use press.
 			bool useTile = player.controlUseTile;
 			try {

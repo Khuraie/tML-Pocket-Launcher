@@ -47,7 +47,11 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	}
 
 	public override void PostUpdateInput() => SetCapture(MobileWorldInteraction.ShowMagnifier);
-	public override void OnWorldUnload() => SetCapture(false);
+	public override void OnWorldUnload()
+	{
+		SetCapture(false);
+		ResetReticleTracking();
+	}
 
 	private void SetCapture(bool enabled)
 	{
@@ -137,7 +141,16 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		capturedScene = false;
 	}
 
-	private LegacyGameInterfaceLayer precisionLensLayer;
+	private LegacyGameInterfaceLayer precisionLensLayer, zenithLockLayer;
+
+	private static bool replacesLockLayer;
+
+	private static bool DrawZenithLock()
+	{
+		if (LockedReticleTarget is { } target)
+			DrawItemAim(Main.spriteBatch, MobileWorldInteraction.ToScreen(target.Center), MarkerScale, Vector2.One, Vector2.Zero);
+		return true;
+	}
 
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
@@ -146,6 +159,19 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact)) {
 			var nativeGrid = layers.Find(layer => layer.Name == "Vanilla: Tile Grid Option");
 			if (nativeGrid != null) nativeGrid.Active = false;
+		}
+		replacesLockLayer = false;
+		if (MobileJoystickInput.ActiveGrapple.Dragging && (MobileJoystickInput.GrappleOwnsCursor || LockedReticleTarget == null)) {
+			var nativeLock = layers.Find(layer => layer.Name == "Vanilla: Gamepad Lock On");
+			if (nativeLock != null) nativeLock.Active = false;
+		} else if (LockedReticleTarget != null) {
+			int nativeLock = layers.FindIndex(layer => layer.Name == "Vanilla: Gamepad Lock On" && layer.Active);
+			if (nativeLock >= 0) {
+				zenithLockLayer ??= new LegacyGameInterfaceLayer("MobileJoystick: Zenith Lock", DrawZenithLock, InterfaceScaleType.None);
+				zenithLockLayer.Active = true;
+				layers[nativeLock] = zenithLockLayer;
+				replacesLockLayer = true;
+			}
 		}
 		if (!MobileWorldInteraction.ShowMagnifier) return;
 		int index = layers.FindIndex(layer => layer.Name == "Vanilla: Cursor");
@@ -157,9 +183,72 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	internal static bool UsesPrecisionGrid(Item item, bool smart) => MobileWorldInteraction.IsPrecisionItem(item) && !smart;
 	internal static float MarkerScale => Math.Min(PlayerInput.RealScreenWidth / 1920f, PlayerInput.RealScreenHeight / 1080f);
 
+	internal static bool UsesHeldItemStyle => MobileJoystickConfig.Instance?.CursorStyle == MobileCursorStyle.HeldItemFlame;
+	private static bool CanReplaceLockMarker => UsesHeldItemStyle && MobileJoystickInput.CanUseWorldItem && !Main.playerInventory
+		&& !Main.gameMenu && !Main.hideUI && Main.hasFocus && !Main.drawingPlayerChat && Main.LocalPlayer.talkNPC < 0
+		&& !Main.LocalPlayer.dead && !Main.LocalPlayer.ghost && !MobileTouchInput.UsingKeyboardMouse && !InputDeviceHud.MouseVisible;
+	private static NPC LockedReticleTarget => CanReplaceLockMarker && MobileJoystickInput.SmartCursorEnabled ? MobileTargetLock.ActiveTarget : null;
+
+	private static NPC reticleTarget;
+	private static Vector2 transitionStart, reticleWorld;
+	private static float startRadius, currentRadius;
+	private static double transitionTime, lastReticleTime = -1, firingSince;
+	private static bool wasFiring;
+	internal static Vector2? DrawnLockCursor { get; private set; }
+	internal static void BeginCursorFrame() => DrawnLockCursor = null;
+
+	private static void ResetReticleTracking()
+	{
+		DrawnLockCursor = null;
+		reticleTarget = null;
+		lastReticleTime = -1;
+		wasFiring = false;
+	}
+
+	private static void DrawItemAim(SpriteBatch batch, Vector2 point, float scale, Vector2 ratio, Vector2 offset)
+	{
+		var config = MobileJoystickConfig.Instance;
+		var player = Main.LocalPlayer;
+		var target = LockedReticleTarget;
+		double now = Now;
+		bool continuous = lastReticleTime >= 0 && now - lastReticleTime < .5;
+		lastReticleTime = now;
+		Vector2 world = MobileWorldInteraction.ToWorld(point);
+		if (target != null) {
+			if (target != reticleTarget || !continuous) {
+				transitionStart = continuous ? reticleWorld : world;
+				startRadius = continuous ? currentRadius : 0f;
+				transitionTime = now;
+			}
+			float progress = MathHelper.SmoothStep(0f, 1f, Math.Clamp((float)((now - transitionTime) / .32), 0f, 1f));
+			world = Vector2.Lerp(transitionStart, target.Center, progress);
+			float radius = (target.Size * Main.GameViewMatrix.Zoom).Length() * .5f;
+			currentRadius = MathHelper.Lerp(startRadius, radius, progress);
+		} else currentRadius = 0f;
+		reticleTarget = target;
+		reticleWorld = world;
+		bool red = target != null || MobileReticleHitFeedback.Active;
+		bool firing = red || player.itemAnimation > 0 || player.channel || player.controlUseItem;
+		if (firing && (!wasFiring || !continuous)) firingSince = now;
+		wasFiring = firing;
+		float rotation = firing ? (float)((now - firingSince) % 2.16 / 2.16) * MathHelper.TwoPi : 0f;
+		Vector2 screen = target == null ? point : MobileWorldInteraction.ToScreen(world);
+		if (target != null && ratio == Vector2.One && offset == Vector2.Zero) DrawnLockCursor = screen;
+		MobileHeldItemReticle.Draw(batch, screen * ratio + offset, CursorDiameter(config.AimReticleSize, scale) * 2.4f,
+			false, red, currentRadius * Math.Max(ratio.X, ratio.Y), rotation, PulsedOpacity(config));
+	}
+
+	// Terraria's CursorColor updates both cursorScale and the alpha of cursorColor each tick.
+	private static float PulsedOpacity(MobileJoystickConfig config) => config.CursorOpacity * (Main.cursorColor.A / 255f);
+
 	private static void DrawCursorShape(SpriteBatch batch, Vector2 center, float diameter, bool ring)
 	{
 		var config = MobileJoystickConfig.Instance;
+		if (UsesHeldItemStyle) {
+			if (ring) MobileHeldItemReticle.Draw(batch, center, diameter, true, false, 0f, 0f, config.CursorOpacity);
+			else MobileFlameCross.Draw(batch, center, diameter, PulsedOpacity(config));
+			return;
+		}
 		Color fill = Main.mouseColor;
 		Color border = Main.MouseBorderColor;
 		if (!Main.gameMenu && Main.LocalPlayer.hasRainbowCursor) {
@@ -185,7 +274,11 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		Color border = new(27, 30, 38);
 		// Reserve room for the paired vanilla preview so each style has the same outer diameter.
 		float diameter = Math.Min(bounds.Height * .84f, bounds.Width * .4f);
-		if (style == MobileCursorStyle.Vanilla) {
+		if (style == MobileCursorStyle.HeldItemFlame) {
+			Vector2 offset = new(diameter * .64f, 0f);
+			MobileHeldItemReticle.Draw(batch, center - offset, diameter, true, false, 0f, 0f);
+			MobileFlameCross.Draw(batch, center + offset, diameter * .78f);
+		} else if (style == MobileCursorStyle.Vanilla) {
 			Vector2 offset = new(diameter * .64f, 0f);
 			NativeControlTheme.DrawCursorShape(batch, center - offset, diameter, true, style, Color.White, border);
 			NativeControlTheme.DrawCursorShape(batch, center + offset, diameter, false, style, Color.White, border);
@@ -224,10 +317,14 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		Vector2 offset = lens.HasValue ? lens.Value.Location.ToVector2() - sampled.Value.Location.ToVector2() * ratio : Vector2.Zero;
 		Vector2 marker = point * ratio + offset;
 		if (MobileJoystickInput.SmartCursorEnabled) {
-			DrawRing(batch, marker, scale);
-			return;
+			if (UsesHeldItemStyle) {
+				if (lens.HasValue || !replacesLockLayer || LockedReticleTarget == null)
+					DrawItemAim(batch, point, scale, ratio, offset);
+			} else DrawRing(batch, marker, scale);
+		} else {
+			if (UsesHeldItemStyle) ResetReticleTracking();
+			DrawPrecisionCross(batch, point, marker, scale, ratio);
 		}
-		DrawPrecisionCross(batch, point, marker, scale, ratio);
 	}
 
 	internal static void DrawPrecisionCross(SpriteBatch batch, Vector2 point, Vector2 marker, float scale, Vector2 ratio)

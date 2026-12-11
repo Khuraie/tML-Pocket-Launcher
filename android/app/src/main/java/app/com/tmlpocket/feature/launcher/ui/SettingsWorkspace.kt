@@ -1,14 +1,18 @@
 package app.com.tmlpocket.feature.launcher.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
@@ -62,7 +66,7 @@ private val categories = linkedMapOf("性能与运行" to R.drawable.launcher_ch
     "存储" to R.drawable.launcher_folder,"关于" to R.drawable.launcher_info)
 
 @Composable
-internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> Unit) =
+internal fun SettingsWorkspace(ui: LauncherUi) =
     BoxWithConstraints(Modifier.fillMaxSize()) {
     var query by rememberSaveable { mutableStateOf("") }
     val width = maxWidth
@@ -70,6 +74,18 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
     val keyword = query.trim()
+    val requested = ui.settingSection.takeIf { keyword.isEmpty() }
+    val motion = launcherMotionEnabled()
+    val paneMotion = rememberSettingsPane(requested, motion)
+    val displayed = if (motion) paneMotion.section else requested
+    // Keep the last search results readable while they fade out.
+    var resultsQuery by remember { mutableStateOf(keyword) }
+    val bounds = remember(compact) { mutableStateMapOf<String, Rect>() }
+    val inputs = remember(compact) { categories.keys.associateWith { MutableInteractionSource() } }
+    val track = Modifier.selectableGroup().settingsCategoryTrack(
+        bounds, inputs, ui.settingSection, keyword.isEmpty(), compact, motion, shape,
+        colors.surface, colors.outline, colors.primaryContainer, colors.primary,
+    )
     val rail = @Composable { modifier:Modifier ->
         Column(modifier,verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth().height(36.dp).tutorialTarget(TutorialStep.SearchSettings).background(colors.surfaceVariant.copy(alpha=.5f),shape)
@@ -77,7 +93,10 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                 Icon(painterResource(R.drawable.launcher_search),null,Modifier.size(14.dp))
                 val label = ui.t("搜索设置…")
-                BasicTextField(query,{query=it},Modifier.weight(1f).semantics { contentDescription=label },singleLine=true,
+                BasicTextField(query, { value ->
+                    query = value
+                    if (value.isNotBlank()) resultsQuery = value.trim()
+                }, Modifier.weight(1f).semantics { contentDescription=label },singleLine=true,
                     textStyle=TextStyle(color=colors.onSurface,fontSize=14.sp),decorationBox={field->
                         Box { if(query.isEmpty()) Text(ui.t("搜索…"),fontSize=14.sp,color=colors.onSurfaceVariant); field() }
                     })
@@ -87,7 +106,9 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
             }
             val entries = @Composable {
                 categories.forEach { (name,icon) ->
-                    val active=keyword.isEmpty() && ui.settingSection==name
+                    val selected = keyword.isEmpty() && ui.settingSection == name
+                    // Until the first row measurement the moving marker has no bounds.
+                    val active = selected && bounds[name] == null
                     val base=if(compact) Modifier else Modifier.fillMaxWidth()
                     val target = when (name) {
                         "性能与运行" -> base.tutorialTarget(TutorialStep.Performance)
@@ -96,42 +117,43 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
                     }
                     Row(target.height(if(compact) 36.dp else 40.dp)
                         .then(if(active) Modifier.background(colors.primaryContainer,shape).border(2.dp,colors.primary,shape)
-                            else if(compact) Modifier.background(colors.surface,shape).border(1.dp,colors.outline,shape) else Modifier)
-                        .clickable { query="";ui.settingSection=name }.padding(horizontal=10.dp),
+                            else Modifier)
+                        .measureHighlight(name, bounds)
+                        .selectable(selected, interactionSource = inputs.getValue(name), indication = null, role = Role.Tab) {
+                            query = ""
+                            ui.settingSection = name
+                        }
+                        .padding(horizontal=10.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         Icon(painterResource(icon),null,Modifier.size(16.dp),tint=colors.onSurfaceVariant)
-                        Text(ui.t(name),fontSize=12.sp,fontWeight=if(active) FontWeight.SemiBold else FontWeight.Medium,color=colors.onSurfaceVariant)
+                        Text(ui.t(name),fontSize=12.sp,fontWeight=if(selected) FontWeight.SemiBold else FontWeight.Medium,color=colors.onSurfaceVariant)
                         val count=ui.state.optJSONArray("patches")?.length() ?: 0
                         if(name=="游戏补丁" && count>0) Text(count.toString(),fontSize=10.sp)
                     }
                 }
             }
-            if(compact) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { entries() }
-            else Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) { entries() }
+            // An unscrolled parent keeps item bounds and track paint in the same content coordinates.
+            if (compact) Box(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(track, horizontalArrangement = Arrangement.spacedBy(4.dp)) { entries() }
+            } else Box(Modifier.verticalScroll(rememberScrollState())) {
+                Column(track, verticalArrangement = Arrangement.spacedBy(4.dp)) { entries() }
+            }
         }
     }
     val pane = @Composable {
-        if(keyword.isEmpty()) key(ui.settingSection) { content(compact) }
-        else Column(if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            val results=hits.filter { hit -> listOf(hit.title,hit.description,ui.t(hit.title),ui.t(hit.description),hit.keywords).any { it.contains(keyword,true) } }
-            SettingsPanel {
-                SettingsHeading(ui.t("搜索结果"))
-                results.forEach { hit -> Row(Modifier.fillMaxWidth().clickable { query="";ui.settingSection=hit.section }
-                    .padding(horizontal=18.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(ui.t(hit.title),fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-                        Text(ui.t(hit.description),fontSize=11.sp,color=colors.onSurfaceVariant)
-                    }
-                    Text(ui.t(hit.section),fontSize=11.sp,color=colors.primary)
-                } }
-                if(results.isEmpty()) Text(ui.t("未找到匹配的设置项。"),Modifier.padding(18.dp),fontSize=11.sp)
+        SettingsPaneViewport(paneMotion, requested, motion) { section ->
+            if (section != null) SettingsPage("settings", ui, scrollWithRail = compact, section = section)
+            else SettingsSearchResults(ui, resultsQuery, compact) { name ->
+                query = ""
+                ui.settingSection = name
             }
         }
     }
     if(compact) {
         val scroll = rememberScrollState()
-        val sharedScroll = keyword.isNotEmpty() || ui.settingSection != "游戏补丁"
-        LaunchedEffect(ui.settingSection, keyword.isEmpty()) { scroll.scrollTo(0) }
+        // The patch list owns its scroll. Change constraints only once the outgoing section has faded.
+        val sharedScroll = displayed != "游戏补丁"
+        LaunchedEffect(displayed) { scroll.scrollTo(0) }
         Column(if (sharedScroll) Modifier.fillMaxSize().verticalScroll(scroll) else Modifier.fillMaxSize(),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             rail(Modifier.fillMaxWidth())
@@ -139,6 +161,30 @@ internal fun SettingsWorkspace(ui:LauncherUi, content:@Composable (Boolean) -> U
         }
     } else Row(horizontalArrangement=Arrangement.spacedBy(if(width<=840.dp) 10.dp else 14.dp)) {
         rail(Modifier.width(if(width<=840.dp) 164.dp else 184.dp));Box(Modifier.weight(1f)){ pane() }
+    }
+}
+
+@Composable
+private fun SettingsSearchResults(ui: LauncherUi, keyword: String, compact: Boolean, onSelect: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val results = hits.filter { hit ->
+        listOf(hit.title, hit.description, ui.t(hit.title), ui.t(hit.description), hit.keywords).any { it.contains(keyword, true) }
+    }
+    Column(if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        SettingsPanel {
+            SettingsHeading(ui.t("搜索结果"))
+            results.forEach { hit ->
+                Row(Modifier.fillMaxWidth().clickable { onSelect(hit.section) }.padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(ui.t(hit.title), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(ui.t(hit.description), fontSize = 11.sp, color = colors.onSurfaceVariant)
+                    }
+                    Text(ui.t(hit.section), fontSize = 11.sp, color = colors.primary)
+                }
+            }
+            if (results.isEmpty()) Text(ui.t("未找到匹配的设置项。"), Modifier.padding(18.dp), fontSize = 11.sp)
+        }
     }
 }
 
@@ -189,7 +235,7 @@ internal fun PerformanceSettings(ui:LauncherUi) {
                                 else if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha=.62f)
                             val rim = if (LocalLauncherSkin.current == "tml" && !active) Modifier.tmlRim(shape) else Modifier
                             Column(Modifier.weight(1f).fillMaxHeight().heightIn(min=62.dp).then(rim)
-                                .background(fill,shape)
+                                .clip(shape).background(fill)
                                 .border(if(active) 2.dp else 1.dp,if(active) colors.primary else if (lightTml) Color(0xff24365c) else colors.onSurfaceVariant,shape)
                                 .selectable(active,role=Role.RadioButton) { ui.save("performanceProfile",option.id) }
                                 .padding(9.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {

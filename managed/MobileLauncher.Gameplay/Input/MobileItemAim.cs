@@ -2,6 +2,8 @@ using System;
 using Terraria;
 using Terraria.Audio;
 using Terraria.ID;
+using Terraria.GameContent;
+using Terraria.ModLoader;
 
 namespace MobileJoystick;
 
@@ -23,9 +25,21 @@ internal static partial class MobileJoystickInput
 		}
 	}
 
+	// Tool and placement gestures retain their own activation distances.
+	private static float NonWeaponUseDeadZone(Item item)
+	{
+		if (item == null || item.IsAir) return .30f;
+		ContentSamples.ProjectilesByType.TryGetValue(item.shoot, out var shot);
+		if (shot?.aiStyle == ProjAIStyleID.Hook) return .425f;
+		if (item.fishingPole > 0) return .30f;
+		if (item.pick > 0 || item.axe > 0 || item.hammer > 0 || item.createTile >= 0 || item.createWall > 0 || item.tileWand >= 0) return 0f;
+		if (item.damage == 0 && shot == null && item.useStyle > 0 && !item.consumable) return 0f;
+		return .30f;
+	}
+
 	internal static bool CategoryPlacement => MobileJoystickConfig.Instance?.AimMode == MobileAimMode.ByCategory && HeldCategory == AimCategory.Placeable;
 	internal static bool PlaceButtonUsesLeft => CategoryPlacement;
-	public static bool AimOnlyMode => CategoryPlacement || manualAimOnly;
+	public static bool AimOnlyMode => manualAimOnly;
 
 	public static bool SmartCursorEnabled => HeldCategory switch {
 		AimCategory.Weapon => MobileJoystickConfig.Instance?.WeaponSmartCursor ?? true,

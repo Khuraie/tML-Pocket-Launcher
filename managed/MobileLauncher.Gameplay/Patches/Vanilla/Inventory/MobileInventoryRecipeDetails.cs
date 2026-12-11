@@ -38,7 +38,7 @@ public partial class MobileInventorySystem
 	private string cachedDetailSetBonus;
 	private float cachedDetailScale, cachedDetailTextScale;
 	private ReLogic.Graphics.DynamicSpriteFont cachedDetailFont;
-	private Rectangle cachedDetailAnchor;
+	private Rectangle cachedDetailAnchor, cachedDetailContainerGrid;
 	private float cachedDetailDesiredWidth, cachedDetailContentHeight;
 	private int cachedDetailMaterialsPerRow;
 	private Item cachedDetailItem;
@@ -109,8 +109,9 @@ public partial class MobileInventorySystem
 			recipeDetailsExpires = InventoryUiTick + 300;
 		if (InventoryUiTick >= recipeDetailsExpires) { CloseRecipeDetails(); return; }
 		if (pointerPressed) {
-			if (!itemDetailsSource.HasValue && (layout.CraftFilterButton(craftingExpanded).Contains(pointer.ToPoint())
-				|| layout.CraftSearchButton(craftingExpanded).Contains(pointer.ToPoint())
+			if (!itemDetailsSource.HasValue && (layout.CraftFilterButton.Contains(pointer.ToPoint())
+				|| layout.CraftSearchButton.Contains(pointer.ToPoint())
+				|| craftingRecipes.Count > CraftPageSize && (layout.CraftPrevious.Contains(pointer.ToPoint()) || layout.CraftNext.Contains(pointer.ToPoint()))
 				|| layout.CraftAction.Contains(pointer.ToPoint()))) { CloseRecipeDetails(); return; }
 			if (!recipeDetailsBounds.Contains(pointer.ToPoint())) { CloseRecipeDetails(); return; }
 			recipeDetailsDragging = true;
@@ -125,9 +126,9 @@ public partial class MobileInventorySystem
 				expandedTooltip = !expandedTooltip;
 				recipeDetailsScroll = 0;
 			}
-			if (pointerDown) recipeDetailsScroll += recipeDetailsLastY - pointer.Y;
+			else if (pointerDown || pointerReleased) recipeDetailsScroll += recipeDetailsLastY - current.Y;
 			recipeDetailsExpires = InventoryUiTick + 300;
-			recipeDetailsLastY = pointer.Y;
+			recipeDetailsLastY = current.Y;
 			used = true;
 			if (!pointerDown) recipeDetailsDragging = false;
 		}
@@ -188,9 +189,54 @@ public partial class MobileInventorySystem
 		return bag.leftPage == 0 && (uint)bag.selectedSlot < 50 ? Main.LocalPlayer.inventory[bag.selectedSlot] : null;
 	}
 
-	private Rectangle DetailsBounds(float width, float height) => renderingHotbarDetails
-		? layout.HotbarDetails(recipeDetailsAnchor, hotbarDetailsGroup, width, height)
-		: itemDetailsSource.HasValue ? layout.ItemDetails(recipeDetailsAnchor, width, height) : layout.RecipeDetails(recipeDetailsAnchor, width, height);
+	private Rectangle ContainerDetailGrid(InventoryGestureSlot source)
+	{
+		// The touch rectangles include gutters. Bound the panel by the visible slot artwork.
+		Rectangle grid = layout.Container(source.Index);
+		foreach (var slot in gestureSlots) {
+			if (ReferenceEquals(slot.Items, source.Items)) grid = Rectangle.Union(grid, layout.Container(slot.Index));
+		}
+		grid = Rectangle.Intersect(grid, layout.SafeViewport);
+		// Individual controls can be moved into the grid in the layout editor.
+		void AvoidAction(Rectangle action)
+		{
+			if (!grid.Intersects(action)) return;
+			int above = Math.Max(0, action.Top - grid.Top);
+			int below = Math.Max(0, grid.Bottom - action.Bottom);
+			if (above >= below) grid.Height = above;
+			else { grid.Y = action.Bottom; grid.Height = below; }
+		}
+		if (SplittingContainer) {
+			AvoidAction(SplitPanel);
+			AvoidAction(SplitTouchBounds);
+			AvoidAction(SplitInput);
+			AvoidAction(SplitOutput);
+		}
+		AvoidAction(layout.CraftAction);
+		AvoidAction(layout.ContainerSplit);
+		if (Main.LocalPlayer.chest >= 0 || Main.LocalPlayer.chest == -5) AvoidAction(layout.ContainerOption);
+		foreach (var action in MobileInventoryLayout.ContainerActions) AvoidAction(layout.ContainerAction(action));
+		return grid;
+	}
+
+	private Rectangle DetailsBounds(float width, float height, Rectangle containerGrid)
+	{
+		if (renderingHotbarDetails) return layout.HotbarDetails(recipeDetailsAnchor, hotbarDetailsGroup, width, height);
+		if (!itemDetailsSource.HasValue) return layout.RecipeDetails(recipeDetailsAnchor, width, height);
+		Rectangle panel = layout.ItemDetails(recipeDetailsAnchor, width, height);
+		if (containerGrid.IsEmpty) return panel;
+
+		// Use normal item detail dimensions, keeping the selected cell accessible on a second tap.
+		int gap = Math.Max(1, (int)(6 * layout.Scale));
+		int left = recipeDetailsAnchor.Left - gap - containerGrid.Left;
+		int right = containerGrid.Right - recipeDetailsAnchor.Right - gap;
+		panel.Width = Math.Min(panel.Width, Math.Clamp(Math.Max(left, right), 1, containerGrid.Width));
+		panel.Height = Math.Min(panel.Height, containerGrid.Height);
+		int x = left >= panel.Width || left >= right ? recipeDetailsAnchor.Left - gap - panel.Width : recipeDetailsAnchor.Right + gap;
+		panel.X = Math.Clamp(x, containerGrid.Left, containerGrid.Right - panel.Width);
+		panel.Y = Math.Clamp(recipeDetailsAnchor.Top, containerGrid.Top, containerGrid.Bottom - panel.Height);
+		return panel;
+	}
 
 	private void BuildItemDetails(Item item)
 	{
@@ -227,9 +273,16 @@ public partial class MobileInventorySystem
 		if (itemDetails && (itemDetailsSource.Value.Item.IsAir || !ReferenceEquals(itemDetailsSource.Value.Item, itemDetailsItem))) { CloseRecipeDetails(); return Rectangle.Empty; }
 		Recipe recipe = itemDetails ? null : Main.recipe[selectedRecipe];
 		Item sourceKeyItem = itemDetails ? itemDetailsSource.Value.Item : recipe.createItem;
-		// Native tooltips draw in logical UI units, independently of inventory slot size.
+		bool containerDetails = itemDetails && IsContainerSlot(itemDetailsSource.Value);
+		Rectangle containerGrid = containerDetails ? ContainerDetailGrid(itemDetailsSource.Value) : Rectangle.Empty;
+		if (containerDetails && (containerGrid.Width <= 0 || containerGrid.Height <= 0)) {
+			recipeDetailsBounds = drawnDetailBounds = Rectangle.Empty;
+			return Rectangle.Empty;
+		}
 		float scale = Main.UIScale;
-		float padding = 10 * layout.Scale, gap = 3 * layout.Scale;
+		float padding = 10 * layout.Scale;
+		float gap = 3 * layout.Scale;
+		float minLineHeight = 20 * layout.Scale;
 		string setBonus = Main.LocalPlayer?.setBonus ?? string.Empty;
 		var font = FontAssets.MouseText.Value;
 		bool cacheHit = recipeDetailCacheValid
@@ -246,7 +299,7 @@ public partial class MobileInventorySystem
 			&& cachedDetailGuideQuery == guideQuery
 			&& cachedDetailScale == layout.Scale
 			&& cachedDetailTextScale == scale
-			&& cachedDetailAnchor == recipeDetailsAnchor
+			&& cachedDetailAnchor == recipeDetailsAnchor && cachedDetailContainerGrid == containerGrid
 			&& string.Equals(cachedDetailSetBonus, setBonus, StringComparison.Ordinal);
 
 		if (!cacheHit) {
@@ -276,13 +329,16 @@ public partial class MobileInventorySystem
 					recipeDetailLines.Add(new TooltipLine(tooltipOwner, "GuideCondition", condition.Description.Value));
 			}
 			// GetStringSize applies its scale to line advances, but returns the final
-			// glyph height in font units. Measure at the draw scale, then apply UIScale once.
+			// glyph height in font units. Apply the batch's text scale once to both.
 			float MeasureWidth(string text) => ChatManager.GetStringSize(font, text, Vector2.One).X * scale;
 			float desiredWidth = 170 * layout.Scale;
-			foreach (TooltipLine line in recipeDetailLines) desiredWidth = Math.Max(desiredWidth,
-				MeasureWidth(line.Text) + padding * 2);
+			foreach (TooltipLine line in recipeDetailLines) {
+				float lineWidth = containerDetails && line.Mod == "Terraria" && line.Name == "OneDropLogo"
+					? TextureAssets.OneDropLogo.Value.Width * scale : MeasureWidth(line.Text);
+				desiredWidth = Math.Max(desiredWidth, lineWidth + padding * 2);
+			}
 			desiredWidth = Math.Max(desiredWidth, Math.Min(8, recipeDetailMaterials.Count) * 36 * layout.Scale + padding * 2);
-			Rectangle measurePanel = DetailsBounds(desiredWidth, 1);
+			Rectangle measurePanel = DetailsBounds(desiredWidth, 1, containerGrid);
 			float contentWidth = Math.Max(1, measurePanel.Width - padding * 2), contentHeight = 0;
 			recipeDetailSizes.Clear();
 			foreach (TooltipLine line in recipeDetailLines) {
@@ -291,7 +347,7 @@ public partial class MobileInventorySystem
 				Vector2 size = new(logical.X * scale, MobileTooltipText.Height(line.Text, logical.Y, font.LineSpacing, scale));
 				if (line.Mod == "Terraria" && line.Name == "OneDropLogo") size = TextureAssets.OneDropLogo.Value.Size() * scale;
 				recipeDetailSizes.Add(size);
-				contentHeight += Math.Max(size.Y, 20 * layout.Scale) + gap;
+				contentHeight += Math.Max(size.Y, minLineHeight) + gap;
 			}
 			int materialsPerRow = Math.Max(1, (int)(contentWidth / (36 * layout.Scale)));
 			int materialRows = (recipeDetailMaterials.Count + materialsPerRow - 1) / materialsPerRow;
@@ -310,6 +366,7 @@ public partial class MobileInventorySystem
 			cachedDetailScale = layout.Scale;
 			cachedDetailTextScale = scale;
 			cachedDetailAnchor = recipeDetailsAnchor;
+			cachedDetailContainerGrid = containerGrid;
 			cachedDetailSetBonus = setBonus;
 			cachedDetailDesiredWidth = desiredWidth;
 			cachedDetailContentHeight = contentHeight;
@@ -325,7 +382,7 @@ public partial class MobileInventorySystem
 		Main.hoverItemName = item.HoverName;
 		Main.rare = item.rare;
 		float header = 0f;
-		Rectangle panel = recipeDetailsBounds = DetailsBounds(cachedDetailDesiredWidth, cachedDetailContentHeight + padding * 2 + header);
+		Rectangle panel = recipeDetailsBounds = DetailsBounds(cachedDetailDesiredWidth, cachedDetailContentHeight + padding * 2 + header, containerGrid);
 		drawnDetailBounds = panel;
 		recipeDetailsMaxScroll = Math.Max(0, cachedDetailContentHeight - panel.Height + padding * 2 + header);
 		recipeDetailsScroll = Math.Clamp(recipeDetailsScroll, 0, recipeDetailsMaxScroll);
@@ -392,7 +449,7 @@ public partial class MobileInventorySystem
 				}
 				using (new MobileItemDrawing(Main.spriteBatch))
 					ItemLoader.PostDrawTooltipLine(item, drawable);
-				y += Math.Max(recipeDetailSizes[i].Y, 20 * layout.Scale) + gap + offset * scale;
+				y += Math.Max(recipeDetailSizes[i].Y, minLineHeight) + gap + offset * scale;
 			}
 			using (new MobileItemDrawing(Main.spriteBatch))
 				ItemLoader.PostDrawTooltip(item, recipeDetailDrawables.AsReadOnly());
@@ -423,10 +480,10 @@ public partial class MobileInventorySystem
 			Main.HoverItem = emptyHoverItem;
 			Main.hoverItemName = "";
 		}
-		if (recipeDetailsMaxScroll <= 0) return panel;
-		var track = new Rectangle(panel.Left + 3, panel.Top + 8, Math.Max(2, (int)(2 * layout.Scale)), panel.Height - 16);
+		if (recipeDetailsMaxScroll <= 0 || panel.Height <= 16 || panel.Width <= 4) return panel;
+		var track = new Rectangle(panel.Left + 3, panel.Top + 8, Math.Min(panel.Width - 3, Math.Max(2, (int)(2 * layout.Scale))), panel.Height - 16);
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, track, Color.Black * (.45f * opacity));
-		int thumb = Math.Max(8, (int)(track.Height * track.Height / (track.Height + recipeDetailsMaxScroll)));
+		int thumb = Math.Min(track.Height, Math.Max(8, (int)(track.Height * track.Height / (track.Height + recipeDetailsMaxScroll))));
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value,
 			new Rectangle(track.X, track.Y + (int)((track.Height - thumb) * recipeDetailsScroll / recipeDetailsMaxScroll), track.Width, thumb), Color.LightSlateGray * opacity);
 		return panel;

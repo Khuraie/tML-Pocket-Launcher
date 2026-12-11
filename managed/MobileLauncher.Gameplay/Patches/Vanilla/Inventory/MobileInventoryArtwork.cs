@@ -150,10 +150,14 @@ public partial class MobileInventorySystem
 			6 => "Trash", _ => null
 		};
 
-	private bool NavigationButton(InventoryElement bounds, string glyph, string hint, bool active)
+	private bool NavigationButton(InventoryElement bounds, string glyph, string hint, bool active, Item itemIcon = null)
 	{
 		InventoryButtonSurface(bounds, active ? "TabSelected" : "Slot", Color.White * .9f);
-		if (!DrawElement(bounds, Color.White, glyph)) InventoryGlyph(glyph, bounds, Color.White, .72f);
+		if (!DrawElement(bounds, Color.White, glyph)) {
+			if (itemIcon == null) InventoryGlyph(glyph, bounds, Color.White, .72f);
+			else MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, itemIcon, bounds.Bounds.Center.ToVector2(),
+				Math.Min(bounds.Bounds.Width, bounds.Bounds.Height) * .72f, Color.White);
+		}
 		Tooltip(bounds, hint);
 		return Click(bounds);
 	}

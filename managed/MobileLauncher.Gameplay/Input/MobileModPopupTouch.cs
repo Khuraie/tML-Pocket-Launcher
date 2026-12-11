@@ -90,6 +90,7 @@ internal static class MobileModPopupTouch
                 finger = touch.Id;
                 pressPoint = point = hit;
                 silkyUi = MobileExternalUiSystem.FrontmostSilkyUi(hit);
+                if (silkyUi == null && !MobileExternalUiSystem.HitsForeignInterface(hit)) silkyUi = MobileExternalUiSystem.CreateWandUiAt(hit);
                 target = silkyUi == null ? MobileExternalUiSystem.FrontmostModState(hit) : null;
                 storageStart = silkyUi == null && Main.mouseItem.IsAir && MobileInventorySystem.Active ? MobileExternalUiSystem.StorageSlotAt(hit) : null;
                 if (storageStart is { } slot && !ReferenceEquals(slot.Root, MobileExternalUiSystem.FrontmostModRoot(hit))) storageStart = null;
@@ -101,6 +102,7 @@ internal static class MobileModPopupTouch
         }
         Current = edges.TryDequeue(out var edge) ? edge : finger >= 0 ? Pointer(point, Phase.Hold) : null;
         if (Current == null || Current.Value.Phase is Phase.Hover or Phase.Down) claimedByUi = false;
+        MobileExternalUiSystem.DispatchCreateWandTouch(Current);
     }
 
     private static void Release(Vector2 position)
@@ -132,7 +134,7 @@ internal static class MobileModPopupTouch
     internal readonly struct PointerScope : IDisposable
     {
         private readonly bool active, left, release, trackClaim, wasMouseInterface, wasBlockMouse;
-        private readonly int x, y, originalX, originalY;
+        private readonly int x, y, lastX, lastY, originalX, originalY, originalLastX, originalLastY;
         private readonly Microsoft.Xna.Framework.Input.MouseState mouse, oldMouse;
         private readonly Microsoft.Xna.Framework.Input.MouseState? outerUiMouse;
         // SetZoom_UI and custom UI frameworks rebuild their logical pointer from these screen pixels.
@@ -140,6 +142,11 @@ internal static class MobileModPopupTouch
         private static extern ref int ScreenMouseX(PlayerInput unused);
         [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField, Name = "_originalMouseY")]
         private static extern ref int ScreenMouseY(PlayerInput unused);
+
+        [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField, Name = "_originalLastMouseX")]
+        private static extern ref int LastScreenMouseX(PlayerInput unused);
+        [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField, Name = "_originalLastMouseY")]
+        private static extern ref int LastScreenMouseY(PlayerInput unused);
 
         internal PointerScope(bool enabled, float scale, Terraria.UI.UIState state = null, bool customPanel = false, bool silky = false)
             : this(enabled ? Current : null, scale, state, customPanel, silky) { }
@@ -166,6 +173,12 @@ internal static class MobileModPopupTouch
 
             x = Main.mouseX; y = Main.mouseY; left = Main.mouseLeft; release = Main.mouseLeftRelease;
             originalX = ScreenMouseX(null); originalY = ScreenMouseY(null);
+            originalLastX = LastScreenMouseX(null); originalLastY = LastScreenMouseY(null);
+            lastX = Main.lastMouseX; lastY = Main.lastMouseY;
+            // A drag must measure two panel samples, including the first tick after capture.
+            if (sample.Phase is Phase.Hover or Phase.Down) oldPoint = screen;
+            LastScreenMouseX(null) = (int)oldPoint.X; LastScreenMouseY(null) = (int)oldPoint.Y;
+            Main.lastMouseX = (int)(oldPoint.X / scale); Main.lastMouseY = (int)(oldPoint.Y / scale);
             trackClaim = sample.Untargeted;
             wasMouseInterface = trackClaim && Main.LocalPlayer.mouseInterface;
             wasBlockMouse = Main.blockMouse;
@@ -193,6 +206,8 @@ internal static class MobileModPopupTouch
             MobileMouseButtons.ScopedUiMouse = outerUiMouse;
             PlayerInput.MouseInfo = mouse; PlayerInput.MouseInfoOld = oldMouse;
             ScreenMouseX(null) = originalX; ScreenMouseY(null) = originalY;
+            LastScreenMouseX(null) = originalLastX; LastScreenMouseY(null) = originalLastY;
+            Main.lastMouseX = lastX; Main.lastMouseY = lastY;
             Main.mouseX = x; Main.mouseY = y; Main.mouseLeft = left; Main.mouseLeftRelease = release;
             if (trackClaim && ((!wasBlockMouse && Main.blockMouse) || (!wasMouseInterface && Main.LocalPlayer.mouseInterface)))
                 ClaimWorldTouch();

@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <zlib.h>
 #ifdef __ANDROID__
+#include <dlfcn.h>
 #include <malloc.h>
 #endif
 
@@ -38,7 +39,13 @@ constexpr std::array<std::string_view, 8> fontReaders{
 void purgeNativeHeap()
 {
 #if defined(__ANDROID__) && defined(M_PURGE)
+#if __ANDROID_API__ >= 26
     mallopt(M_PURGE, 0);
+#else
+    using MalloptFn = int (*)(int, int);
+    static const auto fn = reinterpret_cast<MalloptFn>(dlsym(RTLD_DEFAULT, "mallopt"));
+    if (fn) fn(M_PURGE, 0);
+#endif
 #endif
 }
 

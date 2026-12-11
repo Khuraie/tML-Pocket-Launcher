@@ -162,7 +162,7 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
 @Composable
 internal fun LauncherPopup(onDismissRequest: () -> Unit, kind: LauncherPopupKind = LauncherPopupKind.Modal, content: @Composable () -> Unit) {
     val entries = checkNotNull(PopupEntries.current) { "LauncherPopup requires LauncherPopupHost" }
-    val body = rememberUpdatedState(content)
+    val body = rememberUpdatedState<@Composable () -> Unit> { GameOptionContent(content) }
     val dismiss = rememberUpdatedState(onDismissRequest)
     val locals = rememberUpdatedState(currentCompositionLocalContext)
     val parent = ParentPopup.current
@@ -324,15 +324,17 @@ internal fun LauncherSelectMenu(expanded: Boolean, onDismissRequest: () -> Unit,
         val shape = if (liquid) GlassSquircleShape(20.dp) else androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
         val surface = if (liquid) Modifier.launcherGlass(GlassRole.Popup, 20.dp)
             else Modifier.background(MaterialTheme.colorScheme.surface,shape).border(1.dp,MaterialTheme.colorScheme.outlineVariant,shape)
-        Column(modifier.width(IntrinsicSize.Max).widthIn(min = 120.dp, max = 350.dp).heightIn(max = 330.dp)
-            .popupTransform(motion, TransformOrigin(0f,if (above) 1f else 0f))
-            .clip(shape).then(surface).blockPopupInput(!expanded)
-            .verticalScroll(rememberScrollState()).padding(4.dp).onPreviewKeyEvent {
-                if (it.type != KeyEventType.KeyDown) false else when (it.key) {
-                    Key.DirectionDown -> focus.moveFocus(FocusDirection.Next)
-                    Key.DirectionUp -> focus.moveFocus(FocusDirection.Previous)
-                    else -> false
-                }
-            }, content = content)
+        GameOptionContent {
+            Column(modifier.width(IntrinsicSize.Max).widthIn(min = 120.dp, max = 350.dp).heightIn(max = 330.dp)
+                .popupTransform(motion, TransformOrigin(0f,if (above) 1f else 0f))
+                .clip(shape).then(surface).blockPopupInput(!expanded)
+                .verticalScroll(rememberScrollState()).padding(4.dp).onPreviewKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) false else when (it.key) {
+                        Key.DirectionDown -> focus.moveFocus(FocusDirection.Next)
+                        Key.DirectionUp -> focus.moveFocus(FocusDirection.Previous)
+                        else -> false
+                    }
+                }, content = content)
+        }
     }
 }

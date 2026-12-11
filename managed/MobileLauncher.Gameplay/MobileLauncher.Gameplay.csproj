@@ -9,7 +9,7 @@
     <Compile Include="../../external/tML-Pocket-Patches/Mods/*/Gameplay/**/*.cs" LinkBase="Mods" />
     <Reference Include="../../build/game-references/*.dll" Private="false" />
     <Reference Include="../../external/monomod/*.dll" Private="false" />
-    <EmbeddedResource Include="Assets/inventory-materials.json;Assets/asset-aliases.json;Assets/TexturePacks/AndroidMobileControls.json;Localization/*.hjson">
+    <EmbeddedResource Include="Assets/inventory-materials.json;Assets/asset-aliases.json;Assets/TexturePacks/AndroidMobileControls.json;Assets/HeldItemFlameCross.png;Assets/LootAllToBag.png;Assets/DepositAllToChest.png;Assets/RestockBackpack.png;Localization/*.hjson">
       <LogicalName>%(Identity)</LogicalName>
     </EmbeddedResource>
   </ItemGroup>

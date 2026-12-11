@@ -39,6 +39,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		On_Player.LookForTileInteractions += MobileWorldInteraction.LookForInteractions;
 		IL_Player.ItemCheck_ManageRightClickFeatures += MobileWorldInteraction.AllowCombatAlternateUse;
 		On_Player.ItemCheck += ApplyItemCheckInput;
+		On_Main.DoUpdateInWorld += MobileMouseButtons.UpdateWorld;
 		On_Main.HoverOverNPCs += MobileWorldInteraction.HoverOverNpcs;
 
 	}
@@ -64,9 +65,12 @@ public partial class MobileJoystickSystem : MobileSystem
 		if (!Main.dedServ) On_Player.LookForTileInteractions -= MobileWorldInteraction.LookForInteractions;
 		if (!Main.dedServ) IL_Player.ItemCheck_ManageRightClickFeatures -= MobileWorldInteraction.AllowCombatAlternateUse;
 		if (!Main.dedServ) On_Player.ItemCheck -= ApplyItemCheckInput;
+		if (!Main.dedServ) On_Main.DoUpdateInWorld -= MobileMouseButtons.UpdateWorld;
 		if (!Main.dedServ) On_Main.HoverOverNPCs -= MobileWorldInteraction.HoverOverNpcs;
 		MobileWorldInteraction.Reset();
 		MobileJoystickInput.Reset();
+		InputDeviceHud.UnloadRgb();
+		MobileFlameCross.Unload();
 		NativeControlTheme.Unload();
 		UiTextureAssets.Unload();
 		DefaultControlTextures.Unload();
@@ -125,7 +129,10 @@ public partial class MobileJoystickSystem : MobileSystem
 		orig(player);
 	}
 
-	private static bool HideNativeCursor => !InputDeviceHud.MouseVisible && !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact);
+	private static bool HideNativeCursor => !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
+		&& (MobileJoystickInput.EnabledThisFrame && !Main.mapFullscreen && !Main.hideUI && !MobileMenuSystem.DrawingEditorHud
+			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.KeepPrecisionAim)
+			|| !InputDeviceHud.MouseVisible && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact));
 	private static bool drawTitleCursor;
 	private static bool CanDrawNativeCursor => !HideNativeCursor && (!Main.gameMenu || drawTitleCursor);
 	private static void CaptureNativeCursor(On_Main.orig_DrawInterface_36_Cursor orig)
@@ -158,6 +165,7 @@ public partial class MobileJoystickSystem : MobileSystem
 	{
 		controlsDrawnInLayer = false;
 		MobileJoystickInput.DrawnCursor = null;
+		MobilePrecisionMagnifier.BeginCursorFrame();
 		MobileHotbarDrawn = false;
 		if (MobileWorldInteraction.CombatRight) {
 			// NPC chat and interactive projectiles also consume mouse clicks during drawing.
@@ -208,7 +216,7 @@ public partial class MobileJoystickSystem : MobileSystem
 	private static readonly Dictionary<int, string> largeStackStrings = new();
 	private LegacyGameInterfaceLayer mobileHotbarLayer;
 	private LegacyGameInterfaceLayer mobileControlsLayer;
-	private static bool controlsDrawnInLayer;
+	private static bool controlsDrawnInLayer, drawControlsBeforePanel;
 	internal static bool MobileHotbarDrawn { get; private set; }
 
 	internal static string FormatStack(int stack)
@@ -249,10 +257,14 @@ public partial class MobileJoystickSystem : MobileSystem
 		// the interface list when that optional insertion point is absent.
 		if (mouseTextIndex == -1) mouseTextIndex = layers.Count;
 
+		int panelIndex = layers.FindIndex(MobileExternalUiSystem.IsOpenSilkyPanel);
+		bool drawBelowPanel = panelIndex >= 0 && !Main.playerInventory && !ShowInventoryControls;
+		drawControlsBeforePanel = drawBelowPanel;
+		if (drawBelowPanel) mouseTextIndex = Math.Min(mouseTextIndex, panelIndex);
 		mobileControlsLayer ??= new LegacyGameInterfaceLayer(
 			"MobileJoystick: Mobile Touch Controls",
 			() => {
-				if (!ShowInventoryControls && !DrawWorldControlsLast && !controlsDrawnInLayer) {
+				if (!ShowInventoryControls && (drawControlsBeforePanel || !DrawWorldControlsLast) && !controlsDrawnInLayer) {
 					DrawControls();
 					controlsDrawnInLayer = true;
 				}
@@ -288,7 +300,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			bool moving = stick.Role == MobileJoystickRole.Move;
 			if (telescope ? !moving || stick.Radius <= 0 : !MobileJoystickInput.IsStickAvailable(stick)) continue;
 			bool active = telescope ? StargazingTouch.MoveStick == stick : (moving ? MobileJoystickInput.IsMoveStickActive(stick) : MobileJoystickInput.IsAimStickActive(stick));
-			Vector2 offset = !active ? Vector2.Zero : telescope ? StargazingTouch.Movement : moving ? MobileJoystickInput.JoystickVector : MobileJoystickInput.AttackKnobOffset;
+			Vector2 offset = !active ? Vector2.Zero : telescope ? StargazingTouch.Movement : moving ? MobileJoystickInput.MoveKnobOffset : MobileJoystickInput.AttackKnobOffset;
 			if (CustomControlTextures.Draw(spriteBatch, stick.CustomTexture, stick.Center + offset * stick.Radius * .46f,
 				new Vector2(stick.Radius * 2), LauncherControlArtwork.TextureTint(stick.Appearance, active ? Color.White : color))) continue;
 			if (stick.Appearance != null) {
@@ -336,8 +348,8 @@ public partial class MobileJoystickSystem : MobileSystem
 			if (MobileHudArtwork.DrawToolbar(button, MobileJoystickInput.IsActionDown(button.Action))) continue;
 			if (button.Action == MobileControlAction.KeyboardKey) {
 				DrawTexture(spriteBatch, button.TextureName, button.Center, button.Radius * 2f, active ? Color.White : color);
-				MobileKeyboardBindings.DrawLabel(spriteBatch, button.KeyboardKey, button.Center, button.Radius * 1.65f,
-					.65f * layout.Scale, active ? Color.White : color);
+				LauncherControlArtwork.DrawFittedButtonLabel(spriteBatch, MobileKeyboardBindings.Label(button.KeyboardKey), button.Center,
+					new Vector2(button.Radius * 2), active ? Color.White : color);
 				continue;
 			}
 			if (button.Action == MobileControlAction.Interact && MobileJoystickInput.InteractHeld
@@ -378,19 +390,19 @@ public partial class MobileJoystickSystem : MobileSystem
 		}
 
 		bool showAimOnlyCross = inventoryOverlay ? MobileJoystickInput.AimOnlyWorld && MobileJoystickInput.AimOnlyStickHeld : MobileJoystickInput.AimOnlyMode;
-		if (showAimOnlyCross && !MobileJoystickInput.InteractDragging && !editingHud && !Main.mapFullscreen) {
+		if (MobileJoystickInput.GrappleOwnsCursor && !editingHud && !Main.mapFullscreen) {
+			Vector2 cursor = MobileJoystickInput.GrappleCursor;
+			MobileJoystickInput.DrawnCursor = cursor;
+			MobilePrecisionMagnifier.DrawRing(spriteBatch, cursor, MobilePrecisionMagnifier.MarkerScale);
+		} else if (showAimOnlyCross && !MobileJoystickInput.InteractDragging && !editingHud && !Main.mapFullscreen) {
 			Vector2 cursor = MobileJoystickInput.AimOnlyCursor;
 			MobileJoystickInput.DrawnCursor = cursor;
 			if (MobileJoystickInput.CategoryPlacement) MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, cursor, MobilePrecisionMagnifier.MarkerScale);
 			else MobilePrecisionMagnifier.DrawPrecisionCross(spriteBatch, cursor, cursor, MobilePrecisionMagnifier.MarkerScale, Vector2.One);
-		} else if (MobileJoystickInput.ShowTouchCrosshair) {
+		} else if (MobileJoystickInput.ShowTouchCrosshair || !inventoryOverlay && !editingHud && !Main.mapFullscreen && MobileJoystickInput.KeepPrecisionAim) {
 			Vector2 crosshairPosition = MobileJoystickInput.TouchCrosshairPosition;
 			MobileJoystickInput.DrawnCursor = crosshairPosition;
 			MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, crosshairPosition, MobilePrecisionMagnifier.MarkerScale);
-		}
-		if (MobileJoystickInput.ActiveGrapple.Dragging) {
-			Vector2 target = MobileJoystickInput.GrappleCursor(Main.LocalPlayer, MobileJoystickInput.ActiveGrapple.Direction);
-			MobilePrecisionMagnifier.DrawRing(spriteBatch, target, MobilePrecisionMagnifier.MarkerScale);
 		}
 
 		foreach (var radial in MobileJoystickInput.ActiveRadials) {

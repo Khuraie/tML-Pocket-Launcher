@@ -146,7 +146,7 @@ internal static class LauncherControlArtwork
 				string binding = style.String("keycode");
 				string key = binding.StartsWith(MobileKeyboardBindings.LauncherPrefix, StringComparison.Ordinal)
 					? binding[MobileKeyboardBindings.LauncherPrefix.Length..] : control?.KeyboardKey ?? button.KeyboardKey;
-				MobileKeyboardBindings.DrawLabel(batch, key, center, radius * 1.65f, radius / 32f,
+				DrawFittedButtonLabel(batch, MobileKeyboardBindings.Label(key), center, new Vector2(radius * 2),
 					RalControlStyle.Paint(ColorValue(style.Data, "textColor", 0xffffffff), style.Number("textOpacity", 1)) * (color.A / 255f));
 			}
 			return true;
@@ -202,8 +202,10 @@ internal static class LauncherControlArtwork
 				break;
 			default:
 				string label = button.Name ?? MobileMenuSystem.ActionLabel(button.Action);
-				Label(batch, label, center, new Vector2(radius * 1.75f),
-					RalControlStyle.Paint(ColorValue(style.Data, "textColor", 0xffffffff), style.Number("textOpacity", .9f)) * (color.A / 255f));
+				var ink = RalControlStyle.Paint(ColorValue(style.Data, "textColor", 0xffffffff), style.Number("textOpacity", .9f)) * (color.A / 255f);
+				if (button.Action == MobileControlAction.KeyboardKey)
+					DrawFittedButtonLabel(batch, button.Name ?? MobileKeyboardBindings.Label(button.KeyboardKey), center, new Vector2(radius * 2), ink);
+				else Label(batch, label, center, new Vector2(radius * 1.75f), ink);
 				break;
 		}
 	}
@@ -223,11 +225,11 @@ internal static class LauncherControlArtwork
 		string label = string.IsNullOrWhiteSpace(button.Name) ? MobileModKeybinds.FunctionName(key) : button.Name.Trim();
 		var style = button.Launcher ?? button.Appearance;
 		Color ink = style == null ? color : RalControlStyle.Paint(ColorValue(style.Data, "textColor", 0xffffffff), style.Number("textOpacity", 1)) * (color.A / 255f);
-		if (ink.A > 0) DrawFittedModLabel(batch, label, button.Center, size, ink, button.Launcher?.Number("rotation") ?? 0f);
+		if (ink.A > 0) DrawFittedButtonLabel(batch, label, button.Center, size, ink, button.Launcher?.Number("rotation") ?? 0f);
 		return true;
 	}
 
-	private static void DrawFittedModLabel(SpriteBatch batch, string text, Vector2 center, Vector2 size, Color color, float rotation)
+	internal static void DrawFittedButtonLabel(SpriteBatch batch, string text, Vector2 center, Vector2 size, Color color, float rotation = 0f)
 	{
 		if (string.IsNullOrEmpty(text)) return;
 		var font = FontAssets.MouseText.Value;
@@ -395,8 +397,12 @@ internal static class LauncherControlArtwork
 			}
 		}
 		string text = data.Type == "button" && !mouseBinding && !dashBinding && !wheelAction.HasValue && !showLockedTarget ? data.String("name") : "";
-		if (!hideLabel && !custom && !string.IsNullOrWhiteSpace(text))
-			Label(batch, text, center, dimensions * .8f, RalControlStyle.Paint(ColorValue(data.Data, "textColor", 0xFFFFFFFF), data.Number("textOpacity", .9f)) * (color.A / 255f));
+		if (!hideLabel && !custom && !string.IsNullOrWhiteSpace(text)) {
+			var ink = RalControlStyle.Paint(ColorValue(data.Data, "textColor", 0xFFFFFFFF), data.Number("textOpacity", .9f)) * (color.A / 255f);
+			if (data.String("keycode").StartsWith(MobileKeyboardBindings.LauncherPrefix, StringComparison.Ordinal))
+				DrawFittedButtonLabel(batch, text, center, dimensions, ink, rotation);
+			else Label(batch, text, center, dimensions * .8f, ink);
+		}
 	}
 	internal static Vector2 Direction(int slot, int count) => new(MathF.Sin(slot * MathHelper.TwoPi / count), -MathF.Cos(slot * MathHelper.TwoPi / count));
 	internal static void Label(SpriteBatch batch, string text, Vector2 center, Vector2 dimensions, Color color)

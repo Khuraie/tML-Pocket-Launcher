@@ -44,7 +44,7 @@ internal fun StorePage(page: String, ui: LauncherUi) {
         return
     }
     if (page == "gog") {
-        GogStorePage(ui)
+        GameContentEntry(GameEntryEdge.Top, Modifier.fillMaxSize()) { GogStorePage(ui) }
         return
     }
     var status by remember { mutableStateOf<JSONObject?>(null) }
@@ -72,7 +72,10 @@ internal fun StorePage(page: String, ui: LauncherUi) {
         }
         return
     }
-    SteamSurface { SteamAccount(ui, status?.optJSONObject("steam"), error) { revision++ } }
+    val account = status?.optJSONObject("steam")
+    GameContentEntry(GameEntryEdge.Top, Modifier.fillMaxSize(), replayKey = account?.optString("phase") ?: "loading") {
+        SteamSurface { SteamAccount(ui, account, error) { revision++ } }
+    }
 }
 
 @Composable
@@ -106,14 +109,16 @@ private fun GogStorePage(ui: LauncherUi) {
                 Icon(painterResource(R.drawable.library_gog_brand), null, Modifier.size(26.dp), tint = Color.White)
                 Text(ui.t(if (account == null) "账户登录" else "已连接"), color = Color.White)
             }
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                when {
-                    error.isNotEmpty() -> {
-                        Text(ui.t(error), color = MaterialTheme.colorScheme.error)
-                        StoreAction(primary = true, onClick = { attempt++ }) { Text(ui.t("打开 GOG 官方登录")) }
+            GameContentEntry(GameEntryEdge.Top, replayKey = (account != null) to error.isNotEmpty()) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    when {
+                        error.isNotEmpty() -> {
+                            Text(ui.t(error), color = MaterialTheme.colorScheme.error)
+                            StoreAction(primary = true, onClick = { attempt++ }) { Text(ui.t("打开 GOG 官方登录")) }
+                        }
+                        account != null -> GogAccount(ui, account, ui::back)
+                        else -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    account != null -> GogAccount(ui, account, ui::back)
-                    else -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
         }

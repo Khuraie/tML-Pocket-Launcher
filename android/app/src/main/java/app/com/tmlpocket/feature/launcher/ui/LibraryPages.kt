@@ -36,7 +36,7 @@ internal fun LibraryPage(page: String, ui: LauncherUi) {
         when (page) {
             "games" -> LibraryGames(ui)
             "versions" -> LibraryCatalog(ui) { ui.navigate("installed-versions") }
-            "installed-versions" -> LibraryVersions(ui)
+            "installed-versions" -> GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize()) { LibraryVersions(ui) }
             "instances" -> LibraryInstances(ui)
             "mods" -> LibraryMods(ui)
             "packs" -> LibraryPacks(ui)

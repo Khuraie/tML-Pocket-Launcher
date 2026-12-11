@@ -13,7 +13,7 @@ namespace MobileJoystick;
 
 // Coordinates are relative to the currently drawn panels. A finger retains its original
 // key or mouse region until release, including when another finger opens a game menu.
-internal static class InputDeviceHud
+internal static partial class InputDeviceHud
 {
 	internal static bool KeyboardOpen { get; set; }
 	internal static bool MouseOpen { get; set; }
@@ -45,6 +45,12 @@ internal static class InputDeviceHud
 	private static Rectangle measuredKeyboard;
 	private static readonly Color Accent = new(105, 205, 255), Ink = new(225, 237, 248), Deck = new Color(16, 24, 38) * .94f;
 	private static readonly Color KeyFace = new(48, 63, 84), HomeFace = new(52, 83, 105);
+	private readonly record struct PanelPalette(Color Deck, Color Face, Color Home, Color Ink, Color Accent, Color PressedInk);
+	private static PanelPalette PaletteFor(InputPanelColor color, bool keyboard) => color switch {
+		InputPanelColor.Transparent => FoilPalette,
+		InputPanelColor.Rgb => new(RgbDeck, RgbFace, RgbHome, Ink, Accent, Deck),
+		_ => new(Deck, KeyFace, HomeFace, Ink, Accent, keyboard ? Deck : Ink)
+	};
 	private enum Part { Frame, Key, Left, Right, Wheel, Pad, KeyboardTitle, MouseTitle }
 	private struct Contact {
 		public Part Part;
@@ -128,9 +134,9 @@ internal static class InputDeviceHud
 		if (!Available || (keyboardContact ? !KeyboardOpen : !MouseOpen))
 			contact.Part = Part.Frame;
 		if (contact.Part is Part.KeyboardTitle or Part.MouseTitle && !viewport.IsEmpty) {
-			var box = contact.DragBox;
-			box.X = Math.Clamp((int)p.X - contact.Grip.X, viewport.Left, Math.Max(viewport.Left, viewport.Right - box.Width));
-			box.Y = Math.Clamp((int)p.Y - contact.Grip.Y, viewport.Top, Math.Max(viewport.Top, viewport.Bottom - box.Height));
+			var box = contact.Part == Part.KeyboardTitle ? KeyboardBounds : MouseBounds;
+			if (box.IsEmpty) box = contact.DragBox;
+			box = MovePanel(box, (int)p.X - contact.Grip.X, (int)p.Y - contact.Grip.Y, viewport);
 			contact.Dragged |= box != contact.DragBox;
 			contact.DragBox = box;
 			if (contact.Dragged && state == TouchLocationState.Released) SavePlacement(contact);
@@ -162,11 +168,13 @@ internal static class InputDeviceHud
 	{
 		bool keyboard = contact.Part == Part.KeyboardTitle;
 		var box = contact.DragBox;
-		var placement = new MobileJoystickConfig.PanelPlacement(
-			(float)(box.X - viewport.X) / Math.Max(1, viewport.Width - box.Width),
-			(float)(box.Y - viewport.Y) / Math.Max(1, viewport.Height - box.Height),
-			box.Width / (PanelUnit(viewport) * (keyboard ? 565 : 119)));
 		var config = MobileJoystickConfig.Instance;
+		var saved = GetPlacement(config, keyboard);
+		// A fitted panel can fill one axis. Keep its anchor on that axis for the next resize.
+		var placement = saved with {
+			X = viewport.Width > box.Width ? (float)(box.X - viewport.X) / (viewport.Width - box.Width) : saved.X,
+			Y = viewport.Height > box.Height ? (float)(box.Y - viewport.Y) / (viewport.Height - box.Height) : saved.Y
+		};
 		if (keyboard) config.KeyboardPanelPlacement = placement;
 		else config.MousePanelPlacement = placement;
 		try { config.SaveFromMobileMenu(); }
@@ -240,7 +248,12 @@ internal static class InputDeviceHud
 	{
 		if (measuredKeyboard == panel) return;
 		measuredKeyboard = panel;
-		caps.Clear();
+		FillKeyLayout(panel, caps);
+	}
+
+	private static void FillKeyLayout(Rectangle panel, List<(Cap Cap, Rectangle Box)> keys)
+	{
+		keys.Clear();
 		var body = Section(panel,.015f,.16f,.97f,.81f);
 		int gap = Math.Max(1,body.Height / 100);
 		for (int r = 0; r < Rows.Length; r++) {
@@ -252,114 +265,177 @@ internal static class InputDeviceHud
 			foreach (var key in row) {
 				offset += key.Units;
 				int right = body.X + (int)MathF.Round(offset * body.Width / total);
-				caps.Add((key, new(x + gap, y + gap, Math.Max(1,right - x - 2 * gap),
+				keys.Add((key, new(x + gap, y + gap, Math.Max(1,right - x - 2 * gap),
 					Math.Max(1,body.Y + (r + 1) * body.Height / Rows.Length - y - 2 * gap))));
 				x = right;
 			}
 		}
 	}
 
+	private static bool CanDraw => HasTargets && Available && FontAssets.MouseText?.IsLoaded == true;
+	private static Rectangle SafeViewport => new MobileInventoryLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight).SafeViewport;
+
 	internal static void Draw(SpriteBatch batch)
 	{
 		bool hadMouse = !MouseBounds.IsEmpty;
 		KeyboardBounds = MouseBounds = Rectangle.Empty;
-		if (HasTargets && Available && FontAssets.MouseText?.IsLoaded == true) {
-			viewport = new MobileInventoryLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight).SafeViewport;
+		if (CanDraw && !MobileMenuSystem.PreviewingInputDeviceSize) {
+			viewport = SafeViewport;
 			if (viewport.Width > 0 && viewport.Height > 0) {
 				batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
 					DepthStencilState.None, RasterizerState.CullCounterClockwise);
-				try {
-					if (KeyboardOpen) {
-						KeyboardBounds = PlacePanel(viewport, true);
-						LayoutKeys(KeyboardBounds);
-						DrawKeyboard(batch);
-					}
-					if (MouseOpen) {
-						MouseBounds = PlacePanel(viewport, false);
-						DrawMouse(batch);
-					}
-				} finally { batch.End(); }
+				try { DrawPanels(batch, viewport, MobileJoystickLayout.GetCustomPreset(MobileJoystickConfig.Instance), interactive: true); }
+				finally { batch.End(); }
 			}
 		}
 		if (hadMouse != !MouseBounds.IsEmpty) MobileTouchInput.SyncCursorSwitch();
 	}
 
-	private static float PanelUnit(Rectangle safe) => Math.Min(safe.Width / 1280f, safe.Height / 610f);
-
-	private static Rectangle PlacePanel(Rectangle safe, bool keyboard)
+	internal static void DrawEditorPreview(SpriteBatch batch)
 	{
-		float unit = PanelUnit(safe);
-		var title = keyboard ? Part.KeyboardTitle : Part.MouseTitle;
-		foreach (var finger in fingers.Values)
-			if (finger.Part == title) return finger.DragBox;
-		var config = MobileJoystickConfig.Instance;
-		var saved = keyboard ? config.KeyboardPanelPlacement : config.MousePanelPlacement;
-		var placement = saved is { } pos && float.IsFinite(pos.X) && float.IsFinite(pos.Y) && float.IsFinite(pos.Scale)
-			? pos : new MobileJoystickConfig.PanelPlacement(keyboard ? .5f : 1f, 1f, 1f);
-		float scale = Math.Clamp(placement.Scale, .54f, 1f);
-		int width = Math.Max(1, (int)MathF.Round(unit * (keyboard ? 565 : 119) * scale));
-		int height = Math.Max(1, (int)MathF.Round(unit * (keyboard ? 242 : 171) * scale));
-		return new Rectangle(safe.X + (int)MathF.Round(Math.Clamp(placement.X, 0f, 1f) * (safe.Width - width)),
-			safe.Y + (int)MathF.Round(Math.Clamp(placement.Y, 0f, 1f) * (safe.Height - height)), width, height);
+		if (!CanDraw || !MobileMenuSystem.PreviewingInputDeviceSize || MobileMenuSystem.TouchPreviewPreset is not { } preset) return;
+		var safe = SafeViewport;
+		if (safe.Width > 0 && safe.Height > 0) DrawPanels(batch, safe, preset, interactive: false);
 	}
 
-	private static void Label(SpriteBatch batch, Rectangle box, string text, Color color, float size = .72f)
+	private static void DrawPanels(SpriteBatch batch, Rectangle safe, MobileCustomPreset preset, bool interactive)
+	{
+		if (KeyboardOpen) {
+			var panel = PlacePanel(safe, preset, keyboard: true);
+			if (interactive) KeyboardBounds = panel;
+			LayoutKeys(panel);
+			float opacity = Math.Clamp(preset?.KeyboardPanelOpacity ?? 100, 0, 100) / 100f;
+			if (opacity > 0f) DrawKeyboard(batch, panel, preset?.GetPanelColor(keyboard: true) ?? InputPanelColor.Black, opacity);
+		}
+		if (MouseOpen) {
+			var panel = PlacePanel(safe, preset, keyboard: false);
+			if (interactive) MouseBounds = panel;
+			float opacity = Math.Clamp(preset?.MousePanelOpacity ?? 100, 0, 100) / 100f;
+			DrawMouse(batch, panel, preset?.GetPanelColor(keyboard: false) ?? InputPanelColor.Black, opacity);
+		}
+	}
+
+	private static MobileJoystickConfig.PanelPlacement GetPlacement(MobileJoystickConfig config, bool keyboard)
+	{
+		var saved = keyboard ? config?.KeyboardPanelPlacement : config?.MousePanelPlacement;
+		return saved is { } pos && float.IsFinite(pos.X) && float.IsFinite(pos.Y) && float.IsFinite(pos.Scale)
+			? pos : new MobileJoystickConfig.PanelPlacement(keyboard ? .5f : 1f, 1f, 1f);
+	}
+
+	internal static float GetPanelScale(MobileCustomPreset preset, bool keyboard)
+	{
+		float? scale = keyboard ? preset?.KeyboardPanelScale : preset?.MousePanelScale;
+		return scale is float value && float.IsFinite(value)
+			? Math.Clamp(value, MobileCustomControls.MinimumSize, MobileCustomControls.MaximumSize) : 1f;
+	}
+
+	private static Rectangle MovePanel(Rectangle panel, int x, int y, Rectangle safe)
+	{
+		panel.X = Math.Clamp(x, safe.Left, Math.Max(safe.Left, safe.Right - panel.Width));
+		panel.Y = Math.Clamp(y, safe.Top, Math.Max(safe.Top, safe.Bottom - panel.Height));
+		return panel;
+	}
+
+	private static Rectangle PlacePanel(Rectangle safe, MobileCustomPreset preset, bool keyboard)
+	{
+		var config = MobileJoystickConfig.Instance;
+		float baseWidth = keyboard ? 565f : 119f, baseHeight = keyboard ? 242f : 171f;
+		float unit = Math.Min(safe.Width / 1280f, safe.Height / 610f) * GetPanelScale(preset, keyboard);
+		unit = Math.Min(unit, Math.Min(safe.Width / baseWidth, safe.Height / baseHeight));
+		int width = Math.Clamp((int)MathF.Round(unit * baseWidth), 1, safe.Width);
+		int height = Math.Clamp((int)MathF.Round(unit * baseHeight), 1, safe.Height);
+		var placement = GetPlacement(config, keyboard);
+		var box = new Rectangle(safe.X + (int)MathF.Round(Math.Clamp(placement.X, 0f, 1f) * (safe.Width - width)),
+			safe.Y + (int)MathF.Round(Math.Clamp(placement.Y, 0f, 1f) * (safe.Height - height)), width, height);
+		var title = keyboard ? Part.KeyboardTitle : Part.MouseTitle;
+		foreach (var finger in fingers.Values)
+			if (finger.Part == title) return MovePanel(box, finger.DragBox.X, finger.DragBox.Y, safe);
+		return box;
+	}
+
+	private static void Label(SpriteBatch batch, Rectangle box, string text, Color color, float size = .72f, bool outline = false)
 	{
 		var font = FontAssets.MouseText.Value;
 		if (font != labelFont) { labelSizes.Clear(); labelFont = font; }
 		if (!labelSizes.TryGetValue(text, out Vector2 measured)) labelSizes[text] = measured = font.MeasureString(text);
 		float scale = Math.Min(box.Width * .91f / Math.Max(1, measured.X), box.Height * size / Math.Max(1, measured.Y));
-		batch.DrawString(font, text, box.Center.ToVector2(), color, 0, measured * .5f, scale, SpriteEffects.None, 0);
+		var center = box.Center.ToVector2();
+		if (outline) {
+			var shadow = new Color(25, 25, 25) * (color.A / 255f * (.55f / .94f));
+			batch.DrawString(font, text, center + new Vector2(1f, 0f), shadow, 0, measured * .5f, scale, SpriteEffects.None, 0);
+			batch.DrawString(font, text, center + new Vector2(0f, 1f), shadow, 0, measured * .5f, scale, SpriteEffects.None, 0);
+			batch.DrawString(font, text, center + new Vector2(1f, 1f), shadow, 0, measured * .5f, scale, SpriteEffects.None, 0);
+		}
+		batch.DrawString(font, text, center, color, 0, measured * .5f, scale, SpriteEffects.None, 0);
 	}
 
-	private static void Title(SpriteBatch batch, Rectangle panel, string name)
+	private static Rectangle GripLine(Rectangle panel, int line)
 	{
 		var head = Header(panel);
-		int indent = Math.Max(2, head.Height / 3);
 		int gripWidth = Math.Max(2, head.Height / 2);
 		int stroke = Math.Max(1, head.Height / 14);
-		for (int i = -1; i <= 1; i++)
-			batch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(head.X + indent, head.Center.Y + i * stroke * 2, gripWidth, stroke), Ink * .6f);
-		int captionX = head.X + 2 * indent + gripWidth;
-		var caption = new Rectangle(captionX, head.Y, Math.Max(1, Math.Min(Close(panel).Left - captionX, 5 * head.Height)), head.Height);
-		Label(batch, caption, MobileSettingsCatalog.Text(name), Ink);
-		Label(batch, Close(panel), "×", Accent);
+		int x = head.X + (head.Width - gripWidth) / 2;
+		int y = head.Y + (head.Height - stroke) / 2;
+		return new Rectangle(x, y + line * stroke * 2, gripWidth, stroke);
 	}
 
-	private static void DrawKeyboard(SpriteBatch batch)
+	private static void DrawHeader(SpriteBatch batch, Rectangle panel, PanelPalette palette, InputPanelColor color, float opacity)
 	{
-		NativeControlTheme.DrawKeycap(batch, KeyboardBounds, Deck);
-		Title(batch, KeyboardBounds, "KeyboardPanel");
+		if (color != InputPanelColor.Rgb) for (int i = -1; i <= 1; i++)
+			batch.Draw(TextureAssets.MagicPixel.Value, GripLine(panel, i), palette.Ink * (.6f * opacity));
+		Label(batch, Close(panel), "×", (color == InputPanelColor.Transparent ? palette.Ink : palette.Accent) * opacity,
+			outline: color == InputPanelColor.Transparent);
+	}
+
+	private static void DrawKeyboard(SpriteBatch batch, Rectangle panel, InputPanelColor color, float opacity)
+	{
+		var palette = PaletteFor(color, keyboard: true);
+		bool transparent = color == InputPanelColor.Transparent;
+		if (transparent) DrawFoil(batch, panel, keyboard: true, opacity);
+		else batch.Draw(TextureAssets.MagicPixel.Value, panel, palette.Deck * opacity);
+		DrawHeader(batch, panel, palette, color, opacity);
 		var keyboard = Keyboard.GetState();
 		foreach (var (cap, box) in caps) {
-			bool down = keyboard.IsKeyDown(cap.Key);
 			bool wasd = cap.Key is Keys.W or Keys.A or Keys.S or Keys.D;
-			NativeControlTheme.DrawKeycap(batch, box, down ? Accent : wasd ? HomeFace : KeyFace);
-			Label(batch, box, cap.Label, down ? Deck : Ink);
+			Color face = wasd ? palette.Home : palette.Face;
+			bool held = keyboard.IsKeyDown(cap.Key);
+			DrawPanelKeycap(batch, box, (held ? palette.Accent : face) * opacity, transparent, pressed: held);
 		}
+		if (color == InputPanelColor.Rgb) DrawRgb(batch, panel, keyboard: true, opacity: opacity);
+		foreach (var (cap, box) in caps)
+			Label(batch, box, cap.Label, (keyboard.IsKeyDown(cap.Key) ? palette.PressedInk : palette.Ink) * opacity, outline: transparent);
 	}
 
-	private static void DrawMouse(SpriteBatch batch)
+	private static Rectangle MouseButton(Rectangle box, bool right) => Section(box, right ? .52f : .07f, .18f, .41f, .33f);
+	private static Rectangle PadLine(Rectangle box, int line) => Section(box, .37f, .68f + line * .04f, .26f, .009f);
+
+	private static void DrawMouse(SpriteBatch batch, Rectangle box, InputPanelColor color, float opacity)
 	{
-		var box = MouseBounds;
 		var state = Mouse.GetState();
 		if (wheelReading.HasValue && wheelReading.Value != state.ScrollWheelValue) {
 			wheelDirection = Math.Sign(unchecked(state.ScrollWheelValue - wheelReading.Value));
 			wheelFlashUntil = Environment.TickCount64 + 220;
 		}
 		wheelReading = state.ScrollWheelValue;
-		NativeControlTheme.DrawKeycap(batch, box, Deck, true);
-		Title(batch, box, "MousePanel");
-		var left = Section(box,.07f,.18f,.41f,.33f);
-		var right = Section(box,.52f,.18f,.41f,.33f);
-		NativeControlTheme.DrawKeycap(batch, left, state.LeftButton == ButtonState.Pressed ? Accent : KeyFace);
-		NativeControlTheme.DrawKeycap(batch, right, state.RightButton == ButtonState.Pressed ? Accent : KeyFace);
-		Label(batch, left, "L", Ink, .43f);
-		Label(batch, right, "R", Ink, .43f);
+		if (opacity == 0f) return;
+		var palette = PaletteFor(color, keyboard: false);
+		bool transparent = color == InputPanelColor.Transparent;
+		if (transparent) DrawFoil(batch, box, keyboard: false, opacity);
+		else NativeControlTheme.DrawKeycap(batch, box, palette.Deck * opacity, true);
+		DrawHeader(batch, box, palette, color, opacity);
+		var left = MouseButton(box, right: false);
+		var right = MouseButton(box, right: true);
+		bool leftDown = state.LeftButton == ButtonState.Pressed, rightDown = state.RightButton == ButtonState.Pressed;
+		DrawPanelKeycap(batch, left, (leftDown ? palette.Accent : palette.Face) * opacity, transparent, pressed: leftDown);
+		DrawPanelKeycap(batch, right, (rightDown ? palette.Accent : palette.Face) * opacity, transparent, pressed: rightDown);
 		bool flash = Environment.TickCount64 < wheelFlashUntil;
+		bool wheelActive = flash || state.MiddleButton == ButtonState.Pressed;
 		var wheel = Wheel(box);
-		NativeControlTheme.DrawKeycap(batch, wheel, flash || state.MiddleButton == ButtonState.Pressed ? Accent : HomeFace, true);
-		Label(batch, wheel, flash ? (wheelDirection > 0 ? "↑" : "↓") : "≡", Ink);
-		for (int i = 0; i < 3; i++) batch.Draw(TextureAssets.MagicPixel.Value, Section(box,.37f,.68f + i * .04f,.26f,.009f), Ink * .42f);
+		DrawPanelKeycap(batch, wheel, (wheelActive ? palette.Accent : palette.Home) * opacity, transparent, round: true, pressed: wheelActive);
+		if (color == InputPanelColor.Rgb) DrawRgb(batch, box, keyboard: false, opacity: opacity);
+		else for (int i = 0; i < 3; i++) batch.Draw(TextureAssets.MagicPixel.Value, PadLine(box, i), palette.Ink * (.42f * opacity));
+		Label(batch, left, "L", (leftDown ? palette.PressedInk : palette.Ink) * opacity, .43f, transparent);
+		Label(batch, right, "R", (rightDown ? palette.PressedInk : palette.Ink) * opacity, .43f, transparent);
+		Label(batch, wheel, flash ? (wheelDirection > 0 ? "↑" : "↓") : "≡", (wheelActive ? palette.PressedInk : palette.Ink) * opacity, outline: transparent);
 	}
 }

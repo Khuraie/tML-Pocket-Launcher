@@ -27,9 +27,20 @@ internal static class MobileInteractionTarget
 		return index >= 0 && index < Main.maxNPCs && Main.npc[index] is { active: true } npc ? npc : null;
 	}
 
-	internal static Vector2? NativeTapTarget()
+	internal static Vector2? NativeTapTarget(out NPC nearest)
 	{
-		if (NativeNpcTarget() is NPC npc) return NpcHoverBounds(npc).Center.ToVector2();
+		Player player = Main.LocalPlayer;
+		Rectangle reach = ChatReach(player);
+		nearest = null;
+		float best = float.PositiveInfinity;
+		foreach (NPC npc in Main.ActiveNPCs) {
+			if (!reach.Intersects(npc.Hitbox) || !CanHoverChat(npc)) continue;
+			float distance = npc.Hitbox.Distance(player.Center);
+			if (distance >= best || !NPCLoader.PreHoverInteract(npc, true)) continue;
+			nearest = npc;
+			best = distance;
+		}
+		if (nearest != null) return NpcHoverBounds(nearest).Center.ToVector2();
 		Point tile;
 		if (Main.HasSmartInteractTarget && Main.SmartInteractX >= 0 && Main.SmartInteractY >= 0)
 			tile = new Point(Main.SmartInteractX, Main.SmartInteractY);
@@ -40,6 +51,9 @@ internal static class MobileInteractionTarget
 			&& Main.LocalPlayer.IsInTileInteractionRange(tile.X, tile.Y, TileReachCheckSettings.Simple)
 			? new Vector2(tile.X * 16 + 8, tile.Y * 16 + 8) : null;
 	}
+
+	private static Rectangle ChatReach(Player player) => new((int)(player.Center.X - Player.tileRangeX * 16),
+			(int)(player.Center.Y - Player.tileRangeY * 16), Player.tileRangeX * 32, Player.tileRangeY * 32);
 
 	private static Rectangle NpcHoverBounds(NPC npc)
 	{
@@ -53,8 +67,7 @@ internal static class MobileInteractionTarget
 	{
 		Player player = Main.LocalPlayer;
 		if (player.dead || player.ownedProjectileCounts[ProjectileID.WireKite] > 0) return null;
-		Rectangle reach = new((int)(player.Center.X - Player.tileRangeX * 16),
-			(int)(player.Center.Y - Player.tileRangeY * 16), Player.tileRangeX * 32, Player.tileRangeY * 32);
+		Rectangle reach = ChatReach(player);
 		Point point = world.ToPoint();
 		// NPC pre-draw, the reticle and the interaction button all ask for the same
 		// target. Cache misses too: in combat there is usually nobody to talk to.
@@ -73,12 +86,14 @@ internal static class MobileInteractionTarget
 	{
 		foreach (NPC npc in Main.ActiveNPCs) {
 			if (!reach.Intersects(npc.Hitbox)) continue;
-			if (!npc.ShowNameOnHover || npc.shimmerTransparency != 0f && !npc.CanApplyHunterPotionEffects()) continue;
-			bool canChat = NPCLoader.CanChat(npc) ?? (npc.townNPC || npc.type is 105 or 106 or 123 or 354 or 376 or 579 or 453 or 589);
-			if (canChat && NpcHoverBounds(npc).Contains(point) && NPCLoader.PreHoverInteract(npc, true)) return npc;
+			if (CanHoverChat(npc) && NpcHoverBounds(npc).Contains(point) && NPCLoader.PreHoverInteract(npc, true)) return npc;
 		}
 		return null;
 	}
+
+	private static bool CanHoverChat(NPC npc) => npc.ShowNameOnHover
+		&& (npc.shimmerTransparency == 0f || npc.CanApplyHunterPotionEffects())
+		&& (NPCLoader.CanChat(npc) ?? (npc.townNPC || npc.type is 105 or 106 or 123 or 354 or 376 or 579 or 453 or 589));
 
 	internal static void CaptureTile(Player player, Point point)
 	{

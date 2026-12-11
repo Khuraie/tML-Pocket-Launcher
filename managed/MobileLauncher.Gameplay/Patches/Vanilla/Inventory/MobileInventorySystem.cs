@@ -90,7 +90,7 @@ public partial class MobileInventorySystem : MobileSystem
 		return recipeDetailsOpen && recipeDetailsBounds.Contains(point)
 			|| splitSource.HasValue && (SplitPanel.Contains(point) || SplitTouchBounds.Contains(point))
 			|| inventoryToolsOpen && InsideInventoryTools(point)
-			|| craftingCategoryOpen && layout.CraftCategoryPanel(craftingExpanded).Contains(point);
+			|| craftingCategoryOpen && layout.CraftCategoryPanel.Contains(point);
 	}
 
 	// Publish only complete frames. Input, including drop-on-release, uses the same
@@ -515,15 +515,16 @@ public partial class MobileInventorySystem : MobileSystem
 			}
 		}
 		if (display.Owner != null || MobileShop || Main.InReforgeMenu || guideSession) return;
+		bool containerOpen = TryGetOpenContainer(out _);
+		if (containerOpen && NavigationButton(layout.RightTab(2, 0), "Chest", T("Container"), rightPage == 2, OpenContainerIcon())) {
+			rightPage = 2;
+			CloseRecipeDetails();
+		}
 		for (int i = 0; i < 2; i++) {
-			if (NavigationButton(layout.RightTab(i), i == 0 ? "Craft" : "Equipment", i == 0 ? T("Crafting") : T("Equipment"), rightPage == i)) {
+			if (NavigationButton(layout.RightTab(i, containerOpen ? i + 1 : i), i == 0 ? "Craft" : "Equipment", i == 0 ? T("Crafting") : T("Equipment"), rightPage == i)) {
 				if (i == 0 && rightPage == 0) ToggleCraftingSize();
 				else rightPage = rightPage == i ? -1 : i;
 			}
-		}
-		if (Main.LocalPlayer.chest != -1 && NavigationButton(layout.RightTab(2), "Bag", T("Container"), rightPage == 2)) {
-			rightPage = 2;
-			CloseRecipeDetails();
 		}
 	}
 
@@ -541,12 +542,20 @@ public partial class MobileInventorySystem : MobileSystem
 		bool favorite = hasSelection && p.inventory[selectedSlot].favorited;
 		if (IconButton(layout.LeftAction(1), favorite ? "Unfavorite" : "Favorite", favorite ? T("Unfavorite") : T("Favorite"), false, hasSelection))
 			p.inventory[selectedSlot].favorited = !p.inventory[selectedSlot].favorited;
-		DrawSplitButton();
+		DrawSplitButton(container: false);
+		if (OnContainerPage && TryGetOpenContainer(out _)
+			&& IconButton(layout.BagDepositAll, "DepositAllToChest", T("DepositAll"), enabled: CanUseContainerAction && !splitSource.HasValue)) {
+			ChestUI.DepositAll(Terraria.DataStructures.ContainerTransferContext.FromUnknown(p));
+			FinishSelectedTransfer();
+		}
 		DrawTrashButton();
 		DrawUpperSkill();
 		if (IconButton(layout.LeftAction(3), "Settings", T("Settings"))) { IngameOptions.Open(); return; }
 		if (IconButton(layout.LeftAction(6), "Sort", T("Sort"))) { ItemSorting.SortInventory(); Recipe.FindRecipes(); }
-		if (IconButton(layout.LeftAction(7), QuickStackGlyph, T("QuickStackInventory"))) QuickStackInventory();
+		if (OnContainerPage) {
+			if (IconButton(layout.LeftAction(7), QuickStackGlyph, T("Stack"), enabled: CanUseContainerAction && !splitSource.HasValue))
+				TryStackInventoryToContainer();
+		} else if (IconButton(layout.LeftAction(7), QuickStackGlyph, T("QuickStackInventory"))) QuickStackInventory();
 		if (IconButton(layout.LeftAction(8), "InventorySort", T("Tools"))) {
 			CancelInventoryGesture();
 			inventoryToolsOpen = true;
@@ -593,6 +602,10 @@ public partial class MobileInventorySystem : MobileSystem
 				}
 				else {
 					ItemSlot.MouseHover(items, Math.Abs(context), index);
+					if (pointerPressed && splitSource.HasValue && !dragSource.HasValue && (SplittingContainer || IsContainerSlot(slot))) {
+						splitSource = null;
+						splitSliding = false;
+					}
 					if (pointerPressed && !splitSource.HasValue) {
 						if (ReferenceEquals(items, Main.LocalPlayer.inventory) && (index < 50 || rightPage == 2 && index < 58)) {
 							ClearOtherSlotSelections();
@@ -690,12 +703,23 @@ public partial class MobileInventorySystem : MobileSystem
 			cachedMobileTextures = UiTextureAssets.UseMobileTextures;
 		}
 		if (textures.TryGetValue(name, out var texture)) return texture;
+		if (IsChestButtonTexture(name)) return textures[name] = UiTextureAssets.EmbeddedIcon(name);
 		string path = "MobileJoystick/Assets/MobileInventory/" + name;
 		return textures[name] = UiTextureAssets.HasAsset(path)
 			? UiTextureAssets.Request(path, AssetRequestMode.ImmediateLoad).Value : null;
 	}
+	private static bool IsChestButtonTexture(string name) => name is "LootAllToBag" or "DepositAllToChest" or "RestockBackpack";
+
 	private bool IconButton(InventoryElement r, string icon, string hint, bool active = false, bool enabled = true)
 	{
+		if (IsChestButtonTexture(icon)) {
+			// These mobile button images include their own background and border.
+			Color color = enabled ? Color.White : Color.White * .55f;
+			if (!DrawElement(r, color, icon)) InventoryGlyph(icon, r, color, 1f);
+			if (enabled && pointerDown && Hover(r)) InventorySurface(r, "ToolOutline", Color.White);
+			Tooltip(r, hint);
+			return enabled && Click(r);
+		}
 		string material = active ? "ToolSelected" : icon is "Favorite" or "Unfavorite" or "Sort" ? "Slot"
 			: icon.StartsWith("QuickStack", StringComparison.Ordinal) || icon == "Settings" ? "SlotPink" : "Tool";
 		InventoryButtonSurface(r, material, Color.White * .86f, enabled);
@@ -719,7 +743,7 @@ public partial class MobileInventorySystem : MobileSystem
 	{
 		if (!Hover(r)) return;
 		Main.LocalPlayer.mouseInterface = true;
-		if (pointerDown) { heldHint = hint; heldHintBounds = r; heldHintExpires = InventoryUiTick + 45; }
+		if (pointerPressed || pointerDown) { heldHint = hint; heldHintBounds = r; heldHintExpires = InventoryUiTick + 45; }
 	}
 	private bool TextButton(InventoryElement r, string label, bool active = false)
 	{
@@ -730,14 +754,15 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	private float panelTextScale = 1f;
 
-	private void Text(string text, Rectangle r, float size = .8f, Color? color = null)
+	private void Text(string text, Rectangle r, float size = .8f, Color? color = null, bool alignRight = false)
 	{
 		var font = FontAssets.MouseText.Value;
 		float textScale = layout.Scale * panelTextScale;
-		float scale = Math.Min(size * MobileUiMetrics.FontScale * textScale, Math.Max(1f, r.Width - 4 * textScale) / Math.Max(1, font.MeasureString(text).X));
+		float width = font.MeasureString(text).X;
+		float scale = Math.Min(size * MobileUiMetrics.FontScale * textScale, Math.Max(1f, r.Width - 4 * textScale) / Math.Max(1, width));
 		int top = int.MaxValue, bottom = int.MinValue;
 		foreach (char c in text) if (!char.IsWhiteSpace(c) && font.SpriteCharacters.TryGetValue(c, out var g)) { top = Math.Min(top, g.Padding.Y); bottom = Math.Max(bottom, g.Padding.Y + g.Glyph.Height); }
-		Vector2 pos = new(r.Center.X - font.MeasureString(text).X * scale / 2, r.Center.Y - (top == int.MaxValue ? font.LineSpacing / 2f : (top + bottom) / 2f) * scale);
+		Vector2 pos = new(alignRight ? r.Right - width * scale : r.Center.X - width * scale / 2, r.Center.Y - (top == int.MaxValue ? font.LineSpacing / 2f : (top + bottom) / 2f) * scale);
 		int edge = Math.Max(1, (int)layout.Scale);
 		for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) if (x != 0 || y != 0)
 			Main.spriteBatch.DrawString(font, text, pos + new Vector2(x * edge, y * edge), Color.Black, 0, Vector2.Zero, scale, SpriteEffects.None, 0);

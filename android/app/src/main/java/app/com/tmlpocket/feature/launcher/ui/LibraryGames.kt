@@ -59,49 +59,55 @@ private fun releaseLabel(ui: LauncherUi, index: JSONObject, version: String): St
 @Composable
 internal fun LibraryGames(ui: LauncherUi) {
     var downloads by rememberSaveable { mutableStateOf(false) }
+    val pane = GameLibraryPane.forSelection(ui.gameTab, downloads)
+    BackHandler(enabled = pane == GameLibraryPane.Downloads) { downloads = false }
+    GameContentEntry(pane.entry, Modifier.fillMaxSize(), replayKey = pane) {
+        when (pane) {
+            GameLibraryPane.Editions -> LibraryEditions(ui)
+            GameLibraryPane.Versions -> GameVersionOverview(ui) { downloads = true }
+            GameLibraryPane.Downloads -> LibraryCatalog(ui, onClose = { downloads = false }) { ui.navigate("installed-versions") }
+        }
+    }
+}
+
+@Composable
+private fun GameVersionOverview(ui: LauncherUi, openDownloads: () -> Unit) {
     val tml = ui.state.libraryString("tml")
     val index = releaseIndex()
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (ui.gameTab == "terraria") LibraryEditions(ui)
-        else if (downloads) {
-            BackHandler { downloads = false }
-            LibraryCatalog(ui, onClose = { downloads = false }) { ui.navigate("installed-versions") }
-        }
-        else LibraryList {
-            item {
-                LibraryCard(ui.t("tModLoader 版本")) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Image(painterResource(R.drawable.launcher_tmodloader), null, Modifier.size(64.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (tml.isEmpty()) ui.t("尚未安装 tModLoader") else "tModLoader $tml", style = MaterialTheme.typography.titleMedium)
-                            if (tml.isNotEmpty()) Text(releaseLabel(ui, index, tml), style = MaterialTheme.typography.bodySmall)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val versions = ui.state.optJSONArray("installedVersions").objects().filter { it.optBoolean("available") }
-                            if (versions.isNotEmpty()) {
-                                var expanded by remember { mutableStateOf(false) }
-                                Box {
-                                    LibraryButton(ui.t("切换版本")) { expanded = true }
-                                    LauncherSelectMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                        versions.forEach { version ->
-                                            DropdownMenuItem(text = { Text(version.optString("version")) }, onClick = {
-                                                expanded = false
-                                                ui.action("versions.select", params("id" to version.getString("id")))
-                                            })
-                                        }
+    LibraryList {
+        item {
+            LibraryCard(ui.t("tModLoader 版本")) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Image(painterResource(R.drawable.launcher_tmodloader), null, Modifier.size(64.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (tml.isEmpty()) ui.t("尚未安装 tModLoader") else "tModLoader $tml", style = MaterialTheme.typography.titleMedium)
+                        if (tml.isNotEmpty()) Text(releaseLabel(ui, index, tml), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val versions = ui.state.optJSONArray("installedVersions").objects().filter { it.optBoolean("available") }
+                        if (versions.isNotEmpty()) {
+                            var expanded by remember { mutableStateOf(false) }
+                            Box {
+                                LibraryButton(ui.t("切换版本")) { expanded = true }
+                                LauncherSelectMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    versions.forEach { version ->
+                                        DropdownMenuItem(text = { Text(version.optString("version")) }, onClick = {
+                                            expanded = false
+                                            ui.action("versions.select", params("id" to version.getString("id")))
+                                        })
                                     }
                                 }
                             }
-                            if (tml.isEmpty()) LibraryImportButton(ui, "tml") else LibraryButton(ui.t("版本管理")) { ui.navigate("installed-versions") }
                         }
+                        if (tml.isEmpty()) LibraryImportButton(ui, "tml") else LibraryButton(ui.t("版本管理")) { ui.navigate("installed-versions") }
                     }
                 }
             }
-            item {
-                LibraryCard(ui.t("tModLoader 发行版本"), headerAction = {
-                    LibraryButton(ui.t("展开下载")) { downloads = true }
-                })
-            }
+        }
+        item {
+            LibraryCard(ui.t("tModLoader 发行版本"), headerAction = {
+                LibraryButton(ui.t("展开下载"), onClick = openDownloads)
+            })
         }
     }
 }
@@ -327,7 +333,21 @@ internal fun LibraryVersions(ui: LauncherUi) {
 @Composable
 internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back: () -> Unit) {
     val guidedChoose = ui.guidedSetupStage == GuidedSetupStage.ChooseTml
-    var expanded by rememberSaveable { mutableStateOf(onClose != null || guidedChoose) }
+    val expansion = rememberSaveable { mutableStateOf(onClose != null || guidedChoose) }
+    GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize(), replayKey = expansion.value) {
+        LibraryCatalogPane(ui, onClose, back, guidedChoose, expansion)
+    }
+}
+
+@Composable
+private fun LibraryCatalogPane(
+    ui: LauncherUi,
+    onClose: (() -> Unit)?,
+    back: () -> Unit,
+    guidedChoose: Boolean,
+    expansion: MutableState<Boolean>,
+) {
+    var expanded by expansion
     var requested by rememberSaveable { mutableStateOf(onClose != null || guidedChoose) }
     val prefs = LocalContext.current.getSharedPreferences("launcher-catalog", Context.MODE_PRIVATE)
     var source by rememberSaveable { mutableStateOf(prefs.getString("source", "auto") ?: "auto") }
@@ -443,7 +463,11 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
                 }
             }
         }
-        CatalogFold(expanded) {
+        if (expanded) GameContentEntry(
+            GameEntryEdge.Right, Modifier.fillMaxWidth().weight(1f),
+            // Live search and pagination keep the list in place.
+            replayKey = Triple(channel, sort, source) to (entries.isEmpty() && loading),
+        ) {
             LibraryList(state = listState) {
                 item {
                     if (pinned) Text(ui.t("在线版本目录暂不可用，可下载以下兼容版本或导入 ZIP。"))

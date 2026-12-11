@@ -52,8 +52,7 @@ import org.json.JSONObject
 internal const val projectSite = "https://github.com/FireworkSky/tML-Pocket-Launcher"
 
 @Composable
-internal fun SettingsPage(page: String, ui: LauncherUi, scrollWithRail: Boolean = false) {
-    val section = ui.settingSection
+internal fun SettingsPage(page: String, ui: LauncherUi, scrollWithRail: Boolean = false, section: String = ui.settingSection) {
     if (page == "settings" && section == "游戏补丁") {
         LibraryPage("patches",ui)
         return
@@ -1175,9 +1174,9 @@ private fun AboutSection(ui: LauncherUi) {
     }
     SettingsPanel {
         SettingsHeading(ui.t("支持我们"))
-        SettingsRow(ui,"赞助地址","可以通过爱发电或 UniFans 自愿赞助项目。") { Column {
+        SettingsRow(ui,"赞助地址","可以通过爱发电或 Patreon 自愿赞助项目。") { Column {
             SettingAction(ui,"前往爱发电") { ui.open("https://ifdian.net/a/FireworkSky") }
-            SettingAction(ui,"前往 UniFans") { ui.open("https://app.unifans.net/c/tmlpocket123456") }
+            SettingAction(ui,"前往 Patreon") { ui.open("https://www.patreon.com/cw/tMLPocketLauncher") }
         } }
         AboutLinkRow(ui,"参与项目","发现文档漏了一步，或已经修好了一个问题？可以提交文档修改、代码补丁和设备测试结果。","阅读贡献指南","$projectSite/blob/HEAD/CONTRIBUTING.md")
         SettingsRow(ui,"支持者名单","感谢支持开发的玩家。这里展示愿意公开署名的支持者昵称。") { Text(ui.t("暂无公开名单"),fontSize=12.sp) }

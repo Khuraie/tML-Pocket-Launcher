@@ -6,12 +6,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -310,7 +312,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 effectTierOptions.chunked(columns).forEach { group ->
                     Row(
                         Modifier.fillMaxWidth().height(IntrinsicSize.Min),
@@ -329,7 +331,8 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                                     .fillMaxHeight()
                                     .heightIn(min = 66.dp)
                                     .then(rim)
-                                    .background(fill, shape)
+                                    .clip(shape)
+                                    .background(fill)
                                     .border(
                                         if (active) 2.dp else 1.dp,
                                         if (active) colors.primary else if (lightTml) Color(0xff24365c) else colors.onSurfaceVariant,

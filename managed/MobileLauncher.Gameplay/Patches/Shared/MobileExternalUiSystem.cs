@@ -17,7 +17,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 
 	// The codebreaker's own item slots still receive taps over its panel background.
 	internal static bool BlocksMachineSlot(Vector2 point) => MobileCalamityUiSystem.HitsEnchantPanel(point)
-		|| MobileCalamityUiSystem.HitsDifficulty(point) || MobileInventorySystem.FargoNativeHit(point) || BrowserElement(point) != null || HitsForeignInterface(point);
+		|| MobileCalamityUiSystem.HitsDifficulty(point) || MobileInventorySystem.FargoNativeHit(point) || BrowserElement(point) != null || HitsModPopup(point);
 
 	public override void Load()
 	{
@@ -55,6 +55,23 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		&& (Main.gameMenu ? Main.menuMode == 888 && ui == Main.MenuUI : Main.inFancyUI && ui == Main.InGameUI)
 		&& (IsForeignState(state) || state.GetType().Namespace == "Terraria.ModLoader.Config.UI");
 
+	[ThreadStatic] private static Terraria.ModLoader.ModSystem updatingSystem;
+	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIState, Terraria.ModLoader.ModSystem> inputSystems = new();
+
+	internal static void UpdateModSystem(Terraria.ModLoader.ModSystem system, GameTime time)
+	{
+		var previous = updatingSystem;
+		updatingSystem = system;
+		try {
+			// Some systems cache Mouse.GetState before calling their UserInterface.Update.
+			var target = MobileModPopupTouch.Current?.Target;
+			bool owns = target != null && inputSystems.TryGetValue(target, out var owner) && ReferenceEquals(owner, system)
+				&& inputInterfaces.TryGetValue(target, out var ui) && ReferenceEquals(ui.CurrentState, target);
+			using var pointer = new MobileModPopupTouch.PointerScope(owns, Main.UIScale, target);
+			system.UpdateUI(time);
+		} finally { updatingSystem = previous; }
+	}
+
 	private static void UpdateExternalInterface(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
 	{
 		if (Main.ingameOptionsWindow && IsForeignState(self.CurrentState) && MobileMenuSystem.DrawingEditorScene) return;
@@ -62,12 +79,18 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		var state = self.CurrentState;
 		bool fullScreen = IsFullScreenModPage(self);
 		bool overlay = !fullScreen && !Main.gameMenu && IsForeignState(state);
-		if (overlay) inputInterfaces.AddOrUpdate(state, self);
+		if (overlay) {
+			inputInterfaces.AddOrUpdate(state, self);
+			if (updatingSystem != null) inputSystems.AddOrUpdate(state, updatingSystem);
+		}
 		// Full-screen pages share a vanilla layer. Apply the same scale inside their own update and draw.
 		using var modScale = new MobileUiScale.ModScope(overlay || fullScreen, fullScreenPage: fullScreen);
 		var sample = fullScreen && Main.hasFocus && MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true }
 			? MobileTouchInput.PointerForPage(state) : null;
-		using var pointer = new MobileModPopupTouch.PointerScope(overlay ? MobileModPopupTouch.Current : sample, Main.UIScale, state);
+		if (overlay) BindStarsDialogue(state);
+		var overlayPointer = overlay && HandleStarsFinger(state, Main.UIScale)
+			? quietStarsPointer : WandMenuPointer(state, MobileModPopupTouch.Current, Main.UIScale);
+		using var pointer = new MobileModPopupTouch.PointerScope(overlay ? overlayPointer : sample, Main.UIScale, state);
 		using var quiet = sample.HasValue ? MobileSettingsTouchAudio.Enter() : default;
 		if (overlay || fullScreen) RefreshModLayout(self);
 		if (statSign != null && state == statSign.Root) statSign.Apply();

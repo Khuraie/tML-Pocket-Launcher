@@ -15,6 +15,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import kotlin.system.exitProcess
 
 class DedicatedServerService : Service() {
@@ -60,6 +62,15 @@ class DedicatedServerService : Service() {
                 reply?.send(-1, null)
                 1
             }
+            environment.getString("TML_SERVER_STARTUP_ID")?.let { id ->
+                val marker = File(requireNotNull(environment.getString("TML_ANDROID_CACHE")), "host-$id")
+                // Keep a bind failure for the waiting client even if this process exits first.
+                runCatching {
+                    if (!owner.isBinderAlive || (marker.exists() && marker.inputStream().use { it.read() } == 1)) {
+                        marker.delete()
+                    }
+                }
+            }
             stopSelf()
             exitProcess(result)
         }, "dedicated-server", GameRuntime.THREAD_STACK_BYTES)
@@ -72,7 +83,9 @@ class DedicatedServerService : Service() {
         private val owner = Binder()
 
         fun launch(context: Context, arguments: String): Int {
-            val json = JSONArray(arguments)
+            // Older bundled adapters passed a plain argument array.
+            val spec = if (arguments.startsWith("{")) JSONObject(arguments) else null
+            val json = spec?.getJSONArray("args") ?: JSONArray(arguments)
             val args = Array(json.length()) { json.getString(it) }
             val environment = Bundle()
             // NativeCoreClr sets libc's environment after ART has cached System.getenv().
@@ -80,10 +93,16 @@ class DedicatedServerService : Service() {
                 "XDG_CACHE_HOME", "TML_ANDROID", "TML_ANDROID_CACHE", "TML_ANDROID_GAME_ROOT",
                 "TML_TMODLOADER_ASSEMBLY", "TML_ANDROID_CONTENT", "TML_ANDROID_TERRARIA_ROOT", "TML_PE_TEXTURE_CACHE",
                 "TML_SERVER_HOST", "TML_SERVER_CRYPTO", "DOTNET_EnableDiagnostics",
-                "DOTNET_gcConcurrent", "DOTNET_TieredCompilation", "DOTNET_Thread_DefaultStackSize")) {
+                "DOTNET_gcConcurrent", "DOTNET_TieredCompilation")) {
                 Os.getenv(name)?.let { environment.putString(name, it) }
             }
+            // CoreCLR reads this value in hexadecimal. The Java entry thread uses 8 MiB.
+            environment.putString("DOTNET_Thread_DefaultStackSize", "100000")
             environment.putString("TML_DEDICATED_SERVER", "1")
+            spec?.getString("id")?.let { id ->
+                require(id.matches(Regex("[0-9a-f]{32}")))
+                environment.putString("TML_SERVER_STARTUP_ID", id)
+            }
             val ready = CountDownLatch(1)
             val pid = AtomicInteger(-1)
             val reply = object : ResultReceiver(null) {
@@ -97,7 +116,7 @@ class DedicatedServerService : Service() {
                 .putExtras(Bundle().apply { putBinder("owner", owner) })
             context.startService(request)
             if (!ready.await(20, TimeUnit.SECONDS)) {
-                context.stopService(request)
+                Log.w(TAG, "Timed out waiting for the server process to acknowledge startup")
                 return -1
             }
             return pid.get()

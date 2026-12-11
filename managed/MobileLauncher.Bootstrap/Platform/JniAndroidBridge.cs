@@ -253,6 +253,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
                 continue;
             }
 
+            if (nativeEvent.Kind == (int)AndroidInputEventKind.ImeVisibility)
+                AppContext.SetData("MobileLauncher.ImeCoveredFraction", nativeEvent.Y);
+
             var text = nativeEvent.Text == IntPtr.Zero
                 ? null
                 : Marshal.PtrToStringUTF8(nativeEvent.Text);

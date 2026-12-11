@@ -788,10 +788,10 @@ function About() {
       </div>
       <div className="panel settings-glass-group">
         <h2>{t('支持我们')}</h2>
-        <SettingRow title={t('赞助地址')} description={t('可以通过爱发电或 UniFans 自愿赞助项目。')}>
+        <SettingRow title={t('赞助地址')} description={t('可以通过爱发电或 Patreon 自愿赞助项目。')}>
           <div className="about-sponsor-links">
             <AboutLink href={projectCommunity.sponsorshipUrl} label={t('前往爱发电')} />
-            <AboutLink href={projectCommunity.uniFansUrl} label={t('前往 UniFans')} />
+            <AboutLink href={projectCommunity.patreonUrl} label={t('前往 Patreon')} />
           </div>
         </SettingRow>
         <SettingRow title={t('参与项目')} description={t('发现文档漏了一步，或已经修好了一个问题？可以提交文档修改、代码补丁和设备测试结果。')}>

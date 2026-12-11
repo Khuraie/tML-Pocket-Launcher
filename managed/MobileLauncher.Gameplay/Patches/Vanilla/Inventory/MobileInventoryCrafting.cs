@@ -117,13 +117,13 @@ public partial class MobileInventorySystem
 			return;
 		}
 		if (craftingCategoryOpen && pointerPressed && !used) {
-			for (int i = 0; i < 12; i++) if (Click(layout.CraftCategoryButton(i, craftingExpanded))) {
+			for (int i = 0; i < 12; i++) if (Click(layout.CraftCategoryButton(i))) {
 				craftingCategory = i;
 				recipeStart = 0;
 				craftingCategoryOpen = false;
 				break;
 			}
-			if (!used && !layout.CraftFilterButton(craftingExpanded).Contains(pointer.ToPoint())) {
+			if (!used && !layout.CraftFilterButton.Contains(pointer.ToPoint())) {
 				craftingCategoryOpen = false;
 				used = true;
 			}
@@ -134,19 +134,18 @@ public partial class MobileInventorySystem
 			ReadRecipeDetailsPointer();
 		}
 		DrawRecipeGrid();
-		if (IconButton(layout.CraftFilterButton(craftingExpanded), "Category" + craftingCategory, CraftCategoryName(craftingCategory), craftingCategoryOpen)) {
+		if (IconButton(layout.CraftFilterButton, "Category" + craftingCategory, CraftCategoryName(craftingCategory), craftingCategoryOpen)) {
 			craftingCategoryOpen = !craftingCategoryOpen;
 			repeatingOutput = null;
 		}
-		if (IconButton(layout.CraftSearchButton(craftingExpanded), "Search", T("Search"), craftingSearch.Length > 0)) OpenCraftingSearch();
+		if (IconButton(layout.CraftSearchButton, "Search", T("Search"), craftingSearch.Length > 0)) OpenCraftingSearch();
 		if (craftingSearch.Length > 0) {
-			int offset = craftingExpanded ? 0 : 100;
-			Text(craftingSearch, layout.CraftAt(126 + offset, 260, 192, 44), .7f);
-			if (TextButton(layout.CraftClearSearch(craftingExpanded), "×")) { craftingSearch = ""; recipeStart = 0; }
+			Text(craftingSearch, layout.CraftSearchText, .7f);
+			if (TextButton(layout.CraftClearSearch, "×")) { craftingSearch = ""; recipeStart = 0; }
 		}
 		if (craftingRecipes.Count > CraftPageSize) {
 			if (TextButton(layout.CraftPrevious, "<")) recipeStart = Math.Max(0, recipeStart - CraftPageSize);
-			Text($"{recipeStart + 1}–{Math.Min(recipeStart + CraftPageSize, craftingRecipes.Count)}/{craftingRecipes.Count}", layout.CraftAt(280, 312, 90, 32), .65f);
+			Text($"{recipeStart + 1}–{Math.Min(recipeStart + CraftPageSize, craftingRecipes.Count)}/{craftingRecipes.Count}", layout.CraftPageCount, .65f);
 			if (TextButton(layout.CraftNext, ">")) recipeStart = Math.Min(LastRecipeStart, recipeStart + CraftPageSize);
 		}
 		if (craftingRecipes.Count == 0 && !(guideSession && guideQuery && guideSlot[0].IsAir)) Text(T("NoMatchingRecipes"), layout.CraftAt(78, 108, 344, 44), .75f);
@@ -154,9 +153,9 @@ public partial class MobileInventorySystem
 		else DrawCraftAction();
 		if (!itemDetailsSource.HasValue) DrawRecipeDetails();
 		if (!craftingCategoryOpen) return;
-		InventoryFrame(layout.CraftCategoryPanel(craftingExpanded), "Tool", Color.White);
+		InventoryFrame(layout.CraftCategoryPanel, "Tool", Color.White);
 		for (int i = 0; i < 12; i++) {
-			var r = layout.CraftCategoryButton(i, craftingExpanded);
+			var r = layout.CraftCategoryButton(i);
 			InventoryButtonSurface(r, "Tool", Color.White);
 			if (!DrawElement(r, Color.White, "Category" + i)) DrawCraftCategoryGlyph(i, r, Color.White);
 			Tooltip(r, CraftCategoryName(i));

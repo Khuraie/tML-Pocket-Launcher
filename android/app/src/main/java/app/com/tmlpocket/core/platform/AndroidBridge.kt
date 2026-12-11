@@ -150,6 +150,7 @@ object AndroidBridge {
     private val gameStateLock = Any()
     private var startupLoading = false
     private var managedLoading = false
+    private var modLoading = false
     private var currentGameMode = GAME_STATE_GAMEPLAY_INTERRUPTIBLE
     private var lastAppliedLoading: Boolean? = null
     private var lastAppliedMode: Int? = null
@@ -192,6 +193,7 @@ object AndroidBridge {
         synchronized(gameStateLock) {
             startupLoading = false
             managedLoading = false
+            modLoading = false
             currentGameMode = GAME_STATE_GAMEPLAY_INTERRUPTIBLE
             lastAppliedLoading = null
             lastAppliedMode = null
@@ -215,6 +217,7 @@ object AndroidBridge {
             synchronized(gameStateLock) {
                 startupLoading = false
                 managedLoading = false
+                modLoading = false
                 lastAppliedLoading = null
                 lastAppliedMode = null
             }
@@ -258,11 +261,15 @@ object AndroidBridge {
 
     @JvmStatic
     fun setGameState(isLoading: Int, mode: Int): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return 0
         val activity = currentActivity() ?: return -1
         synchronized(gameStateLock) {
-            managedLoading = isLoading != 0
-            currentGameMode = mode
+            if (mode == GAME_STATE_CONTENT) {
+                modLoading = isLoading != 0
+                (activity as? GameHostActivity)?.setModLoading(modLoading)
+            } else {
+                managedLoading = isLoading != 0
+                currentGameMode = mode
+            }
             applyGameStateLocked(activity)
         }
         return 0
@@ -360,7 +367,7 @@ object AndroidBridge {
 
     private fun applyGameStateLocked(activity: Activity) {
         if (!adpfEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val loading = startupLoading || managedLoading
+        val loading = startupLoading || managedLoading || modLoading
         val platformMode =
             when (currentGameMode) {
                 GAME_STATE_NONE -> GameState.MODE_NONE
@@ -639,8 +646,8 @@ object AndroidBridge {
     fun postImeComposition(text: String) = post(kind = EVENT_IME_COMPOSITION, text = text)
 
     @JvmStatic
-    fun postImeVisibility(visible: Boolean, userDismissal: Boolean) =
-        post(kind = EVENT_IME_VISIBILITY, action = if (userDismissal) 1 else 0, focused = visible)
+    fun postImeVisibility(visible: Boolean, userDismissal: Boolean, coveredFraction: Float) =
+        post(kind = EVENT_IME_VISIBILITY, action = if (userDismissal) 1 else 0, focused = visible, y = coveredFraction)
 
     @JvmStatic
     fun hasPermission(permission: String): Boolean {

@@ -10,6 +10,7 @@ public partial class MobileMenuSystem
     private const float MinToolbarScale = .65f, MaxToolbarScale = 1.5f;
     private float toolbarPixels;
     private bool toolbarPressed, toolbarMoving, toolbarOwnsPointer;
+    private Rectangle toolbarScaleTrack;
     private Vector2 toolbarGrab;
 
     private void LayoutTouchToolbar(int width, int height, bool editing, bool blocked)
@@ -31,27 +32,34 @@ public partial class MobileMenuSystem
         touchEditorPanel = new Rectangle((int)x, (int)y, (int)(536 * s), (int)((editing ? 176 : 200) * s));
         toolbarOwnsPointer = false;
         if (!editing || (blocked && !toolbarPressed)) { toolbarMoving = toolbarPressed = false; return; }
-        var track = EditorScreenAt(164, 124, 350, 42);
+        Vector2 origin = released ? clickPressPosition : pressPosition;
+        Vector2 current = released ? clickReleasePosition : pointer;
         if (pressed && !editorDragging && !editorSizing) {
-            Point start = pressPosition.ToPoint();
-            toolbarPressed = touchEditorPanel.Contains(start) || EditorScreenAt(0, 184, 536, 60).Contains(start)
+            Point start = origin.ToPoint();
+            toolbarPressed = touchEditorPanel.Contains(start) || EditorScreenAt(-86, 184, 708, 60).Contains(start)
                 || EditorScreenAt(-120, 10, 114, 44).Contains(start) || EditorScreenAt(-120, 60, 114, 44).Contains(start);
-            toolbarGrab = pressPosition - new Vector2(x, y);
+            Rectangle track = EditorScreenAt(164, 124, 350, 42);
+            Rectangle thumb = ToolbarScaleThumb(EditorScreenAt(164, 138, 350, 14), factor);
+            toolbarScaleTrack = track.Contains(start) || thumb.Contains(start) ? track : Rectangle.Empty;
+            toolbarGrab = origin - new Vector2(x, y);
             toolbarMoving = false;
         }
         toolbarOwnsPointer = toolbarPressed;
         if (toolbarPressed && (down || released)) {
-            float threshold = Math.Max(4f, 8f * s);
-            toolbarMoving |= Vector2.DistanceSquared(pointer, pressPosition) >= threshold * threshold;
-            if (toolbarMoving) {
-                Vector2 target = pointer - toolbarGrab;
-                config.EditorToolbarX = Math.Clamp(target.X, 120*s, Math.Max(120*s,width-616*s)) / width;
-                config.EditorToolbarY = Math.Clamp(target.Y, 0, Math.Max(0,height-288*s)) / height;
+            if (toolbarScaleTrack != Rectangle.Empty) {
+                // Resizing changes the rail's screen bounds. Use its initial bounds until release.
+                float amount = Math.Clamp((current.X - toolbarScaleTrack.X) / toolbarScaleTrack.Width, 0f, 1f);
+                config.EditorToolbarScale = MathHelper.Lerp(MinToolbarScale, MaxToolbarScale, amount);
                 consumed = modDirty = true;
-            } else if (released && track.Contains(pressPosition.ToPoint()) && track.Contains(pointer.ToPoint())) {
-                config.EditorToolbarScale = MathHelper.Lerp(MinToolbarScale, MaxToolbarScale,
-                    Math.Clamp((pointer.X - track.X) / Math.Max(1, track.Width), 0f, 1f));
-                consumed = modDirty = true;
+            } else {
+                float threshold = Math.Max(4f, 8f * s);
+                toolbarMoving |= Vector2.DistanceSquared(current, origin) >= threshold * threshold;
+                if (toolbarMoving) {
+                    Vector2 target = current - toolbarGrab;
+                    config.EditorToolbarX = Math.Clamp(target.X, 120*s, Math.Max(120*s,width-616*s)) / width;
+                    config.EditorToolbarY = Math.Clamp(target.Y, 0, Math.Max(0,height-288*s)) / height;
+                    consumed = modDirty = true;
+                }
             }
         }
         if (!down || released) toolbarMoving = toolbarPressed = false;
@@ -61,9 +69,14 @@ public partial class MobileMenuSystem
     {
         Label(batch, T("EditorBarSize"), EditorAt(10,124,148,42), .68f, true);
         var rail = EditorAt(164,138,350,14);
-        float amount = Math.Clamp((MobileJoystickConfig.Instance.EditorToolbarScale - MinToolbarScale) / (MaxToolbarScale - MinToolbarScale),0f,1f);
         MobileMenuFrame.Draw(batch, Texture("EditorSliderTrack"), rail, Color.White, toolbarPixels, 6);
-        int w = Math.Max(2,(int)(25 * toolbarPixels)), h = Math.Max(2,(int)(32 * toolbarPixels));
-        batch.Draw(Texture("PlayerSliderKnob"), new Rectangle(rail.X + (int)(amount * rail.Width) - w/2, rail.Center.Y - h/2, w, h), Color.White);
+        batch.Draw(Texture("PlayerSliderKnob"), ToolbarScaleThumb(rail, MobileJoystickConfig.Instance.EditorToolbarScale), Color.White);
+    }
+
+    private Rectangle ToolbarScaleThumb(Rectangle rail, float scale)
+    {
+        float amount = Math.Clamp(((float.IsFinite(scale) ? scale : 1f) - MinToolbarScale) / (MaxToolbarScale - MinToolbarScale), 0f, 1f);
+        int w = Math.Max(2, (int)(25 * toolbarPixels)), h = Math.Max(2, (int)(32 * toolbarPixels));
+        return new Rectangle(rail.X + (int)(amount * rail.Width) - w / 2, rail.Center.Y - h / 2, w, h);
     }
 }

@@ -195,6 +195,7 @@ internal static class MobileSettingsCatalog
 				Slider("ControlOpacity", () => c.Opacity, v => c.Opacity = v, .35f, 1, true);
 				Slider("StickDeadzone", () => c.JoystickDeadzone, v => c.JoystickDeadzone = v, .05f, .55f, true);
 				Slider("CursorSensitivity", () => c.CursorSensitivity, v => c.CursorSensitivity = v, .25f, 3f, true);
+				Slider("CrosshairSensitivity", () => c.CrosshairSensitivity, v => c.CrosshairSensitivity = v, .25f, 3f, true);
 				Slider("CursorOpacity", () => c.CursorOpacity, v => c.CursorOpacity = v, .4f, 1f, true);
 				Slider("StatusTextOffsetX", () => c.StatusTextOffsetX, v => c.StatusTextOffsetX = v, -.5f, .5f, true);
 				Slider("StatusTextOffsetY", () => c.StatusTextOffsetY, v => c.StatusTextOffsetY = v, -.705f, .295f, true);

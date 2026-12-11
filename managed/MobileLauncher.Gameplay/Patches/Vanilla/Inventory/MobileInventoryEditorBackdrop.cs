@@ -108,6 +108,8 @@ public partial class MobileInventorySystem
 		}
 	}
 
+	internal static bool EditingContainerAction => Editor.rightPage == 2;
+
 	private bool CanOpenEditorSplit => (uint)selectedSlot < 50 && Main.LocalPlayer.inventory[selectedSlot].stack > 1;
 
 	internal static (MobileInterfaceRegion Region, bool Categories) CurrentEditorPage {

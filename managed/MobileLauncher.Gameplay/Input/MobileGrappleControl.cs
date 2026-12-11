@@ -34,13 +34,14 @@ internal sealed class MobileGrappleControl
 		float dragThreshold = System.Math.Max(4f, radius * .2f);
 		Dragging |= delta.LengthSquared() >= dragThreshold * dragThreshold;
 		if (Dragging) {
-			KnobOffset = delta / radius;
-			if (KnobOffset.LengthSquared() > 1f) KnobOffset = Vector2.Normalize(KnobOffset);
-			if (delta.LengthSquared() >= dragThreshold * dragThreshold) Direction = Vector2.Normalize(delta);
+			// Detect taps relative to the press, but aim the axis from the pad center.
+			Vector2 axis = contact.Position - Button.Center;
+			KnobOffset = axis.LengthSquared() < dragThreshold * dragThreshold ? Vector2.Zero : MobileJoystickInput.StickOffset(axis, radius);
+			Direction = KnobOffset == Vector2.Zero ? Vector2.Zero : Vector2.Normalize(KnobOffset);
 		}
 		if (contact.State != TouchLocationState.Released) return null;
 		tap = !Dragging;
-		Vector2 result = Direction;
+		Vector2? result = tap || Direction != Vector2.Zero ? Direction : null;
 		Reset();
 		return result;
 	}

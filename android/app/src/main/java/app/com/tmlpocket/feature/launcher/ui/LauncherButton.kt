@@ -61,9 +61,12 @@ internal fun LauncherButton(
                 if (offsetState != null) translationY = offsetState.value * 1.dp.toPx()
             }
             .then(
-                if (skin == "tml")
-                    Modifier.padding(bottom = 2.dp).background(edge.copy(alpha = .24f), shape).padding(bottom = 2.dp)
-                else Modifier
+                if (skin == "tml") {
+                    // Reserve the same rim space in both states. The selected face ends at its border.
+                    Modifier.padding(bottom = 2.dp)
+                        .then(if (selected) Modifier else Modifier.background(edge.copy(alpha = .24f), shape))
+                        .padding(bottom = 2.dp)
+                } else Modifier
             )
             .clip(shape)
             .then(

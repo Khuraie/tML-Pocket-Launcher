@@ -10,9 +10,12 @@ internal static partial class MobileJoystickInput
     private static int interactFingerId = int.MinValue, interactContactThisFrame = int.MinValue;
     private static MobileControlButton interactButton;
     internal static Vector2? DrawnCursor { get; set; }
-    private static Vector2 interactStart, interactTapPosition;
+    private static Vector2 interactStart, interactTapPosition, interactAxis;
     internal static bool InteractTapUsesCursor { get; private set; }
     private static bool interactDragging, interactCommitted, interactHoldInWorld, interactStartedInBag;
+    private static NPC interactNpc;
+    internal static bool WorldNpcButtonHeld => WorldInteractHeld && !interactDragging && interactNpc is { active: true }
+        && !PlaceButtonUsesLeft;
     private static int inventoryRepeatCountdown;
     internal static bool InventoryInteractRepeat { get; private set; }
     internal static bool InventoryInteractRepeated { get; set; }
@@ -29,6 +32,7 @@ internal static partial class MobileJoystickInput
 
     private static void ResetInteractAim()
     {
+        interactNpc = null;
         DrawnCursor = null;
         InteractTapUsesCursor = false;
         interactFingerId = interactContactThisFrame = int.MinValue;
@@ -57,8 +61,8 @@ internal static partial class MobileJoystickInput
                 float threshold = System.Math.Max(4f, radius * .2f);
                 interactDragging |= delta.LengthSquared() >= threshold * threshold;
                 if (interactDragging) {
-                    InteractKnobOffset = delta / radius;
-                    if (InteractKnobOffset.LengthSquared() > 1f) InteractKnobOffset = Vector2.Normalize(InteractKnobOffset);
+                    interactAxis = delta / radius;
+                    InteractKnobOffset = StickOffset(interactAxis, 1f);
                 }
                 if (contact.IsReleased) {
                     interactFingerId = int.MinValue;
@@ -92,8 +96,9 @@ internal static partial class MobileJoystickInput
                     InventoryInteractRepeated = false;
                     inventoryRepeatCountdown = InventoryHoldDelay;
                     // The HUD finger can hide or move the native cursor before its release.
-                    InteractTapUsesCursor = DrawnCursor.HasValue;
-                    interactTapPosition = DrawnCursor ?? SelectedInteractPosition();
+                    interactNpc = null;
+                    InteractTapUsesCursor = interactStartedInBag && DrawnCursor.HasValue;
+                    interactTapPosition = InteractTapUsesCursor ? DrawnCursor.Value : SelectedInteractPosition();
                     interactDragging = false;
                     InteractKnobOffset = Vector2.Zero;
                     break;
@@ -106,18 +111,23 @@ internal static partial class MobileJoystickInput
     }
 
     internal static Vector2 InteractAimPosition => interactDragging
-        ? ClampCursor(MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) + InteractKnobOffset * CharacterAimRadius)
-        : WorldInteractHeld && AimOnlyWorld ? AimOnlyCursor : interactTapPosition;
+        ? interactHoldInWorld ? WorldInteractCursor()
+            : ClampCursor(MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) + InteractKnobOffset * CharacterAimRadius)
+        : WorldNpcButtonHeld ? MobileWorldInteraction.ToScreen(interactNpc.Center) : interactTapPosition;
+
+    private static Vector2 WorldInteractCursor()
+    {
+        float radius = CharacterAimRadius * PrecisionReachScale;
+        Vector2 offset = StickOffset(LocalAimDisplacement(interactAxis), radius) * radius;
+        return ClampCursor(MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) + offset);
+    }
 
     private static Vector2 SelectedInteractPosition()
     {
-        if (!Main.playerInventory) {
-            Vector2? target = MobileInteractionTarget.NativeTapTarget();
+        if (CanHoldInteractInWorld && PlaceButtonUsesLeft) return DrawnCursor ?? AimOnlyCursor;
+        if (!Main.playerInventory && !PlaceButtonUsesLeft) {
+            Vector2? target = MobileInteractionTarget.NativeTapTarget(out interactNpc);
             if (target.HasValue) return MobileWorldInteraction.ToScreen(target.Value);
-            if (Main.SmartCursorShowing && WorldGen.InWorld(Main.SmartCursorX, Main.SmartCursorY))
-                return MobileWorldInteraction.ToScreen(new Point(Main.SmartCursorX, Main.SmartCursorY).ToWorldCoordinates());
-            if (LockOnHelper.Enabled && LockOnHelper.AimedTarget is { active: true } npc)
-                return MobileWorldInteraction.ToScreen(npc.Center);
         }
         return new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight) * .5f;
     }

@@ -14,7 +14,8 @@ public enum MobileCursorStyle {
 	Vanilla = 0,
 	DottedDiagonalCross = 2,
 	[System.Runtime.Serialization.EnumMember(Value = "BreathingRing")] // Also accept the old name in hand-edited profiles.
-	TickedRing = 13
+	TickedRing = 13,
+	HeldItemFlame = 14
 }
 
 public class MobileJoystickConfig
@@ -192,9 +193,16 @@ public class MobileJoystickConfig
 
 	public float CursorSensitivity { get; set; } = 1f;
 
+	// Older profiles have only CursorSensitivity. Apply freezes that initial value on load.
+	private float? crosshairSensitivity;
+	public float CrosshairSensitivity {
+		get => crosshairSensitivity ?? CursorSensitivity;
+		set => crosshairSensitivity = value;
+	}
+
 	public float CursorOpacity { get; set; } = 1f;
 
-	public MobileAimMode AimMode { get; set; } = MobileAimMode.ByCategory;
+	public MobileAimMode AimMode { get; set; } = MobileAimMode.AimAndUse;
 
 	public bool WeaponSmartCursor { get; set; } = true;
 	public bool ToolSmartCursor { get; set; } = true;
@@ -230,10 +238,11 @@ public class MobileJoystickConfig
 	{
 		AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", ShowMouseCursor || MobileTouchInput.UsingKeyboardMouse);
 		if (!Enum.IsDefined(TargetLockPriority)) TargetLockPriority = MobileTargetLockPriority.Nearest;
-		if (!Enum.IsDefined(AimMode)) AimMode = MobileAimMode.ByCategory;
+		if (!Enum.IsDefined(AimMode)) AimMode = MobileAimMode.AimAndUse;
 		if (!Enum.IsDefined(CursorStyle)) CursorStyle = MobileCursorStyle.Vanilla;
 		EdgePadding = Math.Clamp(EdgePadding, 0, 96);
-		CursorSensitivity = Math.Clamp(CursorSensitivity, .25f, 3f);
+		CursorSensitivity = float.IsFinite(CursorSensitivity) ? Math.Clamp(CursorSensitivity, .25f, 3f) : 1f;
+		CrosshairSensitivity = float.IsFinite(CrosshairSensitivity) ? Math.Clamp(CrosshairSensitivity, .25f, 3f) : CursorSensitivity;
 		CursorOpacity = Math.Clamp(CursorOpacity, .4f, 1f);
 		CursorThickness = Math.Clamp(CursorThickness, 0, 100);
 		AimReticleSize = Math.Clamp(AimReticleSize, 12f, 80f);

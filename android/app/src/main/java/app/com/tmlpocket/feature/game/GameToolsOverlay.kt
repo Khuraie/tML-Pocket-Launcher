@@ -1,346 +1,196 @@
 package app.com.tmlpocket.feature.game
 
+import android.annotation.SuppressLint
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInteropFilter
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import android.widget.ImageButton
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.feature.launcher.LauncherSettings
-import app.com.tmlpocket.feature.launcher.ui.LauncherTheme
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 
-/** The bounded Compose host owns only the floating control's hit area. SDL receives the rest. */
+/** Only the ball and its open panel receive touches. The surrounding game stays interactive. */
 internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameLayout(activity) {
-    private val settings = LauncherSettings(activity)
-    private val strings = settings.localizedContext()
-    private val appearance = settings.read()
+    private val strings = LauncherSettings(activity).localizedContext()
     private val preferences = activity.gameToolsPreferences
-    private var autoShowKeyboard by mutableStateOf(activity.isAutoShowGameKeyboardEnabled)
-    private var horizontal = preferences.getFloat("x", 1f)
-    private var vertical = preferences.getFloat("y", .25f)
-    private var edge by
-        mutableIntStateOf(
-            preferences.getInt("edge", if (horizontal < .5f) Gravity.LEFT else Gravity.RIGHT)
-        )
-    private var tucked by mutableStateOf(true)
-    private var menuOpen by mutableStateOf(false)
-    private var sharing by mutableStateOf(false)
-    private var showFps by mutableStateOf(preferences.getBoolean("fps", false))
-    private var hideFpsInInventory by mutableStateOf(preferences.getBoolean("hideFpsInInventory", false))
-    private var visibleToUser by mutableStateOf(false)
-    private val control = ComposeView(context)
-    private val fps =
-        object : GameDisplayView(activity) {
-            @Composable
-            override fun Content() {
-                if (!showFps || tucked || !visibleToUser) return
-                if (hideFpsInInventory) {
-                    var inventoryOpen by remember { mutableStateOf(AndroidBridge.isInventoryOpen()) }
-                    LaunchedEffect(Unit) {
-                        while (true) {
-                            inventoryOpen = AndroidBridge.isInventoryOpen()
-                            delay(50)
-                        }
-                    }
-                    if (inventoryOpen) return
-                }
-                var value by remember { mutableStateOf("") }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        val pssKiB = AndroidBridge.recentProcessPssKiB()
-                        val ram = if (pssKiB > 0) "${(pssKiB + 512L) / 1024} MiB" else "—"
-                        value =
-                            strings.getString(
-                                R.string.game_tools_performance_value,
-                                AndroidBridge.recentFrameRate(),
-                                ram,
-                            )
-                        delay(1000)
-                    }
-                }
-                Text(
-                    value,
-                    Modifier.background(Color(0xcf142137), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
-                    fontFamily = FontFamily.Monospace,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-    private val horizontalEdge
-        get() = edge == Gravity.TOP || edge == Gravity.BOTTOM
+    private var horizontal = preferences.getFloat("x", 1f).coerceIn(0f, 1f)
+    private var vertical = preferences.getFloat("y", .25f).coerceIn(0f, 1f)
+    private var sharing = false
+    private val control = ImageButton(context)
+    private val panel = GameToolsPanel(strings, { closeMenu() }, ::runAction)
+    private val pointer = Path()
+    private val pointerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
     init {
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         visibility = GONE
-        control.setContent {
-            LauncherTheme(appearance) {
-                if (tucked) Handle() else Ball()
-                if (menuOpen) ToolsMenu()
+        control.apply {
+            contentDescription = strings.getString(R.string.game_tools)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xcf142137.toInt())
+                setStroke(dp(1), 0x669bb7df)
             }
+            setImageResource(R.drawable.pocket_launcher_foreground)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            visibility = GONE
+            setOnClickListener { panel.visibility = if (panel.visibility == VISIBLE) GONE else VISIBLE }
         }
-        addView(control)
-        addView(fps, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        sizeControls()
+        installDragGesture()
+        addView(control, LayoutParams(dp(44), dp(44)))
+        panel.visibility = GONE
+        addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     }
 
-    @Composable
-    private fun Handle() {
-        val restore = strings.getString(R.string.game_tools_restore)
-        Box(
-            Modifier.fillMaxSize()
-                .clickable(role = Role.Button, onClickLabel = restore) { tuckControl(false) }
-                .semantics { contentDescription = restore },
-            contentAlignment = Alignment.Center,
-        ) {
-            val shape = RoundedCornerShape(3.dp)
-            Box(
-                Modifier.size(
-                        if (horizontalEdge) 30.dp else 5.dp,
-                        if (horizontalEdge) 5.dp else 30.dp,
-                    )
-                    .background(Color.White.copy(alpha = .4f), shape)
-                    .border(1.dp, Color.Black.copy(alpha = .4f), shape)
-            )
-        }
+    fun toggleVisibility() {
+        closeMenu()
+        control.visibility = if (control.visibility == VISIBLE) GONE else VISIBLE
     }
 
-    @OptIn(ExperimentalComposeUiApi::class)
-    @Composable
-    private fun Ball() {
-        val label = strings.getString(R.string.game_tools)
-        val gesture = remember { DragGesture() }
-        Image(
-            painterResource(R.drawable.pocket_launcher_foreground),
-            label,
-            Modifier.fillMaxSize()
-                .background(Color(0xcf142137), CircleShape)
-                .border(1.dp, Color(0x669bb7df), CircleShape)
-                .pointerInteropFilter { gesture.touch(it) }
-                .semantics {
-                    role = Role.Button
-                    onClick {
-                        menuOpen = true
-                        true
-                    }
-                }
-                .padding(4.dp),
-        )
+    fun closeMenu(): Boolean {
+        val wasOpen = panel.visibility == VISIBLE
+        panel.visibility = GONE
+        return wasOpen
     }
 
-    private inner class DragGesture {
-        private val slop = ViewConfiguration.get(context).scaledTouchSlop
-        private var downX = 0f
-        private var downY = 0f
-        private var originX = 0
-        private var originY = 0
-        private var dragging = false
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (!isVisible) closeMenu()
+    }
 
-        fun touch(event: MotionEvent): Boolean {
+    @SuppressLint("ClickableViewAccessibility") // Taps call performClick, which also supports accessibility actions.
+    private fun installDragGesture() {
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var originX = 0
+        var originY = 0
+        var dragging = false
+        control.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
                     downY = event.rawY
-                    originX = control.left
-                    originY = control.top
+                    originX = view.left
+                    originY = view.top
                     dragging = false
                 }
-                MotionEvent.ACTION_MOVE -> {
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
                     if (hypot(dx, dy) > slop) dragging = true
                     if (dragging) {
-                        horizontal =
-                            ((originX + dx - leftLimit) / travelX.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        vertical =
-                            ((originY + dy - topLimit) / travelY.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        closeMenu()
+                        horizontal = ((originX + dx - leftLimit) / travelX.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        vertical = ((originY + dy - topLimit) / travelY.coerceAtLeast(1)).coerceIn(0f, 1f)
                         requestLayout()
                     }
-                }
-                MotionEvent.ACTION_UP ->
-                    if (dragging) {
-                        preferences.edit().putFloat("x", horizontal).putFloat("y", vertical).apply()
-                    } else menuOpen = true
-            }
-            return true
-        }
-    }
-
-    private fun tuckControl(value: Boolean) {
-        if (value) {
-            val left = control.left - leftLimit
-            val right = rightLimit - control.right
-            val top = control.top - topLimit
-            val bottom = bottomLimit - control.bottom
-            edge =
-                when (minOf(left, right, top, bottom)) {
-                    left -> Gravity.LEFT
-                    right -> Gravity.RIGHT
-                    top -> Gravity.TOP
-                    else -> Gravity.BOTTOM
-                }
-            preferences.edit().putInt("edge", edge).apply()
-        }
-        tucked = value
-        sizeControls()
-    }
-
-    private fun sizeControls() {
-        control.layoutParams =
-            when {
-                !tucked -> LayoutParams(dp(44), dp(44))
-                horizontalEdge -> LayoutParams(dp(48), dp(20))
-                else -> LayoutParams(dp(20), dp(48))
-            }
-        fps.visibility = if (showFps && !tucked) VISIBLE else GONE
-    }
-
-    @Composable
-    private fun ToolsMenu() {
-        Dialog(onDismissRequest = { closeMenu() }) {
-            Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp) {
-                Column(
-                    Modifier.widthIn(max = 440.dp).padding(horizontal = 20.dp, vertical = 12.dp)
-                ) {
-                    Text(
-                        strings.getString(R.string.game_tools),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Column(
-                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                    ) {
-                        MenuAction(R.string.game_tools_edit_controls) {
-                            editLayout(GameLayoutEditor.CONTROLS)
-                        }
-                        MenuAction(R.string.game_tools_edit_inventory) {
-                            editLayout(GameLayoutEditor.INVENTORY)
-                        }
-                        MenuAction(R.string.game_tools_edit_hud) {
-                            editLayout(GameLayoutEditor.HUD)
-                        }
-                        MenuAction(R.string.game_tools_edit_title) {
-                            editLayout(GameLayoutEditor.TITLE)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .toggleable(
-                                    value = autoShowKeyboard,
-                                    role = Role.Switch,
-                                    onValueChange = { enabled ->
-                                        autoShowKeyboard = enabled
-                                        activity.setAutoShowGameKeyboardEnabled(enabled)
-                                    },
-                                )
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                strings.getString(R.string.game_tools_auto_show_keyboard),
-                                Modifier.weight(1f),
-                            )
-                            Switch(autoShowKeyboard, onCheckedChange = null)
-                        }
-                        MenuAction(R.string.game_tools_keyboard) {
-                            AndroidBridge.postKeyboardRequest()
-                        }
-                        MenuAction(
-                            if (showFps) R.string.game_tools_hide_fps
-                            else R.string.game_tools_show_fps
-                        ) {
-                            showFps = !showFps
-                            preferences.edit().putBoolean("fps", showFps).apply()
-                            sizeControls()
-                        }
-                        InventoryFpsSwitch()
-                        MenuAction(R.string.game_tools_share, enabled = !sharing) {
-                            shareDiagnostics()
-                        }
-                        MenuAction(R.string.game_tools_tuck) { tuckControl(true) }
-                    }
-                    TextButton(
-                        modifier = Modifier.align(Alignment.End),
-                        onClick = { closeMenu() },
-                    ) {
-                        Text(strings.getString(R.string.close))
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        if (dragging) {
+                            preferences.edit().putFloat("x", horizontal).putFloat("y", vertical).apply()
+                        } else view.performClick()
                     }
                 }
+                MotionEvent.ACTION_CANCEL -> if (dragging) {
+                    horizontal = preferences.getFloat("x", 1f)
+                    vertical = preferences.getFloat("y", .25f)
+                    requestLayout()
+                }
             }
+            true
         }
     }
 
-    @Suppress("DEPRECATION")
-    @Composable
-    private fun InventoryFpsSwitch() {
-        val label = when (strings.resources.configuration.locale.language) {
-            "zh" -> "打开背包时隐藏悬浮 FPS"
-            else -> "Hide floating FPS while inventory is open"
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, Modifier.weight(1f))
-            Switch(
-                checked = hideFpsInInventory,
-                onCheckedChange = { enabled ->
-                    hideFpsInInventory = enabled
-                    preferences.edit().putBoolean("hideFpsInInventory", enabled).apply()
-                },
-                modifier = Modifier.semantics { contentDescription = label },
-            )
-        }
+    private val cutout
+        get() = if (Build.VERSION.SDK_INT >= 28) rootWindowInsets?.displayCutout else null
+    private val leftLimit get() = dp(6) + (cutout?.safeInsetLeft ?: 0)
+    private val topLimit get() = dp(6) + (cutout?.safeInsetTop ?: 0)
+    private val rightInset get() = dp(6) + (cutout?.safeInsetRight ?: 0)
+    private val bottomInset get() = dp(6) + (cutout?.safeInsetBottom ?: 0)
+    private val travelX get() = (width - rightInset - leftLimit - control.measuredWidth).coerceAtLeast(0)
+    private val travelY get() = (height - bottomInset - topLimit - control.measuredHeight).coerceAtLeast(0)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (panel.visibility != VISIBLE) return
+        val availableWidth = (measuredWidth - leftLimit - rightInset).coerceAtLeast(1)
+        val availableHeight = (measuredHeight - topLimit - bottomInset).coerceAtLeast(1)
+        panel.measure(
+            MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(availableHeight, MeasureSpec.AT_MOST),
+        )
     }
 
-    @Composable
-    private fun MenuAction(label: Int, enabled: Boolean = true, run: () -> Unit) {
-        TextButton(
-            onClick = {
-                closeMenu()
-                run()
-            },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = enabled,
-        ) {
-            Text(strings.getString(label), Modifier.fillMaxWidth())
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        if (control.visibility != VISIBLE) return
+        val x = leftLimit + (travelX * horizontal).roundToInt()
+        val y = topLimit + (travelY * vertical).roundToInt()
+        control.layout(x, y, x + control.measuredWidth, y + control.measuredHeight)
+        if (panel.visibility != VISIBLE) return
+        val w = panel.measuredWidth
+        val h = panel.measuredHeight
+        val gap = dp(7)
+        val rightLimit = width - rightInset
+        val bottomLimit = height - bottomInset
+        val roomLeft = x - leftLimit
+        val roomRight = rightLimit - control.right
+        val beside = maxOf(roomLeft, roomRight) >= w + gap
+        val panelX = when {
+            !beside -> x + (control.width - w) / 2
+            roomLeft >= roomRight -> x - gap - w
+            else -> control.right + gap
+        }.coerceIn(leftLimit, (rightLimit - w).coerceAtLeast(leftLimit))
+        val panelY = when {
+            beside -> y - dp(3)
+            bottomLimit - control.bottom >= y - topLimit -> control.bottom + gap
+            else -> y - gap - h
+        }.coerceIn(topLimit, (bottomLimit - h).coerceAtLeast(topLimit))
+        panel.layout(panelX, panelY, panelX + w, panelY + h)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (panel.visibility != VISIBLE || panel.height < dp(28)) return
+        val direction = when {
+            panel.right <= control.left -> 1
+            panel.left >= control.right -> -1
+            else -> return
+        }
+        val tipY = (control.top + control.height / 2).coerceIn(panel.top + dp(14), panel.bottom - dp(14)).toFloat()
+        val edgeX = (if (direction == 1) panel.right else panel.left).toFloat() - direction * dp(1)
+        pointer.reset()
+        pointer.moveTo(edgeX, tipY - dp(5))
+        pointer.lineTo(edgeX + direction * dp(6), tipY)
+        pointer.lineTo(edgeX, tipY + dp(5))
+        pointerPaint.color = 0xff192735.toInt()
+        pointerPaint.style = Paint.Style.FILL
+        canvas.drawPath(pointer, pointerPaint)
+        pointerPaint.color = 0xff8496a3.toInt()
+        pointerPaint.style = Paint.Style.STROKE
+        pointerPaint.strokeWidth = dp(1).toFloat()
+        canvas.drawPath(pointer, pointerPaint)
+    }
+
+    private fun runAction(action: GameToolsPanel.Action) {
+        closeMenu()
+        when (action) {
+            GameToolsPanel.Action.CONTROLS -> editLayout(GameLayoutEditor.CONTROLS)
+            GameToolsPanel.Action.INVENTORY -> editLayout(GameLayoutEditor.INVENTORY)
+            GameToolsPanel.Action.HUD -> editLayout(GameLayoutEditor.HUD)
+            GameToolsPanel.Action.TITLE -> editLayout(GameLayoutEditor.TITLE)
+            GameToolsPanel.Action.KEYBOARD -> AndroidBridge.postKeyboardRequest()
+            GameToolsPanel.Action.SHARE -> shareDiagnostics()
         }
     }
 
@@ -353,69 +203,6 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
                 ),
                 false,
             )
-        }
-    }
-
-    fun closeMenu(): Boolean {
-        val open = menuOpen
-        menuOpen = false
-        return open
-    }
-
-    override fun onVisibilityAggregated(isVisible: Boolean) {
-        super.onVisibilityAggregated(isVisible)
-        visibleToUser = isVisible
-        if (!isVisible) closeMenu()
-    }
-
-    private val cutout
-        get() = if (Build.VERSION.SDK_INT >= 28) rootWindowInsets?.displayCutout else null
-
-    private val leftLimit
-        get() = dp(6) + (cutout?.safeInsetLeft ?: 0)
-
-    private val topLimit
-        get() = dp(6) + (cutout?.safeInsetTop ?: 0)
-
-    private val rightLimit
-        get() = width - dp(6) - (cutout?.safeInsetRight ?: 0)
-
-    private val bottomLimit
-        get() = height - dp(6) - (cutout?.safeInsetBottom ?: 0)
-
-    private val travelX
-        get() = (rightLimit - leftLimit - control.measuredWidth).coerceAtLeast(0)
-
-    private val travelY
-        get() = (bottomLimit - topLimit - control.measuredHeight).coerceAtLeast(0)
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val x =
-            leftLimit +
-                when {
-                    tucked && edge == Gravity.LEFT -> 0
-                    tucked && edge == Gravity.RIGHT -> travelX
-                    else -> (travelX * horizontal).roundToInt()
-                }
-        val y =
-            topLimit +
-                when {
-                    tucked && edge == Gravity.TOP -> 0
-                    tucked && edge == Gravity.BOTTOM -> travelY
-                    else -> (travelY * vertical).roundToInt()
-                }
-        control.layout(x, y, x + control.measuredWidth, y + control.measuredHeight)
-        if (fps.visibility == VISIBLE) {
-            val left =
-                (x + (control.width - fps.measuredWidth) / 2).coerceIn(
-                    leftLimit,
-                    (rightLimit - fps.measuredWidth).coerceAtLeast(leftLimit),
-                )
-            val below = control.bottom + dp(4)
-            val top =
-                if (below + fps.measuredHeight <= bottomLimit) below
-                else (y - dp(4) - fps.measuredHeight).coerceAtLeast(topLimit)
-            fps.layout(left, top, left + fps.measuredWidth, top + fps.measuredHeight)
         }
     }
 
@@ -435,15 +222,8 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
                         )
                     }
                     .onFailure {
-                        android.util.Log.e(
-                            "tMLPocketLauncher",
-                            "Game diagnostics export failed",
-                            it,
-                        )
-                        activity.showNotice(
-                            strings.getString(R.string.game_tools_share_failed),
-                            true,
-                        )
+                        android.util.Log.e("tMLPocketLauncher", "Game diagnostics export failed", it)
+                        activity.showNotice(strings.getString(R.string.game_tools_share_failed), true)
                     }
             }
         }

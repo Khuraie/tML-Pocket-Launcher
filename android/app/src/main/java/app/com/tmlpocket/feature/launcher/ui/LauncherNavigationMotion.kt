@@ -1,5 +1,7 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import android.animation.ValueAnimator
+import android.os.Build
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -23,6 +25,10 @@ import kotlin.math.sqrt
 
 internal val LocalLauncherSkin = compositionLocalOf { "tml" }
 internal val LocalLauncherMotion = compositionLocalOf { true }
+@Composable
+internal fun launcherMotionEnabled(): Boolean = LocalLauncherMotion.current &&
+    (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
+
 internal val glassHoldEasing = CubicBezierEasing(.22f,1f,.36f,1f)
 private val pageCurve = CubicBezierEasing(.2f,.75f,.25f,1f)
 private val railCurve = CubicBezierEasing(.22f,.72f,.25f,1f)
@@ -89,6 +95,7 @@ internal fun MovingHighlight(
     segmented: Boolean = false,
     held: Boolean = false,
     verticalRail: Boolean = false,
+    entryMotion: Modifier = Modifier,
 ) {
     if (target == null) return
     val motion = LocalLauncherMotion.current
@@ -133,7 +140,7 @@ internal fun MovingHighlight(
         }
     } else if (tab) Box(base,contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
         Spacer(Modifier.fillMaxWidth().height(2.dp).padding(horizontal = 2.dp).background(MaterialTheme.colorScheme.primary))
-    } else Box(base.graphicsLayer { val p = press.value; scaleX = 1f + .06f * p; scaleY = 1f + .07f * p }
+    } else Box(base.then(entryMotion).graphicsLayer { val p = press.value; scaleX = 1f + .06f * p; scaleY = 1f + .07f * p }
         .then(if (liquid) Modifier.launcherGlass(GlassRole.Selected, if (verticalRail) 18.dp else 28.dp, capsule = !verticalRail)
             else Modifier.background(MaterialTheme.colorScheme.primaryContainer,shape))
         .then(if (skin == "tml") Modifier.border(1.dp,MaterialTheme.colorScheme.primary,shape) else Modifier))

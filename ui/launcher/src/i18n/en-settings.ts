@@ -300,9 +300,9 @@ const settings: Record<string, string> = {
   报告问题或提出建议: 'Report a problem or suggest a change',
   '遇到能重复出现的问题，可以在 GitHub Issues 留下操作步骤和诊断日志，并在同一条记录里跟进进展。':
     'If you can reproduce a problem, post the steps and diagnostic logs in a GitHub issue and follow its progress there.',
-  '可以通过爱发电或 UniFans 自愿赞助项目。':
-    'You can support the project on Afdian or UniFans.',
-  '前往 UniFans': 'Support on UniFans',
+  '可以通过爱发电或 Patreon 自愿赞助项目。':
+    'You can support the project on Afdian or Patreon.',
+  '前往 Patreon': 'Support on Patreon',
   前往爱发电: 'Support on Afdian',
   参与项目: 'Contribute to the project',
   '发现文档漏了一步，或已经修好了一个问题？可以提交文档修改、代码补丁和设备测试结果。':

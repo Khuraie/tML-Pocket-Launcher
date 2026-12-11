@@ -15,6 +15,9 @@ internal static class MobileTargetLock
 	private static Vector2? cursorScreen;
 	private static bool ownsNativeLock;
 
+	internal static NPC ActiveTarget => ownsNativeLock && LockOnHelper.Enabled && target is { active: true, life: > 0 }
+		&& ReferenceEquals(target, LockOnHelper.AimedTarget) ? target : null;
+
 	internal static IDisposable Install() => new Hook(typeof(LockOnHelper).GetMethod(nameof(LockOnHelper.Update)), (Action<Action>)Update);
 
 	// SDL can report the finger pressing the lock button as the primary mouse.

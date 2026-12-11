@@ -2,6 +2,8 @@ package app.com.tmlpocket.feature.launcher.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -9,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -103,9 +107,12 @@ internal fun LauncherWindow(ui: LauncherUi) {
         })) },confirmButton = { TextButton(onClick = { help = false }) { Text(ui.t("关闭")) } })
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val portrait = maxWidth <= 480.dp
+        val mainRailMotion = !portrait && ui.returnToGame == null &&
+            launcherMotionEnabled() && resourceRail.none { it.first == visiblePage }
+        val railEntrance = rememberRailEntrance(mainRailMotion, visiblePage)
         LauncherBackground(ui)
         Row(Modifier.fillMaxSize().imePadding()) {
-            if (!portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, false)
+            if (!portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, false, railEntrance, mainRailMotion)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 val labels = when (visiblePage) {
                     "home" -> listOf("dashboard" to "工作台", "overview" to "配置概览","news" to "更新公告")
@@ -215,14 +222,16 @@ internal fun LauncherWindow(ui: LauncherUi) {
                     else -> 6.dp
                 }
                 val pageBody: @Composable (Modifier) -> Unit = { pageModifier ->
-                    PageFrame(visiblePage, selected, pageModifier.fillMaxWidth().padding(horizontal = if (controlPage) controlInset else if (liquid) 14.dp else if (portrait) 14.dp else 20.dp)
+                    // Both workspaces animate their own content below the fixed tabs.
+                    val frameTab = if (visiblePage == "settings" || visiblePage == "games") visiblePage else selected
+                    PageFrame(visiblePage, frameTab, pageModifier.fillMaxWidth().padding(horizontal = if (controlPage) controlInset else if (liquid) 14.dp else if (portrait) 14.dp else 20.dp)
                         .padding(top = topPad, bottom = bottomPad)) { route ->
                         key(route) {
                             when (route) {
                                 "home" -> HomeDashboard(ui,homeTab,portrait)
                                 "games","instances","versions","installed-versions","mods","textures","packs","mod-projects","backups","files","patches" -> LibraryPage(route,ui)
                                 "steam","gog","workshop","workshop-resources","downloads" -> StorePage(route,ui)
-                                "settings" -> SettingsWorkspace(ui) { compact -> SettingsPage("settings", ui, scrollWithRail = compact) }
+                                "settings" -> SettingsWorkspace(ui)
                                 "controls" -> ControlsPage(ui)
                                 else -> SettingsPage(route,ui)
                             }
@@ -279,7 +288,13 @@ internal fun LauncherWindow(ui: LauncherUi) {
 }
 
 @Composable
-private fun LauncherRail(ui: LauncherUi, page: String, horizontal: Boolean) {
+private fun LauncherRail(
+    ui: LauncherUi,
+    page: String,
+    horizontal: Boolean,
+    entrance: State<Float>? = null,
+    animateIcons: Boolean = false,
+) {
     val resources = resourceRail.any { it.first == page }
     val destinations = if (resources) resourceRail else mainRail
     val active = when (page) { "steam","gog","instances" -> "games"; "textures" -> "mods"; "about","storage","logs","backups","patches","files" -> "settings"; else -> page }
@@ -290,16 +305,29 @@ private fun LauncherRail(ui: LauncherUi, page: String, horizontal: Boolean) {
     val shellScale = androidx.compose.animation.core.animateFloatAsState(
         if (held && LocalLauncherMotion.current) 1.022f else 1f,
         tween(if (LocalLauncherMotion.current) 220 else 0, easing = glassHoldEasing), label = "navigation shell press")
+    var railHeight by remember { mutableIntStateOf(0) }
+    val currentEntrance by rememberUpdatedState(entrance)
     val drag = if (!liquid) Modifier else Modifier.pointerInput(destinations) {
+        fun routeAt(point: Offset): String? {
+            val clock = currentEntrance?.value
+            // Match the painted order when two arriving items briefly overlap.
+            for (index in destinations.indices.reversed()) {
+                val id = destinations[index].first
+                val slot = bounds[id] ?: continue
+                val dy = if (clock == null) 0f else railOffsetY(railItemFraction(clock, index), index, slot, railHeight)
+                if (slot.contains(Offset(point.x, point.y - dy))) return id
+            }
+            return null
+        }
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            var last = bounds.entries.find { it.value.contains(down.position) }?.key ?: return@awaitEachGesture
+            var last = routeAt(down.position) ?: return@awaitEachGesture
             held = true
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val finger = event.changes.firstOrNull { it.id == down.id } ?: break
-                    val route = bounds.entries.find { it.value.contains(finger.position) }?.key
+                    val route = routeAt(finger.position)
                     if (finger.pressed && route != null && route != last) {
                         finger.consume(); last = route; ui.navigate(route)
                     }
@@ -307,36 +335,52 @@ private fun LauncherRail(ui: LauncherUi, page: String, horizontal: Boolean) {
             } finally { held = false }
         }
     }
-    val entry: @Composable (Pair<String,String>,Modifier) -> Unit = { (route,label),modifier ->
-        Column(
-            modifier
-                .then(when (route) {
-                    "mods" -> Modifier.tutorialTarget(TutorialStep.ModsEntry)
-                    "settings" -> Modifier.tutorialTarget(TutorialStep.SettingsEntry)
-                    else -> Modifier
-                })
-                .measureHighlight(route, bounds)
-                .clickable(interactionSource = input, indication = null) { ui.navigate(route) }
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                painterResource(routeIcon(route)),
-                null,
-                Modifier.size(if (liquid) 16.dp else 17.dp),
-                tint = if (liquid && active == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                ui.t(label),
-                Modifier.padding(top = 3.dp),
-                color = if (liquid && active == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = if (liquid) 10.sp else 10.5.sp,
-                lineHeight = 13.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
+    val entry: @Composable (Int, Pair<String,String>, Modifier) -> Unit = { index, (route,label), modifier ->
+        key(route) {
+            var tap by remember(animateIcons) { mutableIntStateOf(0) }
+            val progress = remember { Animatable(1f) }
+            LaunchedEffect(tap, animateIcons) {
+                if (animateIcons && tap > 0) {
+                    progress.snapTo(0f)
+                    progress.animateTo(1f, tween(railTapMillis(route), easing = LinearEasing))
+                } else progress.snapTo(1f)
+            }
+            val ink = if (liquid && active == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            Column(
+                modifier
+                    .then(when (route) {
+                        "mods" -> Modifier.tutorialTarget(TutorialStep.ModsEntry)
+                        "settings" -> Modifier.tutorialTarget(TutorialStep.SettingsEntry)
+                        else -> Modifier
+                    })
+                    .measureHighlight(route, bounds)
+                    .railEntryLayer(entrance, index, bounds[route], railHeight)
+                    .clickable(interactionSource = input, indication = null) {
+                        if (animateIcons) tap++
+                        ui.navigate(route)
+                    }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    painterResource(routeIcon(route)),
+                    null,
+                    Modifier.size(if (liquid) 16.dp else 17.dp)
+                        .then(if (animateIcons) Modifier.railTapGlyph(route, progress.asState(), ink) else Modifier),
+                    tint = ink,
+                )
+                Text(
+                    ui.t(label),
+                    Modifier.padding(top = 3.dp),
+                    color = if (liquid && active == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = if (liquid) 10.sp else 10.5.sp,
+                    lineHeight = 13.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
     val surface = if (LocalLauncherSkin.current == "tml" && MaterialTheme.colorScheme.background.luminance() > .45f) Color(0xeeeff5fd) else MaterialTheme.colorScheme.surface.copy(alpha = .9f)
@@ -347,18 +391,23 @@ private fun LauncherRail(ui: LauncherUi, page: String, horizontal: Boolean) {
                 MovingHighlight(bounds[active], false, held = held)
             }
             Row(Modifier.fillMaxSize(),horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                destinations.forEach { entry(it,Modifier.weight(1f).fillMaxHeight()) }
+                destinations.forEachIndexed { index, item -> entry(index, item, Modifier.weight(1f).fillMaxHeight()) }
             }
         }
     } else {
         Column(if (liquid) Modifier.width(82.dp).fillMaxHeight().padding(start = 8.dp, top = 8.dp, bottom = 8.dp).then(railSurface).padding(horizontal = 5.dp, vertical = 8.dp) else Modifier.width(76.dp).fillMaxHeight().then(railSurface).padding(horizontal = 8.dp,vertical = 6.dp)) {
-            Box(Modifier.fillMaxSize().then(drag)) {
-            key(resources) {
-                MovingHighlight(bounds[active], false, held = held, verticalRail = true)
-            }
-            Column(Modifier.fillMaxSize(),verticalArrangement = Arrangement.SpaceAround) {
-                destinations.forEach { entry(it,Modifier.fillMaxWidth().height(54.dp)) }
-            }
+            Box(Modifier.fillMaxSize().onSizeChanged { railHeight = it.height }
+                .then(if (entrance == null) Modifier else Modifier.clipToBounds()).then(drag)) {
+                key(resources) {
+                    val index = destinations.indexOfFirst { it.first == active }
+                    MovingHighlight(bounds[active], false, held = held, verticalRail = true,
+                        entryMotion = Modifier.railEntryLayer(entrance, index, bounds[active], railHeight))
+                }
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceAround) {
+                    destinations.forEachIndexed { index, item ->
+                        entry(index, item, Modifier.fillMaxWidth().height(54.dp))
+                    }
+                }
             }
         }
     }

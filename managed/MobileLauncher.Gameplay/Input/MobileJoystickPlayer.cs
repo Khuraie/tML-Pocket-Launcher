@@ -73,15 +73,17 @@ public class MobileJoystickPlayer
 			player.mouseInterface = false;
 			Main.blockMouse = false;
 		}
-		if (MobileJoystickInput.AttackHeld && canUseWorldItem) {
+		if (MobileJoystickInput.StickAiming && canUseWorldItem) {
 			ApplyTouchAim();
 		}
 
 		if (canUseWorldItem && MobileJoystickInput.ItemUseControlHeld) {
-			// Explicit world-use controls are never UI clicks; clear stale UI latches and re-arm on slot transitions.
+			// Explicit world-use controls are never UI clicks; clear stale UI latches, re-arm on slot transitions,
+			// and re-arm held melee swings when an alternate swing consumed the press.
 			player.delayUseItem = false;
 			if (MobileJoystickInput.AttackJustPressed || MobileJoystickInput.WasActionPressed(MobileControlAction.UseItem)
 				|| MobileJoystickInput.WasActionPressed(MobileControlAction.SwapUseInteract)
+				|| ReadyForHeldMelee(player)
 				|| !hadWorldItemUse || lastUsedItemSlot != player.selectedItem) {
 				player.releaseUseItem = true;
 			}
@@ -127,6 +129,11 @@ public class MobileJoystickPlayer
 			Main.blockMouse = false;
 		}
 	}
+
+	internal static bool ReadyForHeldMelee(Player player) => !MobileWorldInteraction.UsesRightTrigger
+		&& player.itemAnimation == 0 && player.itemTime == 0 && player.reuseDelay == 0
+		&& player.HeldItem is { IsAir: false, channel: false, consumable: false, damage: > 0 } item
+		&& item.CountsAsClass(DamageClass.Melee);
 
 	private static void ApplyMoveStick(Player player)
 	{
@@ -174,6 +181,7 @@ public class MobileJoystickPlayer
 
 	internal static Vector2 GetTouchAimPointer()
 	{
+		if (MobileJoystickInput.GrappleOwnsCursor) return MobileJoystickInput.GrappleCursor;
 		if (MobileJoystickInput.HasInteractAim) return MobileJoystickInput.InteractAimPosition;
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
 		Player player = Main.LocalPlayer;

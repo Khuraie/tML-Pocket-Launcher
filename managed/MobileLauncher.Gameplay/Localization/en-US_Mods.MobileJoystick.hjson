@@ -651,7 +651,7 @@ UI: {
 	Advanced: Advanced
 	Aim: Aim
 	AimAndUse: Aim and use
-	AimByCategory: By category
+	AimByCategory: By category (separate place button)
 	MouseLeftClick: Left click
 	MouseRightClick: Right click
 	MouseMiddleClick: Middle mouse button
@@ -740,6 +740,7 @@ UI: {
 	CursorOpacity: Cursor opacity
 	CursorSaturation: Cursor saturation
 	CursorSensitivity: Cursor sensitivity
+	CrosshairSensitivity: Crosshair sensitivity
 	PinchZoom: Pinch to zoom
 	Custom: Custom
 	CustomFirst: Custom 1
@@ -930,6 +931,10 @@ UI: {
 	ModUI: Mod UI
 	HideLayoutToolbar: Hide toolbar
 	ShowLayoutToolbar: Show toolbar
+	OverhaulBrutal: Brutal World
+	OverhaulAsura: Asura
+	OverhaulGodSmith: Godsmith
+	OverhaulQuestBook: Quest Book
 	CalamityDifficulty: Calamity · Difficulty
 	CalamityFlightBar: Calamity · Flight Time
 	CalamitySummon: Calamity · Exo Mech Summoning
@@ -947,6 +952,15 @@ UI: {
 	PerformanceDisplay: Performance display
 	KeyboardPanel: Keyboard panel
 	MousePanel: Mouse panel
+	MousePanelSize: Mouse size
+	KeyboardPanelSize: Keyboard size
+	KeyboardPanelOpacity: Keyboard opacity
+	MousePanelOpacity: Mouse opacity
+	KeyboardPanelColor: Keyboard color
+	MousePanelColor: Mouse color
+	PanelColorBlack: Black
+	PanelColorRgb: RGB
+	PanelColorTransparent: Transparent
 	PerformanceHudDetail: Performance display detail
 	HudMinimal: Minimal
 	HudStandard: Standard
@@ -1072,6 +1086,23 @@ UI: {
 	NoCompatibleModUI: No compatible mod UI
 	NoMatchingRecipes: No matching recipes
 	NoModKeybindsAreLoaded: No mod keybinds are loaded
+	ChooseHostMethod: "Hosting method"
+	LaunchServer: "Start server"
+	DedicatedMethod: "PC dedicated server"
+	DedicatedProcess: "A separate process loads the world and mods again, using more RAM."
+	DedicatedMods: "Standard tModLoader server behavior suits larger modpacks."
+	IntegratedMethod: "Mobile lightweight host (experimental)"
+	IntegratedProcess: "Shares one world with the host. Uses less RAM. Some mods may misbehave."
+	IntegratedExit: "Leaving the world closes the room. Use Save & Exit when finished."
+	IntegratedUnavailable: "Built-in lightweight hosting is unavailable with this version or mod set."
+	HostClientCompatibility: "Both modes require compatible tModLoader clients and multiplayer mods."
+	AddServer: "Add Server"
+	ServerAddress: "Address"
+	EnterServerAddress: "Enter an IP address or hostname"
+	TrustServerMessage: "Only add tModLoader servers you trust."
+	TrustServerQuestion: "Do you want to add this server?"
+	Always: "Always"
+	CannotResolveServer: "Could not resolve the server address."
 	NoSavedSessionsTapAdd: No saved sessions. Tap Add
 	NoValue: No value
 	None: None
@@ -1150,7 +1181,8 @@ UI: {
 	SmartDoors: Smart doors
 	SmartInteract: Smart Interact
 	Softcore: Softcore
-	Sort: Sort
+	Sort: Sort inventory
+	Stack: Stack
 	SortContainer: Sort container
 	Sound: Sound
 	SplitStack: Split stack

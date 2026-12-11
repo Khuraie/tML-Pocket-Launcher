@@ -15,9 +15,35 @@ public partial class MobileMenuSystem
     private Task<string> propertyTextureRequest;
     private MobileCustomControl propertyTextureOwner;
     private Vector2 detailPosition;
-    private enum PropertyDrag { Pending, Slider, Page }
+    private enum PropertyDrag { None, Pressed, Slider, Moving }
     private PropertyDrag propertyDrag;
+    private Rectangle propertyStartPanel;
+    private Vector2 propertyStart;
+    private string propertySlider;
     private bool propertyValueChanged;
+    private Vector2 PropertyPointer => released ? clickReleasePosition : pointer;
+
+    private bool PropertySliderHeld(string key, Rectangle track, Rectangle knob)
+    {
+        if (pressed && propertyDrag == PropertyDrag.Pressed && (track.Contains(propertyStart.ToPoint()) || knob.Contains(propertyStart.ToPoint()))) {
+            propertyDrag = PropertyDrag.Slider;
+            propertySlider = key;
+        }
+        return propertyDrag == PropertyDrag.Slider && propertySlider == key;
+    }
+
+    private void MovePropertyPanel(bool details, int width, int height)
+    {
+        propertyDrag = PropertyDrag.Moving;
+        int gap = PropertyEdgeGap();
+        Vector2 delta = PropertyPointer - propertyStart;
+        var position = new Vector2(
+            Math.Clamp((propertyStartPanel.X + delta.X - gap) / Math.Max(1, width - propertyStartPanel.Width - 2 * gap), 0f, 1f),
+            Math.Clamp((propertyStartPanel.Y + delta.Y - gap) / Math.Max(1, height - propertyStartPanel.Height - 2 * gap), 0f, 1f));
+        if (details) detailPosition = position;
+        else propertyPosition = position;
+        consumed = true;
+    }
 
     private Rectangle DetailBounds(int width, int height, out float scale)
     {
@@ -32,7 +58,8 @@ public partial class MobileMenuSystem
     {
         if (propertyValueChanged) RecordCustomEdit();
         propertyValueChanged = false;
-        propertyDrag = PropertyDrag.Pending;
+        propertyDrag = PropertyDrag.None;
+        propertySlider = null;
     }
 
     // Keep native bindings and center coordinates until an option actually needs a launcher control.
@@ -138,24 +165,10 @@ public partial class MobileMenuSystem
         propertyPage = Math.Clamp(propertyPage, 0, pages - 1);
         DrawEditorPanel(sb, panel);
         Rectangle At(float x, float y, float w, float h) => PropertyAt(panel, x, y, w, h);
-        var grip = PropertyGrip(panel, layout.Scale);
-        DrawEditorSurface(sb, grip, propertyMoving);
-        NativeControlTheme.Glyph(sb, "Hand", new Vector2(grip.Center.X, grip.Center.Y), 28 * layout.Scale, Color.White);
         string title = !string.IsNullOrWhiteSpace(c.Name) ? c.Name : c.Kind == MobileCustomControlKind.Button
             ? CustomBindingLabel(titleBinding.Action, titleBinding.Key, titleBinding.Key, c.AdditionalModKeybinds) : T(c.Kind.ToString());
-        Label(sb, title, At(106, 8, 442, 46), .76f, true, display: true);
+        Label(sb, title, At(12, 8, 536, 46), .76f, true, display: true);
 
-        Vector2 start = released ? clickPressPosition : pressPosition;
-        Vector2 end = released ? clickReleasePosition : pointer;
-        Vector2 motion = end - start;
-        if (!editorInputBlocked && !consumed && (down || released) && propertyDrag == PropertyDrag.Pending
-            && Math.Max(Math.Abs(motion.X), Math.Abs(motion.Y)) > 8 * layout.Scale)
-            propertyDrag = Math.Abs(motion.Y) > Math.Abs(motion.X) ? PropertyDrag.Page : PropertyDrag.Slider;
-        if (released && !editorInputBlocked && !consumed && propertyDrag == PropertyDrag.Page) {
-            if (Math.Abs(motion.Y) > 32 * layout.Scale)
-                propertyPage = Math.Clamp(propertyPage + Math.Sign(motion.Y), 0, pages - 1);
-            consumed = true;
-        }
         int row = 0;
         Rectangle Row() => At(12, 58 + row++ * 54, 536, 46);
         bool Button(Rectangle rect, string text) {
@@ -175,14 +188,17 @@ public partial class MobileMenuSystem
             var label = r; label.Width = r.Width * 4 / 10;
             Label(sb, T(key), label, .65f, true);
             var hit = new Rectangle(label.Right, r.Y, r.Width * 4 / 10, r.Height);
-            bool editing = !editorInputBlocked && !consumed && hit.Contains(start.ToPoint())
-                && (down || released) && (propertyDrag == PropertyDrag.Slider || (released && propertyDrag == PropertyDrag.Pending));
-            float amount = editing ? Math.Clamp((end.X - hit.X) / Math.Max(1, hit.Width), 0f, 1f)
-                : Math.Clamp((value - min) / (max - min), 0, 1);
+            float amount = Math.Clamp((value - min) / (max - min), 0, 1);
+            int knob = Math.Max(2, (int)(20 * layout.Scale));
+            var thumb = new Rectangle(hit.X + (int)(amount * hit.Width) - knob / 2, r.Center.Y - knob / 2, knob, knob);
+            bool editing = PropertySliderHeld(key, hit, thumb);
+            if (editing) {
+                amount = Math.Clamp((PropertyPointer.X - hit.X) / Math.Max(1, hit.Width), 0f, 1f);
+                thumb.X = hit.X + (int)(amount * hit.Width) - knob / 2;
+            }
             var rail = new Rectangle(hit.X, r.Center.Y - Math.Max(1, (int)(5 * layout.Scale)), hit.Width, Math.Max(2, (int)(10 * layout.Scale)));
             MobileMenuFrame.Draw(sb, Texture("EditorSliderTrack"), rail, Color.White, layout.Scale, 6);
-            int knob = Math.Max(2, (int)(20 * layout.Scale));
-            sb.Draw(Texture("PlayerSliderKnob"), new Rectangle(hit.X + (int)(amount * hit.Width) - knob / 2, r.Center.Y - knob / 2, knob, knob), Color.White);
+            sb.Draw(Texture("PlayerSliderKnob"), thumb, Color.White);
             float next = MathHelper.Lerp(min, max, amount);
             Label(sb, $"{next:0.##}{suffix}", new Rectangle(hit.Right, r.Y, r.Right - hit.Right, r.Height), .63f, true);
             if (editing) {
@@ -299,7 +315,6 @@ public partial class MobileMenuSystem
                 if (points.Count > 3 && Button(Row(), "−")) { points.RemoveAt(propertyVertex); propertyVertex = 0; style.InvalidateSurface(); Changed(); }
                 break;
         }
-        if (released) FinishPropertyDrag();
         var back = At(12, 338, 150, 42);
         DrawEditorFooterButton(sb, back, "Back", T("Back"));
         if (Hit(back)) touchEditorView = TouchEditorView.Edit;

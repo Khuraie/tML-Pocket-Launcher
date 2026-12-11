@@ -100,6 +100,14 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     protected abstract fun hideSdlIme()
     protected abstract fun showSdlIme(): Boolean
     protected abstract fun sdlHasFocus(): Boolean
+    @Volatile private var modLoading = false
+    protected fun isModLoading() = modLoading && !failed && !userRequestedExit
+    protected abstract fun finishBackgroundLoad()
+
+    fun setModLoading(loading: Boolean) {
+        modLoading = loading
+        if (!loading) runOnUiThread { if (!modLoading && !isDestroyed) finishBackgroundLoad() }
+    }
     protected abstract fun clearSdlFocus()
     protected abstract fun isSdlJoystick(device: Int): Boolean
     protected open fun sdlOnCreate(savedInstanceState: Bundle?) = super.onCreate(savedInstanceState)
@@ -142,20 +150,13 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private var pngSelection: CompletableFuture<Uri?>? = null
     private var activityResumed = false
     internal val gameToolsPreferences by lazy { getSharedPreferences("game-tools", Context.MODE_PRIVATE) }
-    private var autoShowGameKeyboard = true
-    internal val isAutoShowGameKeyboardEnabled: Boolean get() = autoShowGameKeyboard
-
-    internal fun setAutoShowGameKeyboardEnabled(enabled: Boolean) {
-        autoShowGameKeyboard = enabled
-        gameToolsPreferences.edit().putBoolean("autoShowKeyboard", enabled).apply()
-        if (!enabled && gameIme == GameIme.REQUESTED) requestGameIme(0)
-    }
 
     // UI-thread state. A managed Disable can be an acknowledgement of a user dismissal.
     private enum class GameIme { IDLE, REQUESTED, MANUAL, DISMISSED }
     private var gameIme = GameIme.IDLE
     private val gameImeRequested get() = gameIme == GameIme.REQUESTED || gameIme == GameIme.MANUAL
     private var lastGameImeVisible: Boolean? = null
+    private var lastImeCoverage = 0f
     private var highRefreshRateEnabled: Boolean? = null
     private var cachedGameFrameRateCap: Int? = null
     private val editorRejoin = object : BroadcastReceiver() {
@@ -223,7 +224,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             })
             requestHighRefresh()
         }
-        autoShowGameKeyboard = gameToolsPreferences.getBoolean("autoShowKeyboard", true)
+        // Existing installations can still have the two retired switches.
+        gameToolsPreferences.edit().remove("autoShowKeyboard").remove("hideFpsInInventory").apply()
         toolsOverlay = GameToolsOverlay(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             val density = resources.displayMetrics.density
@@ -311,8 +313,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         queueEditor(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.decorView.setOnApplyWindowInsetsListener { view, insets ->
-                if (canUseGameIme()) observeGameIme(insets.isVisible(WindowInsets.Type.ime()))
-                overlay?.updateKeyboardInset(insets.getInsets(WindowInsets.Type.ime()).bottom)
+                val bottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+                observeGameIme(insets.isVisible(WindowInsets.Type.ime()), keyboardTop = view.rootView.height - bottom)
+                overlay?.updateKeyboardInset(bottom)
                 view.onApplyWindowInsets(insets)
             }
             window.decorView.requestApplyInsets()
@@ -320,10 +323,12 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             val frame = Rect()
             window.decorView.viewTreeObserver.addOnGlobalLayoutListener {
                 val current = overlay
-                if (current != null && current.showingTextPrompt) {
-                    current.getWindowVisibleDisplayFrame(frame)
-                    current.updateKeyboardInset((current.rootView.height - frame.bottom).coerceAtLeast(0))
-                }
+                window.decorView.getWindowVisibleDisplayFrame(frame)
+                val bottom = (window.decorView.rootView.height - frame.bottom).coerceAtLeast(0)
+                if (current?.showingTextPrompt == true) current.updateKeyboardInset(bottom)
+                // Older Android reports the keyboard through the visible window frame.
+                val visible = bottom > 100 * resources.displayMetrics.density
+                if (gameImeRequested || lastGameImeVisible == true) observeGameIme(visible, keyboardTop = frame.bottom)
             }
         }
     }
@@ -393,7 +398,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         // field click or the dedicated keyboard command may present the soft IME.
         val manual = request == IME_REQUEST_MANUAL
         if (!manual && request != IME_REQUEST_FIELD_CLICK) return
-        if (!manual && !autoShowGameKeyboard) return
         if (!canUseGameIme(manual)) return
         if (gameImeRequested) {
             if (manual) gameIme = GameIme.MANUAL
@@ -405,10 +409,17 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (!showSdlIme()) gameIme = GameIme.IDLE
     }
 
-    private fun observeGameIme(visible: Boolean, back: Boolean = false) {
+    private fun observeGameIme(visible: Boolean, back: Boolean = false, keyboardTop: Int = 0) {
+        val surface = sdlSurface()
+        val coverage = if (visible && surface != null && surface.height > 0) {
+            val location = IntArray(2)
+            surface.getLocationInWindow(location)
+            ((surface.height + location[1] - keyboardTop).toFloat() / surface.height).coerceIn(0f, 1f)
+        } else 0f
         val dismissed = !visible && gameImeRequested &&
             (back || (lastGameImeVisible == true && sdlEditorFocused()))
-        if (visible == lastGameImeVisible && !dismissed) return
+        if (visible == lastGameImeVisible && coverage == lastImeCoverage && !dismissed) return
+        lastImeCoverage = coverage
         lastGameImeVisible = visible
         if (dismissed) {
             gameIme = GameIme.DISMISSED
@@ -417,7 +428,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             // Release SDL's dummy editor even if the managed code never sends Disable.
             hideSdlIme()
         }
-        AndroidBridge.postImeVisibility(visible, dismissed)
+        AndroidBridge.postImeVisibility(visible, dismissed, coverage)
     }
 
     fun onGameEditorDone() {
@@ -426,11 +437,11 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (gameImeRequested) requestGameIme(0)
     }
 
-    fun onSoftKeyboardBack() {
-        // On Android 9 and 10 the fullscreen SDL window has no IME visibility insets.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && shouldShowTextInput()) {
-            observeGameIme(false, back = true)
-        }
+    fun onSoftKeyboardBack(): Boolean {
+        // Fullscreen SDL has no IME visibility insets on Android 9 and 10.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || !shouldShowTextInput()) return false
+        observeGameIme(false, back = true)
+        return true
     }
 
     fun updateStartupStatus(detail: String, progressPercent: Int) {
@@ -632,7 +643,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 params.preferredRefreshRate = best.refreshRate
                 window.attributes = params
             }
-            val surface = sdlSurface()?.holder?.surface ?: return
+            val surface = org.libsdl.app.SDLActivity.getNativeSurface() ?: return
             val compatibility = if (GameRuntime.isHyperOs())
                 android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
             else
@@ -684,8 +695,12 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private fun handleGameBack() {
         if (inlineName.active) { inlineName.close(); return }
         if (overlay?.handleBack() == true) return
-        if (toolsOverlay?.closeMenu() == true) return
-        if (bridgeAttached && !startupVisible) AndroidBridge.postBack()
+        if (!bridgeAttached || startupVisible || failed) return
+        if (gameImeRequested) {
+            observeGameIme(false, back = true)
+            return
+        }
+        toolsOverlay?.toggleVisibility()
     }
 
     override fun onRequestPermissionsResult(

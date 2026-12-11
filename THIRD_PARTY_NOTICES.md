@@ -38,6 +38,8 @@ Preserve upstream copyright, license and notice files when distributing this pro
 | vgmstream, libogg, libvorbis | [vgmstream](https://github.com/vgmstream/vgmstream), [Xiph.Org](https://www.xiph.org/) | FSB5 Vorbis decoding in the optional Android converter |
 | tModLoader | [tModLoader/tModLoader](https://github.com/tModLoader/tModLoader), Copyright 2019 tModLoader Team | Runtime-patched user-imported game loader (MIT license ships in `assets/licenses/tmodloader-license.txt`) |
 
+The mobile inventory deposit, loot and restock buttons use Terraria mobile UI artwork from the supplied game screenshots. Game artwork belongs to Re-Logic and its respective rights holders.
+
 The historical browser preview in `ui/launcher/` uses React, Motion, Radix UI, `@animate-ui/react`, Lucide, and `core-js`; their license notices live in `ui/launcher/public/` and are not packaged into the Android APK.
 
 Android MonoMod binaries were already present in this checkout's previous launcher output and were preserved during restructuring. Their original source is RotatingArtLauncher's MonoMod archive (`sha256:690aa28beee8a877d40af5d344f13e8c5d3b1e3fe1737027418058db68018c7c`). The launcher prioritizes these Android detour libraries over desktop versions shipped in an imported game. Record any future replacement source and digest here.

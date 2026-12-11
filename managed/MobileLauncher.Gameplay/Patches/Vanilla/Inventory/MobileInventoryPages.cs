@@ -235,6 +235,32 @@ public partial class MobileInventorySystem
 		Main.spriteBatch.Draw(pixel, new Rectangle(r.X, r.Y, 2, r.Height), color); Main.spriteBatch.Draw(pixel, new Rectangle(r.Right - 2, r.Y, 2, r.Height), color);
 	}
 
+	private static Item OpenContainerIcon()
+	{
+		int chest = Main.LocalPlayer.chest;
+		int type = chest switch {
+			-2 => ItemID.PiggyBank,
+			-3 => ItemID.Safe,
+			-4 => ItemID.DefendersForge,
+			-5 => ItemID.VoidVault,
+			_ => ItemID.Chest
+		};
+		if ((uint)chest < Main.chest.Length && Main.chest[chest] is { } worldChest && WorldGen.InWorld(worldChest.x, worldChest.y)) {
+			Tile tile = Main.tile[worldChest.x, worldChest.y];
+			if (tile.HasTile && tile.TileFrameX >= 0) {
+				int style = tile.TileFrameX / (tile.TileType == TileID.Dressers ? 54 : 36);
+				type = tile.TileType switch {
+					TileID.Containers when style < Chest.chestItemSpawn.Length => Chest.chestItemSpawn[style],
+					TileID.Containers2 when style < Chest.chestItemSpawn2.Length => Chest.chestItemSpawn2[style],
+					TileID.Dressers when style < Chest.dresserItemSpawn.Length => Chest.dresserItemSpawn[style],
+					_ when tile.TileType >= TileID.Count => TileLoader.GetItemDropFromTypeAndStyle(tile.TileType, Terraria.ObjectData.TileObjectData.GetTileStyle(tile)),
+					_ => ItemID.Chest
+				};
+			}
+		}
+		return type > 0 && ContentSamples.ItemsByType.TryGetValue(type, out Item item) ? item : ContentSamples.ItemsByType[ItemID.Chest];
+	}
+
 	private static string GetWorldChestName(Chest chest)
 	{
 		return string.IsNullOrWhiteSpace(chest.name) ? GetDefaultChestName(chest) : chest.name;
@@ -263,7 +289,7 @@ public partial class MobileInventorySystem
 		InventoryButtonSurface(element, "SlotPurple", tint * .86f, enabled);
 		if (!DrawElement(element, tint, deposit ? "Chest" : "UnequipBag")) {
 			Rectangle icon = ActionInset(element, 10, 4, 42, 42);
-			if (deposit) MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, ContentSamples.ItemsByType[ItemID.Chest],
+			if (deposit) MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, OpenContainerIcon(),
 				icon.Center.ToVector2(), Math.Min(icon.Width, icon.Height) * .82f, tint);
 			else InventoryGlyph("UnequipBag", icon, tint);
 		}
@@ -281,16 +307,23 @@ public partial class MobileInventorySystem
 			Slot(items, context, i, layout.Container(i), hitBounds: layout.ContainerHit(i));
 		}
 		string name = p.chest >= 0 ? GetWorldChestName(Main.chest[p.chest]) : p.chest switch { -2 => Lang.inter[32].Value, -3 => Lang.inter[33].Value, -4 => Lang.GetItemNameValue(3813), _ => Lang.GetItemNameValue(4076) };
-		Text(string.IsNullOrWhiteSpace(name) ? T("Chest") : name, layout.ContainerName, .8f);
-		string[] icons = { "Loot", "Deposit", "QuickStack", "Restock", "Sort" };
-		string[] hints = { T("LootAll"), T("DepositAll"), T("QuickStack"), T("Restock"), T("SortContainer") };
-		for (int i = 0; i < icons.Length; i++) {
-			if (!IconButton(layout.ContainerAction(i), icons[i], hints[i])) continue;
-			switch (i) { case 0: ChestUI.LootAll(); break; case 1: ChestUI.DepositAll(ContainerTransferContext.FromUnknown(p)); break; case 2: ChestUI.QuickStack(ContainerTransferContext.FromUnknown(p)); break; case 3: ChestUI.Restock(); break; case 4: ItemSorting.SortChest(); break; }
+		Text(string.IsNullOrWhiteSpace(name) ? T("Chest") : name, layout.ContainerName, .8f, alignRight: true);
+		foreach (var action in MobileInventoryLayout.ContainerActions) {
+			var button = layout.ContainerAction(action);
+			switch (action) {
+				case MobileInventoryLayout.ChestAction.Loot when IconButton(button, "LootAllToBag", T("LootAll"), enabled: CanUseContainerAction && !splitSource.HasValue):
+					ChestUI.LootAll(); break;
+				case MobileInventoryLayout.ChestAction.Restock when IconButton(button, "RestockBackpack", T("Restock"), enabled: CanUseContainerAction && !splitSource.HasValue):
+					TryRestockInventoryFromContainer(); continue;
+				case MobileInventoryLayout.ChestAction.Sort when IconButton(button, "Sort", T("SortContainer")):
+					ItemSorting.SortChest(); break;
+				default: continue;
+			}
 			Recipe.FindRecipes();
 		}
 		if (p.chest >= 0 && TextButton(layout.ContainerOption, T("Rename"))) BeginChestRename(p);
 		if (p.chest == -5 && TextButton(layout.ContainerOption, T("Vacuum"), p.IsVoidVaultEnabled)) p.IsVoidVaultEnabled = !p.IsVoidVaultEnabled;
-		if (ContainerTransferButton(layout.ContainerTake, deposit: false, enabled: CanLootSelected)) LootSelected();
+		DrawSplitButton(container: true);
+		if (ContainerTransferButton(layout.CraftAction, deposit: false, enabled: CanLootSelected)) LootSelected();
 	}
 }

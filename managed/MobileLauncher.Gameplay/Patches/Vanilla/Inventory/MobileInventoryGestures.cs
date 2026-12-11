@@ -222,9 +222,16 @@ public partial class MobileInventorySystem
 		|| Main.keyState.IsKeyDown(Keys.LeftShift) || Main.keyState.IsKeyDown(Keys.RightShift)
 		|| Main.keyState.IsKeyDown(Keys.LeftControl) || Main.keyState.IsKeyDown(Keys.RightControl)
 		|| Main.keyState.IsKeyDown(Keys.LeftAlt) || Main.keyState.IsKeyDown(Keys.RightAlt);
-	private Rectangle SplitPanel => layout.Within(MobileInterfaceRegion.StackSplit, 104, 200, 258, 60);
-	private Rectangle SplitOutput => layout.SplitOutput;
-	private Rectangle SplitTrack => layout.SplitTrack;
+	private static bool IsContainerSlot(InventoryGestureSlot slot) => slot.Context is ItemSlot.Context.ChestItem or ItemSlot.Context.BankItem or ItemSlot.Context.VoidItem;
+	private bool SplittingContainer => splitSource is { } source && IsContainerSlot(source);
+	private bool OnContainerPage => rightPage == 2 && Main.LocalPlayer.chest != -1 && display.Owner == null && !MobileShop && !Main.InReforgeMenu;
+	private Rectangle SplitPanel => SplittingContainer ? layout.ContainerSplitPanel : layout.Within(MobileInterfaceRegion.StackSplit, 104, 200, 258, 60);
+	private InventoryElement SplitInput => SplittingContainer ? layout.ContainerSplitInput : layout.SplitInput;
+	private InventoryElement SplitOutput => SplittingContainer ? layout.ContainerSplitOutput : layout.SplitOutput;
+	private InventoryElement SplitSlider => SplittingContainer ? layout.ContainerSplitTrack : layout.SplitTrack;
+	private Rectangle SplitTrack => SplitSlider;
+	// Both panels show the bag on the left and the open container on the right.
+	private int SplitOutputAmount => SplittingContainer ? splitStack - splitAmount : splitAmount;
 	private Rectangle SplitTouchBounds {
 		get {
 			var r = SplitTrack;
@@ -283,17 +290,28 @@ public partial class MobileInventorySystem
 			dragging = false;
 		}
 		if (splitSource.HasValue && (!ReferenceEquals(splitSource.Value.Item, splitItem) || splitItem.stack != splitStack
-			|| splitItem.type != splitType || splitItem.prefix != splitPrefix))
+			|| splitItem.type != splitType || splitItem.prefix != splitPrefix || SplittingContainer && (!OnContainerPage || !ContainerSelectionValid))) {
+			if (dragAmount > 0) { dragSource = null; dragging = false; }
 			splitSource = null;
+			splitSliding = false;
+		}
 		if (pointerDown || pointerReleased) UpdateDragDistance(pointerReleased ? pointerReleasePosition : pointer);
 		if (!splitSource.HasValue) return;
-		if (pointerPressed && SplitOutput.Contains(pointer.ToPoint()) && Main.mouseItem.IsAir) {
-			BeginInventoryDrag(splitSource.Value, splitAmount);
-			used = true;
+		if (Click(SplitInput)) {
+			PlaceSplitStack(right: false);
+			return;
 		}
-		if (pointerPressed && SplitTouchBounds.Contains(pointer.ToPoint())) splitSliding = true;
-		if (splitSliding && pointerDown) {
-			splitAmount = Math.Clamp((int)MathF.Round((pointer.X - SplitTrack.X) / SplitTrack.Width * splitStack), 1, splitStack - 1);
+		if (Main.mouseItem.IsAir && Click(SplitOutput)) {
+			BeginInventoryDrag(splitSource.Value, SplitOutputAmount);
+			return;
+		}
+		if (pointerPressed && SplitTouchBounds.Contains(pointer.ToPoint())) {
+			splitSliding = true;
+			CloseRecipeDetails();
+		}
+		if (splitSliding && (pointerDown || pointerReleased)) {
+			float x = pointerReleased ? pointerReleasePosition.X : pointer.X;
+			splitAmount = Math.Clamp((int)MathF.Round((x - SplitTrack.X) / SplitTrack.Width * splitStack), 1, splitStack - 1);
 			used = true;
 		}
 		if (!pointerDown) splitSliding = false;
@@ -313,19 +331,35 @@ public partial class MobileInventorySystem
 		CloseRecipeDetails();
 	}
 
-	private void DrawSplitButton()
+	private void DrawSplitButton(bool container)
 	{
-		bool available = selectedSlot >= 0 && selectedSlot < 50 && Main.LocalPlayer.inventory[selectedSlot].stack > 1;
-		if (!IconButton(layout.LeftAction(2), "Split", splitSource.HasValue ? T("CancelSplit") : T("SplitStack"), splitSource.HasValue, available || splitSource.HasValue)) return;
-		if (splitSource.HasValue) { splitSource = null; return; }
-		OpenSelectedSplit();
+		bool active = splitSource.HasValue && SplittingContainer == container;
+		bool hasStack = container ? ContainerSelectionValid && selectedContainerItem.stack > 1
+			: !HasSelectedMagicSlot && !ContainerSelectionValid && (uint)selectedSlot < 58 && Main.LocalPlayer.inventory[selectedSlot].stack > 1;
+		bool available = hasStack && !splitSource.HasValue && Main.mouseItem.IsAir && !dragSource.HasValue && !magicDragging;
+		var button = container ? layout.ContainerSplit : layout.LeftAction(2);
+		if (!IconButton(button, "Split", T(active ? "CancelSplit" : "SplitStack"), active, active || available)) return;
+		if (active) {
+			splitSource = null;
+			splitSliding = false;
+			CloseRecipeDetails();
+		} else if (container) OpenSplit(selectedContainerSlot.Value);
+		else OpenSelectedSplit();
 	}
 
 	private void OpenSelectedSplit()
 	{
-		Rectangle r = layout.Inventory(selectedSlot);
-		splitSource = new InventoryGestureSlot(Main.LocalPlayer.inventory, 0, selectedSlot, r, false);
-		splitItem = splitSource.Value.Item;
+		Rectangle r = selectedSlot < 50 ? layout.Inventory(selectedSlot) : layout.CoinAmmo(selectedSlot);
+		OpenSplit(new InventoryGestureSlot(Main.LocalPlayer.inventory, SelectedBagContext, selectedSlot, r, false));
+	}
+
+	private void OpenSplit(InventoryGestureSlot source)
+	{
+		CloseRecipeDetails();
+		lastTappedSlot = null;
+		splitSliding = false;
+		splitSource = source;
+		splitItem = source.Item;
 		splitStack = splitItem.stack;
 		splitType = splitItem.type;
 		splitPrefix = splitItem.prefix;
@@ -470,12 +504,12 @@ public partial class MobileInventorySystem
 	{
 		if (splitSource.HasValue) {
 			InventoryFrame(SplitPanel, "Tool", Color.White);
-			DrawSplitPreview(layout.SplitInput, splitStack - splitAmount);
+			DrawSplitPreview(SplitInput, splitStack - SplitOutputAmount);
 			if (dragging && dragAmount > 0) {
-				if (!DrawElement(layout.SplitOutput, Color.White * .86f, "Slot")) InventorySurface(layout.SplitOutput, "Slot", Color.White * .86f);
+				if (!DrawElement(SplitOutput, Color.White * .86f, "Slot")) InventorySurface(SplitOutput, "Slot", Color.White * .86f);
 			}
-			else DrawSplitPreview(layout.SplitOutput, splitAmount);
-			if (!DrawElement(layout.SplitTrack, Color.White, "SliderTrack")) InventorySurface(SplitTrack, "SliderTrack", Color.White);
+			else DrawSplitPreview(SplitOutput, SplitOutputAmount);
+			if (!DrawElement(SplitSlider, Color.White, "SliderTrack")) InventorySurface(SplitTrack, "SliderTrack", Color.White);
 			Rectangle thumb = new(0, 0, Math.Max(1, SplitTrack.Height * 3 / 2), SplitTrack.Height * 2);
 			thumb.X = SplitTrack.X + (int)(SplitTrack.Width * splitAmount / (float)splitStack) - thumb.Width / 2;
 			thumb.Y = SplitTrack.Center.Y - thumb.Height / 2;
@@ -489,12 +523,8 @@ public partial class MobileInventorySystem
 		UpdateDragDistance(dropPosition);
 		Point dropPoint = dropPosition.ToPoint();
 		var held = dragSource.Value;
-		if (splitSource.HasValue && !dragging && SplitOutput.Contains(dropPoint) && Main.mouseItem.IsAir) {
-			InventoryGestureSlot source = splitSource.Value;
-			Main.mouseItem = ItemLoader.TransferWithLimit(source.Item, splitAmount);
-			splitSource = null;
-			CloseRecipeDetails();
-			Recipe.FindRecipes();
+		if (dragAmount > 0 && splitSource.HasValue && !dragging && SplitOutput.Contains(dropPoint) && Main.mouseItem.IsAir) {
+			PlaceSplitStack(right: true);
 		}
         // A tap inspects immediately. Only a second short tap on the same item picks it up.
         if (!dragging && dragAmount == 0 && !splitSource.HasValue && Main.mouseItem.IsAir) {
@@ -527,6 +557,7 @@ public partial class MobileInventorySystem
 			string owner = MobileExternalUiSystem.DropPanelOwner(dropPosition);
 			foreach (var target in dropAdapters) {
 				if (owner != null && target.Mod != null && target.Mod != owner || !target.Handle(dropPosition)) continue;
+				if (dragAmount > 0 && held.Item.stack != dragStack) SyncSplitChestSlot(held);
 				dragSource = null;
 				if (target.ClearSplit) splitSource = null;
 				dragging = false;
@@ -733,6 +764,7 @@ public partial class MobileInventorySystem
 			Recipe.FindRecipes();
 		}
 		finally {
+			if (dragAmount > 0 && source.Item.stack != dragStack) SyncSplitChestSlot(source);
 			Main.mouseX = oldMouseX; Main.mouseY = oldMouseY;
 			Main.mouseLeft = oldLeft; Main.mouseLeftRelease = oldRelease;
 			Main.cursorOverride = oldOverride;

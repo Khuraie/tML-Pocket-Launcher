@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using log4net;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using MonoMod.Cil;
 using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.ModLoader;
@@ -91,6 +92,17 @@ public sealed class MobileControlsSession : IDisposable
         hooks.Add(new ILHook(typeof(Main).GetMethod("LoadSettings", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance), MobileUiScale.LoadPreference));
         Hook(typeof(ModContent), "Load", (LoadHook)AfterLoad, typeof(CancellationToken));
         Hook(typeof(ModLoader), "Unload", (UnloadHook)BeforeUnload);
+        var updateUI = typeof(SystemLoader).GetMethod(nameof(SystemLoader.UpdateUI), [typeof(GameTime)]);
+        hooks.Add(new ILHook(updateUI, il => {
+            var cursor = new MonoMod.Cil.ILCursor(il);
+            if (!cursor.TryGotoNext(i => i.Operand is Mono.Cecil.MethodReference m && m.Name == nameof(ModSystem.UpdateUI)
+                && m.DeclaringType.FullName == typeof(ModSystem).FullName)) {
+                Logger.Warn("Could not bind the per-system UI input scope");
+                return;
+            }
+            cursor.Remove();
+            cursor.EmitDelegate<Action<ModSystem, GameTime>>(MobileExternalUiSystem.UpdateModSystem);
+        }));
         Hook(typeof(SystemLoader), "UpdateUI", (Action<Action<GameTime>, GameTime>)UpdateModUI, typeof(GameTime));
         Hook(typeof(SystemLoader), "PostUpdateInput", (Action<Action>)PostInput);
         Hook(typeof(SystemLoader), "ModifyInterfaceLayers",
@@ -165,7 +177,8 @@ public sealed class MobileControlsSession : IDisposable
             Get<MobileJoystickSystem>().PostUpdateInput();
             Get<MobileAssignedKeybinds>().PostUpdateInput();
         }
-        next();
+        if (ready) MobileMouseButtons.PollModInput(next);
+        else next();
         if (ready) {
             foreach (var system in loaded)
                 if (system is not (MobileJoystickSystem or MobileAssignedKeybinds or MobileNpcDialogSystem or MobileExternalUiSystem)) system.PostUpdateInput();

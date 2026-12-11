@@ -10,20 +10,26 @@ internal static partial class MobileJoystickInput
 	private static int grappleContactThisFrame = int.MinValue;
 	private static Vector2? pendingGrappleDirection;
 	private static bool pendingTapAim;
+	private static Vector2 lastStickAimDirection;
 	private static Vector2 TapGrappleAim(Player player)
 	{
-		if (AimStickHeld) {
-			Vector2 aim = StickAimPosition - MobileWorldInteraction.ToScreen(player.Center);
+		Vector2? cursor = MobilePrecisionMagnifier.DrawnLockCursor ?? (HasTouchAimPosition ? TouchCrosshairPosition : DrawnCursor);
+		if (cursor == null && MobileTrackpad.Enabled) cursor = MobileTrackpad.ScreenPosition;
+		if (cursor.HasValue) {
+			Vector2 aim = cursor.Value - MobileWorldInteraction.ToScreen(player.Center);
 			if (aim.LengthSquared() >= 1f) return Vector2.Normalize(aim);
 		}
+		// Smart aim hides its marker on release. A subsequent tap can still use its last direction.
+		if (lastStickAimDirection != Vector2.Zero) return lastStickAimDirection;
 		if (JoystickVector != Vector2.Zero) return Vector2.Normalize(JoystickVector);
 		Vector2 velocity = new(player.velocity.X, player.velocity.Y * player.gravDir);
 		if (velocity.LengthSquared() > .01f) return Vector2.Normalize(velocity);
 		return player.direction < 0 ? -Vector2.UnitX : Vector2.UnitX;
 	}
 	internal static MobileGrappleControl ActiveGrapple => Grapple;
-	internal static Vector2 GrappleCursor(Player player, Vector2 direction) =>
-		ClampCursor(MobileWorldInteraction.ToScreen(player.Center) + direction * CharacterAimRadius);
+	internal static bool GrappleOwnsCursor => Grapple.Dragging && !AimStickHeld;
+	internal static Vector2 GrappleCursor => ClampCursor(MobileWorldInteraction.ToScreen(Main.LocalPlayer.Center)
+		+ Grapple.KnobOffset * (2f * Grapple.Button.Radius));
 	private static bool IsGrappleContact(int id) => (Grapple.Active && Grapple.ContactId == id) || grappleContactThisFrame == id;
 
 	private static void UpdateGrappleControl()
@@ -81,10 +87,6 @@ internal static partial class MobileJoystickInput
 		// The aim stick has now processed the release frame's input as well.
 		Vector2 direction = pendingGrappleDirection.Value;
 		if (pendingTapAim) direction = TapGrappleAim(player);
-		else {
-			Vector2 delta = GrappleCursor(player, direction) - MobileWorldInteraction.ToScreen(player.Center);
-			if (delta.LengthSquared() >= 1f) direction = Vector2.Normalize(delta);
-		}
 		pendingGrappleDirection = null;
 		int oldX = Main.mouseX, oldY = Main.mouseY;
 		try {

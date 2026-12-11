@@ -64,7 +64,7 @@ foreach(target IN ITEMS terraria_converter libvgmstream vorbisfile vorbis ogg)
 endforeach()
 set_target_properties(terraria_converter PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
 target_include_directories(terraria_converter PRIVATE "${mobile_vgmstream_SOURCE_DIR}/src" "${mobile_lz4_SOURCE_DIR}/lib")
-target_link_libraries(terraria_converter PRIVATE libvgmstream vorbisfile vorbis ogg m z)
+target_link_libraries(terraria_converter PRIVATE libvgmstream vorbisfile vorbis ogg m z $<$<BOOL:${ANDROID}>:dl>)
 target_link_options(terraria_converter PRIVATE
     "-Wl,--exclude-libs,ALL"
     "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections>"

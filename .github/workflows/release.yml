@@ -1,0 +1,286 @@
+name: Build & Sign Release APKs
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (leave empty to use v<versionName> from build.gradle.kts)"
+        required: false
+        default: ""
+        type: string
+      create_release:
+        description: "Create or update a Draft GitHub Release with the signed APKs"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard-arm64-v8a
+            gradle_args: ""
+            abi_glob: "*arm64-v8a*.apk"
+          - variant: antutu-arm64-v8a
+            gradle_args: "-PantutuCompat"
+            abi_glob: "*arm64-v8a*.apk"
+          - variant: armeabi-v7a
+            gradle_args: "-Parm32"
+            abi_glob: "*armeabi-v7a*.apk"
+
+    steps:
+      - name: Checkout repository and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            VER="$(grep -E '^\s*versionName\s*=' android/app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: android/gradle/libs.versions.toml
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure and verify release signing
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_KEYSTORE_BASE64}" || -z "${RELEASE_KEYSTORE_PASSWORD}" ]]; then
+            echo "::error::Missing RELEASE_KEYSTORE_BASE64 or RELEASE_KEYSTORE_PASSWORD repository secrets."
+            echo "Add both secrets under Settings -> Secrets and variables -> Actions before running a release build."
+            exit 1
+          fi
+
+          KEY_DIR="${HOME}/.android/tml-pocket-release"
+          mkdir -p "${KEY_DIR}"
+          chmod 700 "${KEY_DIR}"
+
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 -d > "${KEY_DIR}/release.p12"
+          chmod 600 "${KEY_DIR}/release.p12"
+
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          pw = os.environ["RELEASE_KEYSTORE_PASSWORD"]
+          escaped = pw.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+          props = Path.home() / ".android/tml-pocket-release/signing.properties"
+          props.write_text(f"storePassword={escaped}\n", encoding="utf-8")
+          props.chmod(0o600)
+          PY
+
+          keytool -list \
+            -keystore "${KEY_DIR}/release.p12" \
+            -storetype PKCS12 \
+            -storepass:env RELEASE_KEYSTORE_PASSWORD \
+            -alias tml-pocket > /dev/null
+          echo "Verified PKCS12 release keystore and 'tml-pocket' alias."
+
+      - name: Set up Android SDK, NDK, and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+
+          AVAIL="$("${SDKMANAGER}" --channel=3 --list 2>/dev/null || true)"
+          pick_pkg() {
+            echo "${AVAIL}" | awk '{print $1}' | grep -E "$1" | sort -V | tail -n 1 || true
+          }
+
+          PLATFORM_PKG="$(pick_pkg '^platforms;android-37(\.0)?$')"
+          BUILD_TOOLS_PKG="$(pick_pkg '^build-tools;37\.')"
+          CMAKE_PKG="$(pick_pkg '^cmake;(3\.28\.3|3\.31\.6|3\.22\.1)$')"
+          NDK_PKG="$(pick_pkg '^ndk;30\.0\.14904198$')"
+
+          PKGS=()
+          for pkg in "${PLATFORM_PKG}" "${BUILD_TOOLS_PKG}" "${CMAKE_PKG}" "${NDK_PKG}"; do
+            if [[ -n "${pkg}" ]]; then
+              PKGS+=("${pkg}")
+            fi
+          done
+          echo "Installing SDK packages: ${PKGS[*]}"
+          if [[ ${#PKGS[@]} -eq 0 ]]; then
+            echo "No matching packages found." >&2
+            exit 1
+          fi
+          (yes || true) | "${SDKMANAGER}" --channel=3 "${PKGS[@]}"
+          (yes || true) | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+
+      - name: Cache tModLoader compile references
+        id: cache-tml
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tml-ref
+          key: tml-ref-v2026.10.3.1
+
+      - name: Download tModLoader compile references
+        if: steps.cache-tml.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/tml-ref"
+          curl -fSL "https://github.com/tModLoader/tModLoader/releases/download/v2026.10.3.1/tModLoader.zip" \
+            -o "${RUNNER_TEMP}/tModLoader.zip"
+          unzip -q "${RUNNER_TEMP}/tModLoader.zip" -d "${RUNNER_TEMP}/tml-ref"
+          rm -f "${RUNNER_TEMP}/tModLoader.zip"
+
+      - name: Build ${{ matrix.variant }} release APK
+        env:
+          TML_REFERENCE_ROOT: ${{ runner.temp }}/tml-ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          cd android
+          ./gradlew :app:assembleRelease ${{ matrix.gradle_args }} --no-daemon --stacktrace
+
+      - name: Verify signature and stage APK
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          APK_SRC="$(find android/app/build/outputs/apk/release -type f -name '${{ matrix.abi_glob }}' | head -n 1)"
+          if [[ -z "${APK_SRC}" || ! -f "${APK_SRC}" ]]; then
+            echo "No release APK matching '${{ matrix.abi_glob }}' found:" >&2
+            find android/app/build/outputs/apk -type f || true
+            exit 1
+          fi
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          "${APKSIGNER}" verify --verbose --print-certs "${APK_SRC}"
+
+          mkdir -p build/release-apks
+          APK_NAME="tML.Pocket.Launcher-${TAG}-${{ matrix.variant }}.apk"
+          cp "${APK_SRC}" "build/release-apks/${APK_NAME}"
+          SHA256="$(sha256sum "build/release-apks/${APK_NAME}" | awk '{print $1}')"
+          SIZE="$(stat -c%s "build/release-apks/${APK_NAME}")"
+          echo "apk_path=build/release-apks/${APK_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "apk_name=${APK_NAME}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "### ${{ matrix.variant }}"
+            echo "- **File:** \`${APK_NAME}\`"
+            echo "- **Size:** ${SIZE} bytes"
+            echo "- **SHA-256:** \`${SHA256}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.variant }}
+          path: ${{ steps.package.outputs.apk_path }}
+          retention-days: 14
+
+      - name: Clean up signing credentials
+        if: always()
+        shell: bash
+        run: rm -rf "${HOME}/.android/tml-pocket-release"
+
+  publish:
+    name: Create Draft Release
+    needs: build
+    if: github.event_name == 'push' || inputs.create_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            VER="$(grep -E '^\s*versionName\s*=' android/app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download signed APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apk-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum *.apk | tee SHA256SUMS.txt
+
+      - name: Create or update Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/*.apk release-assets/SHA256SUMS.txt --clobber
+          else
+            gh release create "${TAG}" \
+              release-assets/*.apk \
+              release-assets/SHA256SUMS.txt \
+              --draft \
+              --target "${GITHUB_SHA}" \
+              --title "tML Pocket Launcher ${TAG}" \
+              --generate-notes
+          fi

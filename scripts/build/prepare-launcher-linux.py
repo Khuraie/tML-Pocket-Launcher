@@ -140,7 +140,7 @@ def prepare_game_references() -> None:
     print(f"Prepared local compile-only references from {tml_root} (not packaged in the APK).")
 
 
-def prepare_launcher_assets() -> None:
+def prepare_launcher_assets(arm32: bool = False) -> None:
     home = Path.home()
     dotnet = find_executable("dotnet", [home / ".dotnet", Path("/usr/share/dotnet")])
     env = os.environ.copy()
@@ -203,45 +203,46 @@ def prepare_launcher_assets() -> None:
 
     shutil.copytree(publish_root, asset_root)
 
-    compat11 = asset_root / "MonoMod.Android11"
-    compat11.mkdir(parents=True, exist_ok=True)
+    compat_dir = asset_root / ("MonoMod.Android" if arm32 else "MonoMod.Android11")
+    compat_dir.mkdir(parents=True, exist_ok=True)
     monomod_arm32_dir = REPO_ROOT / "external/monomod-arm32"
     for dll in monomod_arm32_dir.glob("*.dll"):
-        shutil.copy2(dll, compat11 / dll.name)
-    shutil.copy2(monomod_arm32_dir / "LICENSE", compat11 / "LICENSE")
+        shutil.copy2(dll, compat_dir / dll.name)
+    shutil.copy2(monomod_arm32_dir / "LICENSE", compat_dir / "LICENSE")
 
-    run(
-        [
-            dotnet,
-            "run",
-            "--project",
-            str(patcher_project),
-            "-c",
-            "Release",
-            "--",
-            "--dotnet11",
-            str(monomod_arm32_dir / "MonoMod.Core.dll"),
-            str(compat11 / "MonoMod.Core.dll"),
-        ],
-        cwd=REPO_ROOT,
-        env=env,
-    )
+    if not arm32:
+        run(
+            [
+                dotnet,
+                "run",
+                "--project",
+                str(patcher_project),
+                "-c",
+                "Release",
+                "--",
+                "--dotnet11",
+                str(monomod_arm32_dir / "MonoMod.Core.dll"),
+                str(compat_dir / "MonoMod.Core.dll"),
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+        )
 
-    run(
-        [
-            dotnet,
-            "run",
-            "--project",
-            str(patcher_project),
-            "-c",
-            "Release",
-            "--",
-            str(REPO_ROOT / "external/monomod/MonoMod.Core.dll"),
-            str(asset_root / "MonoMod.Android/MonoMod.Core.dll"),
-        ],
-        cwd=REPO_ROOT,
-        env=env,
-    )
+        run(
+            [
+                dotnet,
+                "run",
+                "--project",
+                str(patcher_project),
+                "-c",
+                "Release",
+                "--",
+                str(REPO_ROOT / "external/monomod/MonoMod.Core.dll"),
+                str(asset_root / "MonoMod.Android/MonoMod.Core.dll"),
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+        )
 
     run(
         [
@@ -320,11 +321,13 @@ def prepare_launcher_assets() -> None:
         if required not in hashes:
             raise RuntimeError(f"Launcher publish is missing {required}")
 
+    runtime_version = "11.0.0" if arm32 else "10.0.4"
+    supported_runtimes = ["11.0.0"] if arm32 else ["10.0.4", "11.0.0"]
     manifest = {
         "formatVersion": 3,
         "assembly": "MobileLauncher.Host.dll",
-        "runtime": "10.0.4",
-        "supportedRuntimes": ["10.0.4", "11.0.0"],
+        "runtime": runtime_version,
+        "supportedRuntimes": supported_runtimes,
         "files": hashes,
     }
     (asset_root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -332,16 +335,20 @@ def prepare_launcher_assets() -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print("Usage: prepare-launcher-linux.py <verify-sources|prepare-ui|prepare-launcher>", file=sys.stderr)
+    if len(sys.argv) < 2 or len(sys.argv) > 3:
+        print("Usage: prepare-launcher-linux.py <verify-sources|prepare-ui|prepare-launcher> [--arm32]", file=sys.stderr)
         return 2
     action = sys.argv[1]
+    arm32 = len(sys.argv) == 3 and sys.argv[2] == "--arm32"
+    if len(sys.argv) == 3 and not arm32:
+        print(f"Unknown option: {sys.argv[2]}", file=sys.stderr)
+        return 2
     if action == "verify-sources":
         verify_external_sources()
     elif action == "prepare-ui":
         prepare_launcher_ui()
     elif action == "prepare-launcher":
-        prepare_launcher_assets()
+        prepare_launcher_assets(arm32=arm32)
     else:
         print(f"Unknown action: {action}", file=sys.stderr)
         return 2

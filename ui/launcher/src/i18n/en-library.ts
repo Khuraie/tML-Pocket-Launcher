@@ -181,8 +181,8 @@ const english: Record<string, string> = {
     'Applies the verified mobile optimization preset on launch (low-latency GC, draw/batch fast paths, big.LITTLE parallel tuning, asset cache, off-screen particle culling, and thermal budgets). Individual flags can be tuned in userdata/PerfConfig.json.',
   帧率显示: 'FPS display',
   '轻量联机（实验性）': 'Lightweight hosting (experimental)',
-  '在游戏进程内开服，可大幅降低内存（RAM）占用，但可能导致房主游戏卡死等问题。关闭时使用原版独立服务器。':
-    'Hosting in the game process can substantially reduce RAM use, but the host’s game may freeze or encounter other issues. Turn this off to use the original dedicated server.',
+  '开启后默认使用轻量联机，关闭后默认使用 PC 版独立服务器。可在游戏内的开服配置之后为本次房间选择方式。轻量模式节省内存，部分模组可能卡死。':
+    'Sets lightweight hosting as the default. Turn it off to default to the dedicated server. You can choose either mode after configuring a room. Lightweight hosting saves memory, but some mods may freeze.',
 
   // Installed mods and dependencies
   操作未完成: 'Operation failed',
