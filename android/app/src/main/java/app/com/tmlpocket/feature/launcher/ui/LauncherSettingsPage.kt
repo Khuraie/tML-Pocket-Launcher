@@ -1124,7 +1124,6 @@ private fun StorageSettings(ui: LauncherUi) {
     }
     if(sheet.isNotEmpty()) SettingsSheet(ui,sheet,if(sheet=="存档备份") "备份或恢复当前实例中的角色和世界。" else "查看游戏资源、存档和模组的位置。",{ sheet="" }, scroll=sheet!="存档备份") {
         if(sheet=="存档备份") {
-            SettingToggle(ui,"autoBackup","启动前自动备份")
             LibraryPage("backups",ui)
         } else StorageDetails(ui,sheet=="缓存管理")
     }

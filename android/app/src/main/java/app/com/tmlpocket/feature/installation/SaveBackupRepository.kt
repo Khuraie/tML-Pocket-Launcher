@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.READ
@@ -64,25 +65,34 @@ internal class SaveBackupRepository(private val userData: File, private val back
         val input = requested.parent?.toFile()?.canonicalFile?.toPath()?.resolve(requested.fileName) ?: requested
         val before = regular(input)
         checkBackup(before.size() in 22..MAX_BYTES) { "备份文件超过 16 GiB 或不完整。" }
-        val id = UUID.randomUUID().toString()
-        val staged = backups.resolve(".backup-$id.tmp")
-        val published = backups.resolve("$id.zip")
-        try {
-            FileChannel.open(staged, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { output ->
-                val copied = Files.newInputStream(input, READ, NOFOLLOW_LINKS).use {
-                    copy(it, Channels.newOutputStream(output), MAX_BYTES, cancelled, CRC32())
-                }
+        Files.newInputStream(input, READ, NOFOLLOW_LINKS).use { stream ->
+            importLocked(backups, stream, cancelled, slotArchive = false) { copied ->
                 val after = regular(input)
                 checkBackup(copied == before.size() && copied == after.size() &&
                     before.lastModifiedTime() == after.lastModifiedTime() && before.fileKey() == after.fileKey()) {
                     "导入时备份文件发生变化，请重试。"
                 }
+            }
+        }
+    }
+
+    private fun importLocked(
+        backups: Path, input: InputStream, cancelled: () -> Boolean, slotArchive: Boolean,
+        verifySource: (Long) -> Unit = {}
+    ): JSONObject {
+        val id = UUID.randomUUID().toString()
+        val staged = backups.resolve(".backup-$id.tmp")
+        val published = backups.resolve(if (slotArchive) "slot-$id.zip" else "$id.zip")
+        try {
+            FileChannel.open(staged, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { output ->
+                val size = copy(input, Channels.newOutputStream(output), MAX_BYTES, cancelled, CRC32())
+                verifySource(size)
                 output.force(true)
             }
             processArchive(staged, null, cancelled)
             checkCancelled(cancelled)
             move(staged, published)
-            metadata(published)
+            return metadata(published, id)
         } finally {
             Files.deleteIfExists(staged)
         }
@@ -110,8 +120,13 @@ internal class SaveBackupRepository(private val userData: File, private val back
     fun restore(id: String, cancelled: () -> Boolean = { false }): JSONObject = locked { data, backups ->
         recoverLocked(data, backups)
         checkBackup(ID.matches(id)) { "存档备份编号无效。" }
+        restoreLocked(data, backups.resolve("$id.zip"), id, backups, cancelled)
+    }
+
+    private fun restoreLocked(
+        data: Path, archive: Path, id: String, safetyRoot: Path?, cancelled: () -> Boolean
+    ): JSONObject {
         checkCancelled(cancelled)
-        val archive = backups.resolve("$id.zip")
         regular(archive)
         val transaction = data.resolve(TRANSACTION)
         Files.createDirectory(transaction)
@@ -122,7 +137,9 @@ internal class SaveBackupRepository(private val userData: File, private val back
             TREES.forEach { Files.createDirectory(incoming.resolve(it)) }
             processArchive(archive, incoming, cancelled)
             syncTreeDirectories(incoming)
-            val safetyBackup = if (savesExist(data, cancelled)) createLocked(data, backups, cancelled) else null
+            val safetyBackup = if (savesExist(data, cancelled) && safetyRoot != null) {
+                createLocked(data, safetyRoot, cancelled)
+            } else null
             val journal = JSONObject().put("version", 1)
             TREES.forEach { name ->
                 val live = data.resolve(name)
@@ -142,7 +159,7 @@ internal class SaveBackupRepository(private val userData: File, private val back
             // after this point cannot undo a successful restore.
             writeMarker(transaction, "committed", "1")
             cleanupTransaction(transaction)
-            JSONObject().put("id", id).put("restored", true).put("backup", safetyBackup ?: JSONObject.NULL)
+            return JSONObject().put("id", id).put("restored", true).put("backup", safetyBackup ?: JSONObject.NULL)
         } catch (failure: Throwable) {
             try {
                 recoverTransaction(data)
@@ -155,6 +172,61 @@ internal class SaveBackupRepository(private val userData: File, private val back
 
     fun recover() {
         locked { data, backups -> recoverLocked(data, backups) }
+    }
+
+    fun <T> withSlots(action: SlotStorage.() -> T): T = locked { data, backups ->
+        recoverLocked(data, backups)
+        SlotStorage(data, backups).action()
+    }
+
+    /** Used only inside withSlots, while the instance's cross-process lock is held. */
+    inner class SlotStorage(private val data: Path, private val backups: Path) {
+        private val index = backups.resolve("slots.json")
+        private val temporary = backups.resolve("slots.json.tmp")
+
+        fun readIndex(): JSONObject? = if (exists(index)) JSONObject(readMarker(index)) else null
+
+        fun create(): JSONObject = createLocked(data, backups, { false }, slotArchive = true)
+
+        fun importStream(input: InputStream): JSONObject = importLocked(backups, input, { false }, slotArchive = true)
+
+        fun hasSaves(): Boolean = savesExist(data)
+
+        fun restore(id: String) {
+            checkBackup(ID.matches(id)) { "存档槽编号无效。" }
+            restoreLocked(data, backups.resolve("slot-$id.zip"), id, null) { false }
+        }
+
+        // The atomic index switch commits slot contents and the rotation cursor together.
+        // ZIPs are immutable. Either side of an interrupted switch can safely be collected.
+        fun commit(indexState: JSONObject) {
+            writeSynced(temporary, indexState.toString())
+            Files.move(temporary, index, ATOMIC_MOVE, REPLACE_EXISTING)
+        }
+
+        fun collect(referenced: Set<String>) {
+            val retained = referenced.mapTo(HashSet()) { id ->
+                checkBackup(ID.matches(id)) { "存档槽索引已损坏。" }
+                val filename = "slot-$id.zip"
+                regular(backups.resolve(filename))
+                filename
+            }
+            // Make the observed index durable before retiring any previous generation.
+            syncDirectory(backups)
+            if (exists(temporary)) {
+                regular(temporary)
+                Files.delete(temporary)
+            }
+            Files.newDirectoryStream(backups, "slot-*.zip").use { files ->
+                for (file in files) {
+                    val name = file.fileName.toString()
+                    if (name !in retained && ID.matches(name.removePrefix("slot-").removeSuffix(".zip"))) {
+                        regular(file)
+                        Files.delete(file)
+                    }
+                }
+            }
+        }
     }
 
     private fun <T> locked(action: (Path, Path) -> T): T {
@@ -263,12 +335,14 @@ internal class SaveBackupRepository(private val userData: File, private val back
         syncDirectory(transaction.parent)
     }
 
-    private fun createLocked(data: Path, backups: Path, cancelled: () -> Boolean): JSONObject {
+    private fun createLocked(data: Path, backups: Path, cancelled: () -> Boolean, slotArchive: Boolean = false): JSONObject {
         checkCancelled(cancelled)
-        checkBackup(archives(backups).size < MAX_BACKUPS) { "存档备份数量已达上限，请先将部分备份移到其他目录。" }
+        if (!slotArchive) {
+            checkBackup(archives(backups).size < MAX_BACKUPS) { "存档备份数量已达上限，请先将部分备份移到其他目录。" }
+        }
         val id = UUID.randomUUID().toString()
         val staged = backups.resolve(".backup-$id.tmp")
-        val published = backups.resolve("$id.zip")
+        val published = backups.resolve(if (slotArchive) "slot-$id.zip" else "$id.zip")
         var files = 0
         var bytes = 0L
         val names = Names()
@@ -312,7 +386,7 @@ internal class SaveBackupRepository(private val userData: File, private val back
             inspectDirectory(staged, cancelled)
             checkCancelled(cancelled)
             move(staged, published)
-            return metadata(published)
+            return metadata(published, id)
         } finally {
             Files.deleteIfExists(staged)
         }
@@ -412,21 +486,24 @@ internal class SaveBackupRepository(private val userData: File, private val back
         return result
     }
 
-    private fun metadata(path: Path): JSONObject {
+    private fun metadata(path: Path, id: String = path.fileName.toString().removeSuffix(".zip")): JSONObject {
         val attributes = regular(path)
-        val id = path.fileName.toString().removeSuffix(".zip")
         return JSONObject().put("id", id).put("name", "存档备份 $id")
             .put("created", attributes.lastModifiedTime().toMillis()).put("size", attributes.size())
     }
 
     private fun writeMarker(transaction: Path, name: String, content: String) {
         val temporary = transaction.resolve("$name.tmp")
+        writeSynced(temporary, content)
+        move(temporary, transaction.resolve(name))
+    }
+
+    private fun writeSynced(temporary: Path, content: String) {
         FileChannel.open(temporary, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { channel ->
             val buffer = java.nio.ByteBuffer.wrap(content.toByteArray(Charsets.UTF_8))
             while (buffer.hasRemaining()) channel.write(buffer)
             channel.force(true)
         }
-        move(temporary, transaction.resolve(name))
     }
 
     private fun readMarker(path: Path): String {
@@ -539,8 +616,6 @@ internal class SaveBackupRepository(private val userData: File, private val back
         }
     }
 
-    private class SaveBackupException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
-
     /** Also rejects case/Unicode aliases and file-vs-directory collisions on portable storage. */
     private class Names {
         private val explicit = HashSet<String>()
@@ -602,10 +677,11 @@ internal class SaveBackupRepository(private val userData: File, private val back
         val STAGING = Regex("\\.backup-${ID.pattern}\\.tmp")
         val RESERVED_NAMES = setOf("CON", "PRN", "AUX", "NUL") + (1..9).flatMap { listOf("COM$it", "LPT$it") }
 
-        fun checkBackup(condition: Boolean, message: () -> String) {
-            if (!condition) throw SaveBackupException(message())
-        }
-
-
     }
+}
+
+private class SaveBackupException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
+internal fun checkBackup(condition: Boolean, message: () -> String) {
+    if (!condition) throw SaveBackupException(message())
 }

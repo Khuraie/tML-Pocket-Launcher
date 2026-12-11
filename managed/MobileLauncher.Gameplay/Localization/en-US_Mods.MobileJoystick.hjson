@@ -953,6 +953,7 @@ UI: {
 	KeyboardPanel: Keyboard panel
 	MousePanel: Mouse panel
 	MousePanelSize: Mouse size
+	MousePanelSensitivity: Mouse sensitivity
 	KeyboardPanelSize: Keyboard size
 	KeyboardPanelOpacity: Keyboard opacity
 	MousePanelOpacity: Mouse opacity

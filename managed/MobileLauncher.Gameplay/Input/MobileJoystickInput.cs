@@ -955,7 +955,15 @@ internal static partial class MobileJoystickInput
 	// The native and styled pads draw the knob with different maximum travel.
 	private static float AimKnobTravel => AimStick.Appearance is { GameSurface: false } && string.IsNullOrEmpty(AimStick.CustomTexture) ? .75f : .46f;
 
-	private static float WeaponFireRadius(Player player) => player.height * 1.5f;
+	private static float WeaponFireRadius(Player player) => player.height * 1.8f;
+
+	private static bool ReachesWeaponFireRadius(Player player, Vector2 screenOffset, Vector2 zoom)
+	{
+		// Convert the cursor offset to world units before comparing it with the player's height.
+		Vector2 worldOffset = screenOffset / zoom;
+		float radius = WeaponFireRadius(player);
+		return worldOffset.LengthSquared() >= radius * radius;
+	}
 
 	private static Vector2 RightCrosshairDisplacement(Vector2 axis) => axis * (PlayerInput.RealScreenHeight
 		* .16f * PrecisionReachScale * MobileJoystickConfig.Instance.CrosshairSensitivity);
@@ -1088,9 +1096,9 @@ internal static partial class MobileJoystickInput
 			if (contact.Id == attackFingerId && !AimOnlyMode) {
 				Player player = Main.LocalPlayer;
 				if (HeldCategory == AimCategory.Weapon) {
-					float radius = WeaponFireRadius(player);
 					Vector2 cursor = MobilePrecisionMagnifier.DrawnLockCursor ?? touchAimPosition;
-					AttackHeld = Vector2.DistanceSquared(MobileWorldInteraction.ToWorld(cursor), player.Center) >= radius * radius;
+					Vector2 center = MobileWorldInteraction.ToScreen(player.Center);
+					AttackHeld = ReachesWeaponFireRadius(player, cursor - center, Main.GameViewMatrix.Zoom);
 				} else {
 					float deadZone = NonWeaponUseDeadZone(player.HeldItem);
 					AttackHeld = axis.LengthSquared() >= deadZone * deadZone;

@@ -70,6 +70,9 @@ object AndroidBridge {
         return app.com.tmlpocket.core.runtime.DedicatedServerService.launch(activity, arguments)
     }
 
+    @JvmStatic fun onGameBackupEvent(event: Int): Int =
+        app.com.tmlpocket.feature.game.GameBackupRuntime.onGameEvent(event)
+
     @JvmStatic fun pickInventoryPng(buffer: ByteArray): Int =
         (currentActivity() as? GameHostActivity)?.pickInventoryPng(buffer) ?: -1
 

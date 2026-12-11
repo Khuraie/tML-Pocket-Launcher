@@ -384,8 +384,6 @@ public partial class MobileInventorySystem
 		float header = 0f;
 		Rectangle panel = recipeDetailsBounds = DetailsBounds(cachedDetailDesiredWidth, cachedDetailContentHeight + padding * 2 + header, containerGrid);
 		drawnDetailBounds = panel;
-		recipeDetailsMaxScroll = Math.Max(0, cachedDetailContentHeight - panel.Height + padding * 2 + header);
-		recipeDetailsScroll = Math.Clamp(recipeDetailsScroll, 0, recipeDetailsMaxScroll);
 		InventoryFrame(panel, "Slot", new Color(90, 90, 140, 235) * opacity);
 
 		Rectangle oldClip = Main.instance.GraphicsDevice.ScissorRectangle;
@@ -404,8 +402,17 @@ public partial class MobileInventorySystem
 			// The hook still receives the logical panel origin and controls default drawing.
 			int hookX = originX, hookY = originY;
 			bool draw;
-			using (new MobileItemDrawing(Main.spriteBatch))
+			legendHeight = 0;
+			var previousView = MobileOverhaulLegendTooltip.View;
+			try {
+				MobileOverhaulLegendTooltip.View = this;
+				using var itemDrawing = new MobileItemDrawing(Main.spriteBatch);
 				draw = ItemLoader.PreDrawTooltip(item, recipeDetailLines.AsReadOnly(), ref hookX, ref hookY);
+			} finally { MobileOverhaulLegendTooltip.View = previousView; }
+			if (legendHeight == 0) {
+				recipeDetailsMaxScroll = Math.Max(0, cachedDetailContentHeight - panel.Height + padding * 2 + header);
+				recipeDetailsScroll = Math.Clamp(recipeDetailsScroll, 0, recipeDetailsMaxScroll);
+			}
 			float y = originY * scale + header + padding - recipeDetailsScroll;
 			recipeDetailDrawables.Clear();
 			for (int i = 0; i < recipeDetailLines.Count; i++) {
@@ -454,6 +461,7 @@ public partial class MobileInventorySystem
 			using (new MobileItemDrawing(Main.spriteBatch))
 				ItemLoader.PostDrawTooltip(item, recipeDetailDrawables.AsReadOnly());
 			if (recipeDetailMaterials.Count > 0) {
+				if (legendHeight > 0) y = panel.Top + legendHeight - recipeDetailsScroll;
 				Main.spriteBatch.End();
 				Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
 					DepthStencilState.None, recipeDetailsClip);

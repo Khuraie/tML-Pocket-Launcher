@@ -1,0 +1,36 @@
+<resources>
+    <string name="game_tools_backups">Manage save backups</string>
+    <string name="game_backup_back">Back</string>
+    <string name="game_backup_auto">Automatic backups</string>
+    <string name="game_backup_auto_hint">Entering a world and saving on exit each make a backup, alternating between two slots.</string>
+    <string name="game_backup_import">Import backup</string>
+    <string name="game_backup_import_choose">Choose a manual slot, then select a backup file to import.</string>
+    <string name="game_backup_import_here">Import here</string>
+    <string name="game_backup_confirm_import">Replace the backup in %1$s with the imported file?</string>
+    <string name="game_backup_imported">Backup imported.</string>
+    <string name="game_backup_auto_group">Automatic backup slots</string>
+    <string name="game_backup_manual_group">Manual backup slots</string>
+    <string name="game_backup_auto_slot">Auto slot %1$d</string>
+    <string name="game_backup_manual_slot">Manual slot %1$d</string>
+    <string name="game_backup_empty">Empty slot</string>
+    <string name="game_backup_enter">Entered world</string>
+    <string name="game_backup_exit">Saved and exited</string>
+    <string name="game_backup_manual">Manual backup</string>
+    <string name="game_backup_create">Back up here</string>
+    <string name="game_backup_overwrite">Overwrite</string>
+    <string name="game_backup_restore">Restore saves</string>
+    <string name="game_backup_delete">Delete</string>
+    <string name="game_backup_confirm_overwrite">Replace the backup in %1$s with the current instance’s character and world saves?</string>
+    <string name="game_backup_confirm_restore">Restore %1$s? If you are in a world, the game must save and exit first. The backup will replace this instance’s character and world saves on disk. Re-enter the world to continue.</string>
+    <string name="game_backup_confirm_delete">Permanently delete the backup in %1$s?</string>
+    <string name="game_backup_scope">Restoring replaces this instance’s character and world saves.</string>
+    <string name="game_backup_unavailable">Game saves are currently unavailable for backup. Refresh to check again.</string>
+    <string name="game_backup_refresh">Refresh</string>
+    <string name="game_backup_loading">Loading backup slots…</string>
+    <string name="game_backup_working">Applying change…</string>
+    <string name="game_backup_error">Could not complete the request. Refresh to check the current slots.</string>
+    <string name="game_backup_saved">Backup created.</string>
+    <string name="game_backup_restored">Saves restored. Re-enter the world to continue.</string>
+    <string name="game_backup_deleted">Backup deleted.</string>
+    <string name="game_backup_updated">Automatic backup setting updated.</string>
+</resources>

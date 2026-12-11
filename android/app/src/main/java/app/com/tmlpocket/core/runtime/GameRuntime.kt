@@ -54,6 +54,7 @@ object GameRuntime {
             }
             true
         }
+        app.com.tmlpocket.feature.game.GameBackupRuntime.attach(File(prepared.userDataDirectory))
         loadAndroidCryptoProvider(prepared.runtimeRoot, runtime)
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),

@@ -147,7 +147,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     @Volatile private var failed = false
     @Volatile private var userRequestedExit = false
     private var bridgeAttached = false
-    private var pngSelection: CompletableFuture<Uri?>? = null
+    private var documentSelection: CompletableFuture<Uri?>? = null
     private var activityResumed = false
     internal val gameToolsPreferences by lazy { getSharedPreferences("game-tools", Context.MODE_PRIVATE) }
 
@@ -765,8 +765,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onDestroy() {
         if (bridgeAttached) getSystemService(InputManager::class.java).unregisterInputDeviceListener(this)
-        pngSelection?.complete(null)
-        pngSelection = null
+        documentSelection?.complete(null)
+        documentSelection = null
         if (!failed) crashSession?.let { GameCrashReports.normalExit(this, it) }
         removeStartupView()
         toolsOverlay?.closeMenu()
@@ -829,26 +829,35 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
     }
 
-    // Called by a managed worker thread. The UI thread only opens and completes the chooser.
-    internal fun pickInventoryPng(buffer: ByteArray): Int {
+    internal fun selectBackupDocument(): Uri? = selectDocument("*/*", arrayOf(
+        "application/zip", "application/x-zip-compressed", "application/octet-stream"
+    ))
+
+    // The worker owns the stream. The UI thread only opens and completes the chooser.
+    private fun selectDocument(mimeType: String, accepted: Array<String>? = null): Uri? {
         check(Looper.myLooper() != Looper.getMainLooper())
         val selection = CompletableFuture<Uri?>()
         runOnUiThread {
-            if (isFinishing || isDestroyed || pngSelection != null) selection.complete(null)
+            if (isFinishing || isDestroyed || documentSelection != null) selection.complete(null)
             else {
-                pngSelection = selection
+                documentSelection = selection
                 try {
                     startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "image/png"
-                    }, INVENTORY_PNG)
+                        type = mimeType
+                        if (accepted != null) putExtra(Intent.EXTRA_MIME_TYPES, accepted)
+                    }, SELECT_DOCUMENT)
                 } catch (e: RuntimeException) {
-                    pngSelection = null
+                    documentSelection = null
                     selection.completeExceptionally(e)
                 }
             }
         }
-        val uri = selection.get() ?: return 0
+        return selection.get()
+    }
+
+    internal fun pickInventoryPng(buffer: ByteArray): Int {
+        val uri = selectDocument("image/png") ?: return 0
         return contentResolver.openInputStream(uri)?.use { stream ->
             var size = 0
             while (size < buffer.size) {
@@ -862,9 +871,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == INVENTORY_PNG) {
-            pngSelection?.complete(if (resultCode == RESULT_OK) data?.data else null)
-            pngSelection = null
+        if (requestCode == SELECT_DOCUMENT) {
+            documentSelection?.complete(if (resultCode == RESULT_OK) data?.data else null)
+            documentSelection = null
             return
         }
         if (requestCode != CONTROL_PROPERTIES) return
@@ -938,7 +947,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     companion object {
         private const val CONTROL_PROPERTIES = 16042
-        private const val INVENTORY_PNG = 16043
+        private const val SELECT_DOCUMENT = 16043
         internal const val EDITOR_REJOIN = "app.com.tmlpocket.REJOIN_LAYOUT_EDITOR"
         const val RESULT_FIRST_FRAME = 1
         private const val TAG = "tMLPocketCoreClr"

@@ -21,6 +21,7 @@ import app.com.tmlpocket.feature.files.FileBrowserAccess
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.GameInstances
 import app.com.tmlpocket.feature.installation.GameStorage
+import app.com.tmlpocket.feature.installation.GameSaveSlots
 import app.com.tmlpocket.feature.installation.SaveBackupRepository
 import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
 import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
@@ -648,6 +649,8 @@ internal class LauncherController(private val context: Context) {
                     "instances.delete",
                     "backups.create",
                     "backups.list",
+                    "backups.overview",
+                    "backups.setAuto",
                     "backups.restore",
                     "backups.import",
                     "backups.export",
@@ -697,6 +700,14 @@ internal class LauncherController(private val context: Context) {
                 "instances.archive" -> { instances.archive(params.getString("id"), params.getBoolean("archived")); true }
                 "instances.delete" -> { instances.delete(params.getString("id")); true }
                 "backups.list" -> backups.list()
+                "backups.overview" -> JSONObject()
+                    .put("entries", backups.list())
+                    .put("enabled", GameSaveSlots(gameStorage.userData()).list().getBoolean("enabled"))
+                "backups.setAuto" -> {
+                    check(params.getString("instance") == instances.activeId()) { "当前实例已变化，请刷新后重试。" }
+                    GameSaveSlots(gameStorage.userData()).setAuto(params.getBoolean("enabled"))
+                    true
+                }
                 "backups.create" -> backups.create(cancelled)
                 "backups.delete" -> { backups.delete(params.getString("id")); true }
                 "backups.restore" -> backups.restore(params.getString("id"), cancelled)
@@ -1104,10 +1115,6 @@ internal class LauncherController(private val context: Context) {
             installed.legacySteamTransaction?.let(installer::rememberLegacySteamVerification)
         }
         check(!cancelled()) { "启动已取消" }
-        if (settings.read().optBoolean("autoBackup", false) && backups.hasSaves()) {
-            launchProgress("resources", "正在备份角色和世界…")
-            backups.create(cancelled)
-        }
         launchProgress("controls", "正在准备触控布局与启动参数…")
         controlPacks.prepareBundled(mobileControls)
         val args =

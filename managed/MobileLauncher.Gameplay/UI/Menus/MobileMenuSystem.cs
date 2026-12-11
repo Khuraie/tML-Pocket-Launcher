@@ -1657,7 +1657,7 @@ public partial class MobileMenuSystem : MobileSystem
 		int rowsHeight = control.Launcher != null ? (control.Launcher.Type == "button" ? 156 : 108)
 			: control.Kind == MobileCustomControlKind.RadialMenu ? 284 : 156;
 		rowsHeight += 48; // Per-control inventory visibility.
-		if (DevicePanelAction(control).HasValue) rowsHeight += 144; // Panel size, opacity and color.
+		if (DevicePanelAction(control) is { } device) rowsHeight += device == MobileControlAction.MousePanel ? 192 : 144;
 		if (ModNameKey(control) != null) rowsHeight += 48;
 		if (ModNameKey(control) != null || control.Kind == MobileCustomControlKind.RadialMenu) rowsHeight += 48;
 		const int designWidth = 440;
@@ -1728,6 +1728,16 @@ public partial class MobileMenuSystem : MobileSystem
 		return value;
 	}
 
+	private int DrawPercentPropertyRow(SpriteBatch sb, Rectangle panel, int y, string key, int value, int min, int max)
+	{
+		DrawEditorSurface(sb, PropertyAt(panel, 10, y, 420, 42), true);
+		int next = (int)MathF.Round(DrawPropertyTrack(sb, panel, y + 5, key, value, min, max));
+		Label(sb, T(key), PropertyAt(panel, 10, y, 102, 42), .68f, true);
+		Label(sb, $"{next}%", PropertyAt(panel, 350, y, 80, 42), .68f, true);
+		if (next != value) propertyValueChanged = true;
+		return next;
+	}
+
 	private void DrawCustomPropertyPanel(SpriteBatch sb, int width, int height, MobileCustomControl control, Rectangle panel)
 	{
 		DrawEditorPanel(sb, panel);
@@ -1774,21 +1784,18 @@ public partial class MobileMenuSystem : MobileSystem
 				else editorDraft.MousePanelScale = next;
 				propertyValueChanged = true;
 			}
-			string opacityKey = keyboard ? "KeyboardPanelOpacity" : "MousePanelOpacity";
-			int opacity = keyboard ? editorDraft.KeyboardPanelOpacity : editorDraft.MousePanelOpacity;
-			DrawEditorSurface(sb, PropertyAt(panel, 10, 106, 420, 42), true);
-			int nextOpacity = (int)MathF.Round(DrawPropertyTrack(sb, panel, 111, opacityKey, opacity, 0, 100));
-			Label(sb, T(opacityKey), PropertyAt(panel, 10, 106, 102, 42), .68f, true);
-			Label(sb, $"{nextOpacity}%", PropertyAt(panel, 350, 106, 80, 42), .68f, true);
-			if (nextOpacity != opacity) {
-				if (keyboard) editorDraft.KeyboardPanelOpacity = nextOpacity;
-				else editorDraft.MousePanelOpacity = nextOpacity;
-				propertyValueChanged = true;
+			if (keyboard) {
+				editorDraft.KeyboardPanelOpacity = DrawPercentPropertyRow(sb, panel, 106, "KeyboardPanelOpacity", editorDraft.KeyboardPanelOpacity, 0, 100);
+			} else {
+				editorDraft.MousePanelSensitivity = DrawPercentPropertyRow(sb, panel, 106, "MousePanelSensitivity", editorDraft.MousePanelSensitivity, 1, 200);
+				rowOffset += 48;
+				editorDraft.MousePanelOpacity = DrawPercentPropertyRow(sb, panel, 106 + rowOffset, "MousePanelOpacity", editorDraft.MousePanelOpacity, 0, 100);
 			}
 			var panelColor = editorDraft.GetPanelColor(keyboard);
-			Rectangle colorRow = PropertyAt(panel, 10, 154, 420, 42);
-			DrawPropertyRow(sb, panel, 154, 42, T(keyboard ? "KeyboardPanelColor" : "MousePanelColor"));
-			Label(sb, PanelColorLabel(panelColor), PropertyAt(panel, 212, 154, 160, 42), .68f, right: true);
+			int colorY = 154 + rowOffset;
+			Rectangle colorRow = PropertyAt(panel, 10, colorY, 420, 42);
+			DrawPropertyRow(sb, panel, colorY, 42, T(keyboard ? "KeyboardPanelColor" : "MousePanelColor"));
+			Label(sb, PanelColorLabel(panelColor), PropertyAt(panel, 212, colorY, 160, 42), .68f, right: true);
 			DrawEditorDropdownArrow(sb, colorRow);
 			if (Hit(colorRow)) touchEditorView = TouchEditorView.PanelColorPicker;
 			rowOffset += 144;

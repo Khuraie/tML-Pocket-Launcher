@@ -26,6 +26,14 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
     private var sharing = false
     private val control = ImageButton(context)
     private val panel = GameToolsPanel(strings, { closeMenu() }, ::runAction)
+    private val backups = GameSaveBackupPanel(strings, ::showTools, { closeMenu() }) { action, params, reply ->
+        GameBackupRuntime.request(activity, action, params, reply)
+    }
+    private val openPanel: android.view.View? get() = when {
+        backups.visibility == VISIBLE -> backups
+        panel.visibility == VISIBLE -> panel
+        else -> null
+    }
     private val pointer = Path()
     private val pointerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -45,28 +53,42 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             setPadding(dp(4), dp(4), dp(4), dp(4))
             visibility = GONE
-            setOnClickListener { panel.visibility = if (panel.visibility == VISIBLE) GONE else VISIBLE }
+            setOnClickListener { if (!closeMenu()) showTools() }
         }
         installDragGesture()
         addView(control, LayoutParams(dp(44), dp(44)))
         panel.visibility = GONE
         addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        backups.visibility = GONE
+        addView(backups, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun showTools() {
+        backups.hide()
+        panel.visibility = VISIBLE
     }
 
     fun toggleVisibility() {
+        if (backups.visibility == VISIBLE) {
+            backups.back()
+            return
+        }
         closeMenu()
         control.visibility = if (control.visibility == VISIBLE) GONE else VISIBLE
     }
 
     fun closeMenu(): Boolean {
-        val wasOpen = panel.visibility == VISIBLE
+        val wasOpen = openPanel != null
+        backups.hide()
         panel.visibility = GONE
         return wasOpen
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        if (!isVisible) closeMenu()
+        // The system document picker temporarily covers the game. Keep the pending import and
+        // its panel visible on return so cancellation, validation errors and success reach the user.
+        if (!isVisible && !backups.importing) closeMenu()
     }
 
     @SuppressLint("ClickableViewAccessibility") // Taps call performClick, which also supports accessibility actions.
@@ -123,7 +145,7 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        if (panel.visibility != VISIBLE) return
+        val panel = openPanel ?: return
         val availableWidth = (measuredWidth - leftLimit - rightInset).coerceAtLeast(1)
         val availableHeight = (measuredHeight - topLimit - bottomInset).coerceAtLeast(1)
         panel.measure(
@@ -137,7 +159,7 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
         val x = leftLimit + (travelX * horizontal).roundToInt()
         val y = topLimit + (travelY * vertical).roundToInt()
         control.layout(x, y, x + control.measuredWidth, y + control.measuredHeight)
-        if (panel.visibility != VISIBLE) return
+        val panel = openPanel ?: return
         val w = panel.measuredWidth
         val h = panel.measuredHeight
         val gap = dp(7)
@@ -161,7 +183,8 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (panel.visibility != VISIBLE || panel.height < dp(28)) return
+        val panel = openPanel ?: return
+        if (panel.height < dp(28)) return
         val direction = when {
             panel.right <= control.left -> 1
             panel.left >= control.right -> -1
@@ -191,6 +214,7 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
             GameToolsPanel.Action.TITLE -> editLayout(GameLayoutEditor.TITLE)
             GameToolsPanel.Action.KEYBOARD -> AndroidBridge.postKeyboardRequest()
             GameToolsPanel.Action.SHARE -> shareDiagnostics()
+            GameToolsPanel.Action.BACKUPS -> backups.open()
         }
     }
 

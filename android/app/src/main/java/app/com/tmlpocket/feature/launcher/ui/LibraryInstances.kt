@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.launch
-import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
@@ -68,6 +67,8 @@ internal fun LibraryInstances(ui: LauncherUi) {
 internal fun LibraryBackups(ui: LauncherUi) {
     var revision by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var autoEnabled by remember { mutableStateOf<Boolean?>(null) }
+    val instance = ui.state.optString("activeInstance")
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var export by remember { mutableStateOf<JSONObject?>(null) }
@@ -82,18 +83,21 @@ internal fun LibraryBackups(ui: LauncherUi) {
     LaunchedEffect(revision) {
         loading = true
         error = ""
-        try { entries = (ui.request("backups.list") as JSONArray).objects() }
-        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        try {
+            val overview = ui.request("backups.overview") as JSONObject
+            entries = overview.getJSONArray("entries").objects()
+            autoEnabled = overview.getBoolean("enabled")
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (e: Exception) { error = e.localizedMessage.orEmpty() }
         finally { loading = false }
     }
     LibraryList {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(ui.t("启动前自动备份"), Modifier.weight(1f))
-                LauncherSwitch(checked = ui.state.optJSONObject("preferences")?.optBoolean("autoBackup") == true, onCheckedChange = {
-                    ui.action("settings.save", params("preferences" to params("autoBackup" to it)))
-                }, enabled = ready)
+                Text(ui.t("进出世界自动备份"), Modifier.weight(1f))
+                LauncherSwitch(checked = autoEnabled ?: true, onCheckedChange = {
+                    run("backups.setAuto", params("instance" to instance, "enabled" to it))
+                }, enabled = ready && autoEnabled != null)
             }
             LibraryActions {
                 LibraryButton(ui.t("备份角色和世界"), ready) { run("backups.create") }

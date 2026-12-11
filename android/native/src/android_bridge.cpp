@@ -858,6 +858,29 @@ extern "C" int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int c
     return size;
 }
 
+// The game polls on each input update. Cross JNI only when it reaches a safe save point.
+namespace { std::atomic<int> backup_command{0}; }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeChangeBackupCommand(JNIEnv*, jclass, jint from, jint to) {
+    int expected = from;
+    return backup_command.compare_exchange_strong(expected, to) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" int tml_pocket_backup_command() {
+    return backup_command.exchange(0);
+}
+
+extern "C" int tml_pocket_backup_event(int event) {
+    JNIEnv* env = mobile_launcher_get_env();
+    if (!env) return -1;
+    jvalue arguments[1]{};
+    arguments[0].i = event;
+    const int result = call_int(env, nullptr, "onGameBackupEvent", "(I)I", arguments);
+    mobile_launcher_detach_current_thread();
+    return result;
+}
+
 extern "C" int tml_pocket_bridge_take_keyboard_request() {
     return g_keyboard_requested.exchange(false) ? 1 : 0;
 }

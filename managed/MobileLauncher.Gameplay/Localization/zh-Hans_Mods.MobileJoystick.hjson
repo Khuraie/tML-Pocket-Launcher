@@ -953,6 +953,7 @@ UI: {
 	KeyboardPanel: 键盘面板
 	MousePanel: 鼠标面板
 	MousePanelSize: 鼠标大小
+	MousePanelSensitivity: 鼠标灵敏度
 	KeyboardPanelSize: 键盘大小
 	KeyboardPanelOpacity: 键盘透明度
 	MousePanelOpacity: 鼠标透明度

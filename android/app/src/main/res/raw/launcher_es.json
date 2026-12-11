@@ -1873,7 +1873,7 @@
   "存档备份": "Guardar copias de seguridad",
   "管理备份": "Gestionar copias de seguridad",
   "备份或恢复当前实例中的角色和世界。": "Atrás o restaurar personajes y mundos en este caso.",
-  "启动前自动备份": "Retrocede automáticamente antes del lanzamiento",
+  "进出世界自动备份": "Crear una copia de seguridad al entrar o salir de un mundo",
   "备份角色和世界": "Respaldar personajes y mundos",
   "导入备份": "Importar copia de seguridad",
   "导入存档备份 · ZIP": "Importar guardar copia de seguridad · ZIP",

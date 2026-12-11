@@ -79,6 +79,8 @@ public sealed class MobileCustomPreset
 	public float? KeyboardPanelScale { get; set; } = 1f;
 	public float? MousePanelScale { get; set; } = 1f;
 	[System.ComponentModel.DefaultValue(100)]
+	public int MousePanelSensitivity { get; set; } = 100;
+	[System.ComponentModel.DefaultValue(100)]
 	public int KeyboardPanelOpacity { get; set; } = 100;
 	[System.ComponentModel.DefaultValue(100)]
 	public int MousePanelOpacity { get; set; } = 100;
@@ -194,6 +196,7 @@ internal static class MobileCustomControls
 			UseMobileLayoutPositions = preset.UseMobileLayoutPositions,
 			KeyboardPanelScale = preset.KeyboardPanelScale,
 			MousePanelScale = preset.MousePanelScale,
+			MousePanelSensitivity = preset.MousePanelSensitivity,
 			KeyboardPanelOpacity = preset.KeyboardPanelOpacity,
 			MousePanelOpacity = preset.MousePanelOpacity,
 			Name = preset.Name ?? string.Empty,
@@ -211,6 +214,7 @@ internal static class MobileCustomControls
 		preset.Name = preset.Name.Trim();
 		preset.KeyboardPanelScale = InputDeviceHud.GetPanelScale(preset, keyboard: true);
 		preset.MousePanelScale = InputDeviceHud.GetPanelScale(preset, keyboard: false);
+		preset.MousePanelSensitivity = Math.Clamp(preset.MousePanelSensitivity, 1, 200);
 		preset.KeyboardPanelOpacity = Math.Clamp(preset.KeyboardPanelOpacity, 0, 100);
 		preset.MousePanelOpacity = Math.Clamp(preset.MousePanelOpacity, 0, 100);
 		if (preset.Controls == null) preset.Controls = new List<MobileCustomControl>();

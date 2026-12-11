@@ -142,7 +142,7 @@ internal static partial class InputDeviceHud
 			if (contact.Dragged && state == TouchLocationState.Released) SavePlacement(contact);
 		}
 		Vector2 delta = p - contact.Last;
-		if (contact.Part == Part.Pad) motion += delta;
+		if (contact.Part is Part.Pad or Part.Left or Part.Right) motion += delta;
 		if (contact.Part == Part.Wheel) {
 			float threshold = Math.Max(8f, MouseBounds.Height * .085f);
 			contact.WheelTravel -= delta.Y;
@@ -217,8 +217,15 @@ internal static partial class InputDeviceHud
 		return true;
 	}
 
-	private static Vector2 PointerTarget(Vector2 start) => Vector2.Clamp(start + motion * MobileJoystickConfig.Instance.CursorSensitivity,
-		Vector2.Zero, new(Math.Max(0, PlayerInput.RealScreenWidth - 1), Math.Max(0, PlayerInput.RealScreenHeight - 1)));
+	private static Vector2 PointerTarget(Vector2 start)
+	{
+		var config = MobileJoystickConfig.Instance;
+		var preset = MobileJoystickLayout.GetCustomPreset(config);
+		float panelPercent = (preset?.MousePanelSensitivity ?? 100) / 100f;
+		float sensitivity = config.CursorSensitivity * (2f * panelPercent);
+		return Vector2.Clamp(start + motion * sensitivity, Vector2.Zero,
+			new(Math.Max(0, PlayerInput.RealScreenWidth - 1), Math.Max(0, PlayerInput.RealScreenHeight - 1)));
+	}
 
 	internal static MobileMouseButtons.Buttons ApplyMouse()
 	{

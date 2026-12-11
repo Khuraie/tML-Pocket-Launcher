@@ -215,6 +215,7 @@ internal object ControlLayoutArchive {
             for (key in listOf("KeyboardPanelScale", "MousePanelScale")) {
                 if (!preset.isNull(key)) require(preset.get(key) is Number) { "预设缩放数值无效：$key" }
             }
+            requireIntegerIn(preset, "MousePanelSensitivity", 1L..200L)
             requireIntegerIn(preset, "KeyboardPanelOpacity", 0L..100L)
             requireIntegerIn(preset, "MousePanelOpacity", 0L..100L)
             for (key in listOf("KeyboardPanelRgb", "MousePanelRgb")) {

@@ -832,6 +832,7 @@
     "KeyboardPanel": "Панель клавиатуры",
     "MousePanel": "Панель мыши",
     "MousePanelSize": "Размер мыши",
+    "MousePanelSensitivity": "Чувствительность мыши",
     "KeyboardPanelSize": "Размер клавиатуры",
     "KeyboardPanelOpacity": "Непрозрачность клавиатуры",
     "MousePanelOpacity": "Непрозрачность мыши",

@@ -832,6 +832,7 @@
     "KeyboardPanel": "Painel do teclado",
     "MousePanel": "Painel do mouse",
     "MousePanelSize": "Tamanho do mouse",
+    "MousePanelSensitivity": "Sensibilidade do mouse",
     "KeyboardPanelSize": "Tamanho do teclado",
     "KeyboardPanelOpacity": "Opacidade do teclado",
     "MousePanelOpacity": "Opacidade do mouse",
