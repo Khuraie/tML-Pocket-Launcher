@@ -241,6 +241,9 @@ class MainActivity : ComponentActivity() {
                 ui.finishLaunch()
             }
             if (returningFromGame) {
+                ModLoadSnapshot.fromBundle(resultData)?.let { snap ->
+                    ui.modLoad = if (snap.active) snap else null
+                }
                 resultData?.getString("detail")?.let { ui.launchDetail = it }
                 val progress = resultData?.getInt("progress", -1) ?: -1
                 if (progress in 0..100) {
@@ -449,6 +452,7 @@ class MainActivity : ComponentActivity() {
                                         .putExtra("layoutEditor", editor?.code ?: 0)
                                         .putExtra("instance", plan.getString("instance"))
                                         .putExtra("packId", plan.getString("packId"))
+                                        .putExtra("modsDir", ui.state.optJSONObject("storage")?.optString("mods").orEmpty())
                                         .putExtra("tmlVersion", it.optString("version")),
                                     ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle(),
                                 )

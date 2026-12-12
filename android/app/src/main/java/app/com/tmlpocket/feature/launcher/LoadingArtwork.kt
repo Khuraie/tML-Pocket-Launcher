@@ -28,6 +28,32 @@ internal object LoadingArtwork {
     fun custom(context: Context, background: Boolean = false) =
         File(context.noBackupFilesDir, if (background) "launch-background" else "launch-animation")
 
+    fun aspectRatio(context: Context, background: Boolean = false): Float {
+        val file = custom(context, background).takeIf(File::isFile) ?: return 1f
+        return runCatching {
+            if (isVideo(file)) {
+                val metadata = MediaMetadataRetriever()
+                try {
+                    FileInputStream(file).use { metadata.setDataSource(it.fd) }
+                    val rawW = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    val rawH = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    val rot = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                    val w = if (rot == 90 || rot == 270) rawH else rawW
+                    val h = if (rot == 90 || rot == 270) rawW else rawH
+                    if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.55f, 2.2f) else 1f
+                } finally {
+                    metadata.release()
+                }
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, bounds)
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    (bounds.outWidth.toFloat() / bounds.outHeight.toFloat()).coerceIn(0.55f, 2.2f)
+                } else 1f
+            }
+        }.getOrDefault(1f)
+    }
+
     fun import(context: Context, uri: Uri, background: Boolean = false) {
         val dest = custom(context, background)
         val temp = File.createTempFile("launch-art-", ".tmp", dest.parentFile)
