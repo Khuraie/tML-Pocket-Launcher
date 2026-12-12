@@ -36,7 +36,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -74,6 +78,27 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
     val skin = ui.preferences.launcherThemeStyle
     val liquid = skin == "liquid"
     val colors = MaterialTheme.colorScheme
+    val config = remember(ui.preferences) { LoadingUiConfig.fromPreferences(ui.preferences) }
+
+    // Play custom MP3/MP4 background loading music; pause if user backgrounds app, fade out smoothly on Main Menu entry.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(ui.launching, ui.loadingAudioVersion, config.musicVolume) {
+        val musicPlayer = if (ui.launching && config.musicVolume > 0.001f) {
+            LoadingMusicPlayer(context, config.musicVolume)
+        } else null
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> musicPlayer?.pause()
+                Lifecycle.Event.ON_START -> musicPlayer?.resume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            musicPlayer?.fadeOutAndRelease(360L)
+        }
+    }
 
     // Combine real startup milestones with a gentle creep only before live mod progress arrives.
     var creepPercent by remember { mutableFloatStateOf(0f) }
@@ -132,8 +157,8 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         }
     }
     val iconIndex = rememberModIconIndex(modsDir, modLoad?.modId.orEmpty())
-    val orbitItems = remember(iconIndex, modLoad?.modId, seenModIds.size) {
-        ModLoadIconLoader.buildOrbitWindow(iconIndex, modLoad?.modId.orEmpty(), seenModIds)
+    val orbitItems = remember(iconIndex, modLoad?.modId, seenModIds.size, config.orbitIcons) {
+        ModLoadIconLoader.buildOrbitWindow(iconIndex, modLoad?.modId.orEmpty(), seenModIds, config.orbitIcons)
     }
 
     val titleText = if (isModLoading && modLoad != null) modLoad.displayTitle() else "TML Pocket Loading..."
@@ -158,18 +183,20 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         Spacer(Modifier.fillMaxSize().background(if (liquid) Color.Black.copy(alpha = .28f)
             else colors.background.copy(alpha = if (colors.background.luminance() > .5f) .78f else .34f)))
 
-        // Subtle elapsed timer top-left
-        val mm = elapsedSeconds / 60
-        val ss = (elapsedSeconds % 60).toString().padStart(2, '0')
-        Text(
-            text = "$mm:$ss",
-            color = (if (liquid) Color.White else colors.onSurface).copy(alpha = 0.58f),
-            fontSize = 12.sp,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-        )
+        // Subtle elapsed timer top-left (optional)
+        if (config.showTimer) {
+            val mm = elapsedSeconds / 60
+            val ss = (elapsedSeconds % 60).toString().padStart(2, '0')
+            Text(
+                text = "$mm:$ss",
+                color = (if (liquid) Color.White else colors.onSurface).copy(alpha = 0.58f),
+                fontSize = 12.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            )
+        }
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -184,6 +211,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
                 motion = motion,
                 liquid = liquid,
                 accentColor = accentColor,
+                config = config,
             ) {
                 LoadingAnimation(ui, Modifier.fillMaxSize())
             }
@@ -196,6 +224,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
                 fraction = animatedFraction,
                 modLoad = modLoad,
                 skin = skin,
+                showStages = config.showStages,
             )
         }
     }

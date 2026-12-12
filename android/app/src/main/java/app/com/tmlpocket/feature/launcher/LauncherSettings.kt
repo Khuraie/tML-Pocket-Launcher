@@ -114,6 +114,15 @@ class LauncherSettings(private val context: Context) {
                 "liquidBlur" -> require(value is Int && value in 0..32)
                 "liquidHighlight", "liquidTransparency", "liquidRefraction", "liquidDispersion" -> require(value is Int && value in 0..100)
                 "orientation" -> require(value in listOf("landscape", "portrait"))
+                "loadingOrbitStyle" -> require(value in listOf("classic", "ophanim2", "ophanim3", "off"))
+                "loadingOrbitSpeed" -> require(value in listOf("slow", "normal", "fast"))
+                "loadingOrbitIcons" -> require(value is Number && value.toInt() in 4..12)
+                "loadingOrbitScale" -> require(value is Number && value.toInt() in 75..135)
+                "loadingMusicVolume" -> require(value is Number && value.toInt() in 0..100)
+                "loadingRingGlow",
+                "loadingShowStages",
+                "loadingShowTimer",
+                "loadingMuteGameMusic",
                 "motion",
                 "glassEffects",
                 "touchEnabled",

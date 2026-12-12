@@ -52,9 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.ui.AdaptiveOrbitStage
 import app.com.tmlpocket.feature.launcher.ui.LauncherTheme
+import app.com.tmlpocket.feature.launcher.ui.LoadingUiConfig
 import app.com.tmlpocket.feature.launcher.ui.ModLoadIconLoader
 import app.com.tmlpocket.feature.launcher.ui.ModLoadSnapshot
 import app.com.tmlpocket.feature.launcher.ui.SegmentedModProgressBlock
@@ -80,6 +82,8 @@ internal class ModReloadOverlay(
     private val preferences = LauncherSettings(activity).read()
     private val skin = preferences.launcherThemeStyle
     private val motion = preferences.optBoolean("motion", true)
+    private val config = LoadingUiConfig.fromPreferences(preferences)
+    private var reloadMusicPlayer: LoadingMusicPlayer? = null
 
     private var mode by mutableStateOf(Mode.IDLE)
     private var snapshot by mutableStateOf(ModLoadSnapshot())
@@ -113,6 +117,9 @@ internal class ModReloadOverlay(
         if (mode != Mode.RELOAD) {
             lastDisplayPercent = 0
             cancellingLocal = false
+            if (reloadMusicPlayer == null && config.musicVolume > 0.001f) {
+                reloadMusicPlayer = LoadingMusicPlayer(activity, config.musicVolume)
+            }
         }
         snapshot = next
         if (next.percent in 0..100) {
@@ -125,6 +132,8 @@ internal class ModReloadOverlay(
 
     fun startReloadExit(fast: Boolean) {
         if (disposed) return
+        reloadMusicPlayer?.fadeOutAndRelease(if (fast) 140L else 360L)
+        reloadMusicPlayer = null
         if (mode != Mode.RELOAD) {
             onFinished()
             return
@@ -148,6 +157,8 @@ internal class ModReloadOverlay(
 
     fun release() {
         disposed = true
+        reloadMusicPlayer?.releaseNow()
+        reloadMusicPlayer = null
         disposeComposition()
         (parent as? ViewGroup)?.removeView(this)
     }
@@ -260,8 +271,8 @@ internal class ModReloadOverlay(
             }
         }
         val iconIndex = rememberModIconIndex(modsDir, snap.modId)
-        val orbitItems = remember(iconIndex, snap.modId, seenModIds.size) {
-            ModLoadIconLoader.buildOrbitWindow(iconIndex, snap.modId, seenModIds)
+        val orbitItems = remember(iconIndex, snap.modId, seenModIds.size, config.orbitIcons) {
+            ModLoadIconLoader.buildOrbitWindow(iconIndex, snap.modId, seenModIds, config.orbitIcons)
         }
 
         val animatedFraction by animateFloatAsState(
@@ -289,18 +300,20 @@ internal class ModReloadOverlay(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            // Subtle elapsed timer top-left
-            val mm = elapsedSeconds / 60
-            val ss = (elapsedSeconds % 60).toString().padStart(2, '0')
-            Text(
-                text = "$mm:$ss",
-                color = Color.White.copy(alpha = 0.62f),
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-            )
+            // Subtle elapsed timer top-left (optional)
+            if (config.showTimer) {
+                val mm = elapsedSeconds / 60
+                val ss = (elapsedSeconds % 60).toString().padStart(2, '0')
+                Text(
+                    text = "$mm:$ss",
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                )
+            }
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -317,6 +330,7 @@ internal class ModReloadOverlay(
                     motion = motion,
                     liquid = liquid,
                     accentColor = if (liquid) Color(0xFF60D5FF) else colors.primary,
+                    config = config,
                 ) {
                     TmlGearTreeEmblem(motion = motion)
                 }
@@ -329,6 +343,7 @@ internal class ModReloadOverlay(
                     fraction = animatedFraction,
                     modLoad = snap.copy(active = true),
                     skin = skin,
+                    showStages = config.showStages,
                 )
             }
 

@@ -41,6 +41,8 @@ import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.LoadingAudio
+import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -188,6 +190,8 @@ private fun AppearanceSettings(ui: LauncherUi) {
         AnimationSettings(ui, background = true)
     }
     Spacer(Modifier.height(8.dp))
+    SettingsPanel { LoadingCustomizationSettings(ui) }
+    Spacer(Modifier.height(8.dp))
     SettingsPanel { WallpaperSettings(ui) }
     Spacer(Modifier.height(8.dp))
     var sheet by rememberSaveable { mutableStateOf("") }
@@ -249,6 +253,170 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
         }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
     }
+}
+
+@Composable
+private fun LoadingCustomizationSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    val p = ui.preferences
+    var audioBusy by remember { mutableStateOf(false) }
+    var previewPlayer by remember { mutableStateOf<LoadingMusicPlayer?>(null) }
+    val hasCustomAudio = remember(ui.loadingAudioVersion) { LoadingAudio.custom(context).isFile }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            previewPlayer?.releaseNow()
+            previewPlayer = null
+        }
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            previewPlayer?.releaseNow()
+            previewPlayer = null
+            audioBusy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LoadingAudio.import(context, uri) }
+                    ui.loadingAudioVersion++
+                    ui.notify(ui.t("已保存自定义加载音乐"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LoadingAudio.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("加载音乐保存失败"))
+                } finally {
+                    audioBusy = false
+                }
+            }
+        }
+    }
+
+    val orbitStyle = p.optString("loadingOrbitStyle", "classic")
+    val orbitSpeed = p.optString("loadingOrbitSpeed", "normal")
+    val orbitIcons = p.optInt("loadingOrbitIcons", 8).coerceIn(4, 12)
+    val savedOrbitScale = p.optInt("loadingOrbitScale", 100).coerceIn(75, 135)
+    var dragOrbitScale by remember(savedOrbitScale) { mutableStateOf<Int?>(null) }
+    val effectiveOrbitScale = dragOrbitScale ?: savedOrbitScale
+
+    val savedMusicVol = p.optInt("loadingMusicVolume", 75).coerceIn(0, 100)
+    var dragMusicVol by remember(savedMusicVol) { mutableStateOf<Int?>(null) }
+    val effectiveMusicVol = dragMusicVol ?: savedMusicVol
+
+    SettingsHeading(ui.t("加载界面自定义"))
+
+    // Custom loading background music (MP3 / MP4 / OGG / M4A / WAV)
+    SettingsRow(ui, "加载背景音乐", "自定义 MP3 / MP4 / OGG / M4A / WAV 音频，在启动与重载模组时循环播放。") {
+        TextButton(
+            enabled = !audioBusy,
+            onClick = { audioPicker.launch(arrayOf("audio/*", "video/mp4")) },
+        ) {
+            Text(ui.t("选择音乐/MP4"))
+        }
+        if (hasCustomAudio) {
+            TextButton(
+                enabled = !audioBusy,
+                onClick = {
+                    val active = previewPlayer
+                    if (active != null) {
+                        active.releaseNow()
+                        previewPlayer = null
+                    } else {
+                        previewPlayer = LoadingMusicPlayer(context, effectiveMusicVol / 100f)
+                    }
+                },
+            ) {
+                Text(ui.t(if (previewPlayer != null) "停止试听" else "试听"))
+            }
+            TextButton(
+                enabled = !audioBusy,
+                onClick = {
+                    previewPlayer?.releaseNow()
+                    previewPlayer = null
+                    if (LoadingAudio.custom(context).delete()) ui.loadingAudioVersion++
+                    else ui.notify(ui.t("无法清除加载音乐"))
+                },
+            ) {
+                Text(ui.t("清除音乐"))
+            }
+        }
+    }
+
+    if (hasCustomAudio) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("加载音乐音量"), fontSize = 13.sp)
+                Text("$effectiveMusicVol%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveMusicVol.toFloat(),
+                onValueChange = {
+                    val v = it.roundToInt().coerceIn(0, 100)
+                    dragMusicVol = v
+                    previewPlayer?.setVolume(v / 100f)
+                },
+                onValueChangeFinished = {
+                    dragMusicVol?.let { ui.save("loadingMusicVolume", it) }
+                    dragMusicVol = null
+                },
+                valueRange = 0f..100f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    SettingToggle(ui, "loadingMuteGameMusic", "加载时静音 tML 原生音乐", true)
+
+    Choice(
+        ui,
+        "模组图标环绕样式",
+        orbitStyle,
+        mapOf(
+            "classic" to "经典环绕",
+            "ophanim2" to "3D 圣轮 (双环)",
+            "ophanim3" to "3D 圣轮 (三环)",
+            "off" to "不显示",
+        ),
+    ) { ui.save("loadingOrbitStyle", it) }
+
+    if (orbitStyle != "off") {
+        Choice(
+            ui,
+            "环绕旋转速度",
+            orbitSpeed,
+            mapOf("slow" to "舒缓", "normal" to "标准", "fast" to "疾速"),
+        ) { ui.save("loadingOrbitSpeed", it) }
+
+        Choice(
+            ui,
+            "环绕模组数量",
+            orbitIcons.toString(),
+            mapOf("4" to "4", "6" to "6", "8" to "8", "10" to "10", "12" to "12"),
+        ) { ui.save("loadingOrbitIcons", it.toIntOrNull() ?: 8) }
+
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("环绕轨道大小"), fontSize = 13.sp)
+                Text("$effectiveOrbitScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveOrbitScale.toFloat(),
+                onValueChange = { dragOrbitScale = it.roundToInt().coerceIn(75, 135) },
+                onValueChangeFinished = {
+                    dragOrbitScale?.let { ui.save("loadingOrbitScale", it) }
+                    dragOrbitScale = null
+                },
+                valueRange = 75f..135f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        SettingToggle(ui, "loadingRingGlow", "轨道光效与星点", true)
+    }
+
+    SettingToggle(ui, "loadingShowStages", "五段式加载进度条", true)
+    SettingToggle(ui, "loadingShowTimer", "显示加载计时器", true)
 }
 
 @Composable

@@ -238,6 +238,7 @@ object GameRuntime {
         setEnvironment("SDL_MOUSE_TOUCH_EVENTS", "0")
         setEnvironment("SDL_AUDIODRIVER", if (Build.VERSION.SDK_INT >= 27) "aaudio" else "openslES")
         setEnvironment("TML_ANDROID_SDK_INT", Build.VERSION.SDK_INT.toString())
+        setEnvironment("TML_MUTE_LOADING_MUSIC", if (preferences.optBoolean("loadingMuteGameMusic", true)) "1" else "0")
 
         check(NativeCoreClr.nativeChdir(prepared.workingDirectory) == 0) {
             "runtime: failed to change working directory to ${prepared.workingDirectory}"

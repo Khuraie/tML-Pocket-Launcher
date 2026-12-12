@@ -35,9 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -49,8 +51,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -167,6 +174,41 @@ internal data class ModLoadSnapshot(
     }
 }
 
+internal data class LoadingUiConfig(
+    val orbitStyle: String = "classic",   // "classic" | "ophanim2" | "ophanim3" | "off"
+    val orbitSpeed: String = "normal",    // "slow" | "normal" | "fast"
+    val orbitIcons: Int = 8,              // 4..12
+    val orbitScale: Float = 1f,           // 0.75..1.35
+    val ringGlow: Boolean = true,
+    val showStages: Boolean = true,
+    val showTimer: Boolean = true,
+    val musicVolume: Float = 0.75f,
+) {
+    val speedMultiplier: Float
+        get() = when (orbitSpeed) {
+            "slow" -> 0.58f
+            "fast" -> 1.55f
+            else -> 1f
+        }
+
+    companion object {
+        fun fromPreferences(prefs: JSONObject): LoadingUiConfig = LoadingUiConfig(
+            orbitStyle = prefs.optString("loadingOrbitStyle", "classic").takeIf {
+                it in listOf("classic", "ophanim2", "ophanim3", "off")
+            } ?: "classic",
+            orbitSpeed = prefs.optString("loadingOrbitSpeed", "normal").takeIf {
+                it in listOf("slow", "normal", "fast")
+            } ?: "normal",
+            orbitIcons = prefs.optInt("loadingOrbitIcons", 8).coerceIn(4, 12),
+            orbitScale = (prefs.optInt("loadingOrbitScale", 100).coerceIn(75, 135) / 100f),
+            ringGlow = prefs.optBoolean("loadingRingGlow", true),
+            showStages = prefs.optBoolean("loadingShowStages", true),
+            showTimer = prefs.optBoolean("loadingShowTimer", true),
+            musicVolume = (prefs.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f),
+        )
+    }
+}
+
 internal data class OrbitModItem(
     val id: String,
     val bitmap: ImageBitmap?,
@@ -268,7 +310,9 @@ internal object ModLoadIconLoader {
         index: ModIconIndex,
         activeModId: String,
         seenOrder: List<String>,
+        maxIcons: Int = MAX_ORBIT_ICONS,
     ): List<OrbitModItem> {
+        val cap = maxIcons.coerceIn(4, 12)
         val combined = LinkedHashSet<String>()
         index.enabledOrder.forEach { combined.add(it) }
         seenOrder.forEach { if (it.isNotBlank() && !it.equals("ModLoader", ignoreCase = true)) combined.add(it) }
@@ -279,12 +323,12 @@ internal object ModLoadIconLoader {
         if (list.isEmpty()) return emptyList()
 
         val activePos = list.indexOfFirst { it.equals(activeModId, ignoreCase = true) }
-        val windowIds = if (list.size <= MAX_ORBIT_ICONS) {
+        val windowIds = if (list.size <= cap) {
             list
         } else {
             val pivot = if (activePos >= 0) activePos else 0
-            val start = (pivot - 3).coerceIn(0, list.size - MAX_ORBIT_ICONS)
-            list.subList(start, start + MAX_ORBIT_ICONS)
+            val start = (pivot - (cap / 2)).coerceIn(0, list.size - cap)
+            list.subList(start, start + cap)
         }
 
         return windowIds.map { id ->
@@ -365,6 +409,81 @@ private fun modAccentColor(id: String): Color {
     return palette[abs(id.lowercase().hashCode()) % palette.size]
 }
 
+private data class Vec3(val x: Float, val y: Float, val z: Float)
+private data class Proj2(val sx: Float, val sy: Float, val scale: Float, val z: Float)
+
+private fun rot3D(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float): Vec3 {
+    var c = cos(rx); var s = sin(rx)
+    val y1 = y * c - z * s; val z1 = y * s + z * c
+    c = cos(ry); s = sin(ry)
+    val x2 = x * c + z1 * s; val z2 = -x * s + z1 * c
+    c = cos(rz); s = sin(rz)
+    val x3 = x2 * c - y1 * s; val y3 = x2 * s + y1 * c
+    return Vec3(x3, y3, z2)
+}
+
+private fun project3D(p: Vec3, cx: Float, cy: Float, focal: Float): Proj2 {
+    val sc = focal / (focal - p.z).coerceAtLeast(40f)
+    return Proj2(cx + p.x * sc, cy + p.y * sc, sc, p.z)
+}
+
+private data class GimbalRingSpec(
+    val radiusPx: Float,
+    val rx: Float,
+    val ry: Float,
+    val rz: Float,
+    val spin: Float,
+    val bandColor: Color,
+    val nodeColor: Color,
+)
+
+private fun DrawScope.drawGimbalRingHalf(ring: GimbalRingSpec, cx: Float, cy: Float, focal: Float, drawBack: Boolean) {
+    val segs = 64
+    val pts = Array(segs + 1) { i ->
+        val a = (i.toFloat() / segs) * (2f * PI.toFloat()) + ring.spin
+        project3D(rot3D(cos(a) * ring.radiusPx, sin(a) * ring.radiusPx, 0f, ring.rx, ring.ry, ring.rz), cx, cy, focal)
+    }
+    val d = density
+    for (i in 0 until segs) {
+        val p0 = pts[i]
+        val p1 = pts[i + 1]
+        val midZ = (p0.z + p1.z) * 0.5f
+        if ((midZ < 0f) != drawBack) continue
+        val dn = ((midZ / ring.radiusPx) + 1f).coerceIn(0f, 2f) * 0.5f
+        val strokeW = (0.85f + dn * dn * 2.5f) * d
+        val alpha = (0.14f + dn * dn * 0.70f).coerceIn(0f, 1f)
+        drawLine(
+            color = ring.bandColor.copy(alpha = alpha),
+            start = Offset(p0.sx, p0.sy),
+            end = Offset(p1.sx, p1.sy),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round,
+        )
+        if (!drawBack && dn > 0.62f) {
+            drawLine(
+                color = Color.White.copy(alpha = ((dn - 0.62f) * 0.85f).coerceIn(0f, 0.7f)),
+                start = Offset(p0.sx, p0.sy),
+                end = Offset(p1.sx, p1.sy),
+                strokeWidth = 0.85f * d,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+    // Glowing celestial rim nodes ("eyes") along the Ophanim wheel
+    val nodes = 12
+    for (n in 0 until nodes) {
+        val a = (n.toFloat() / nodes) * (2f * PI.toFloat()) + ring.spin
+        val pr = project3D(rot3D(cos(a) * ring.radiusPx, sin(a) * ring.radiusPx, 0f, ring.rx, ring.ry, ring.rz), cx, cy, focal)
+        if ((pr.z < 0f) != drawBack) continue
+        val dn = ((pr.z / ring.radiusPx) + 1f).coerceIn(0f, 2f) * 0.5f
+        drawCircle(
+            color = ring.nodeColor.copy(alpha = (0.18f + dn * 0.78f).coerceIn(0f, 1f)),
+            radius = (1.0f + dn * 1.4f) * d,
+            center = Offset(pr.sx, pr.sy),
+        )
+    }
+}
+
 @Composable
 internal fun AdaptiveOrbitStage(
     aspectRatio: Float,
@@ -374,9 +493,27 @@ internal fun AdaptiveOrbitStage(
     motion: Boolean,
     liquid: Boolean,
     accentColor: Color,
+    config: LoadingUiConfig = LoadingUiConfig(),
     centerContent: @Composable BoxScope.() -> Unit,
 ) {
+    if (config.orbitStyle == "ophanim2" || config.orbitStyle == "ophanim3") {
+        OphanimOrbitStage(
+            aspectRatio = aspectRatio,
+            hasCustomArtwork = hasCustomArtwork,
+            orbitActive = orbitActive,
+            orbitItems = orbitItems,
+            motion = motion,
+            liquid = liquid,
+            accentColor = accentColor,
+            ringCount = if (config.orbitStyle == "ophanim3") 3 else 2,
+            config = config,
+            centerContent = centerContent,
+        )
+        return
+    }
+
     val ratio = aspectRatio.coerceIn(0.55f, 2.2f)
+    val scale = config.orbitScale
     // Built-in mascot floats large & unboxed like Stable; custom GIF/MP4 scales adaptively by aspect ratio.
     val (artW, artH) = if (!hasCustomArtwork) {
         126.dp to 112.dp
@@ -385,24 +522,26 @@ internal fun AdaptiveOrbitStage(
         ratio < 0.85f -> (106f * ratio).coerceIn(66f, 88f).dp to 106.dp
         else -> 108.dp to 108.dp
     }
-    val rx = artW / 2 + 30.dp
-    val ry = artH / 2 + 24.dp
-    val stageW = (rx + 18.dp) * 2
-    val stageH = (ry + 18.dp) * 2
+    val showOrbit = config.orbitStyle != "off" && orbitActive && orbitItems.isNotEmpty()
+    val rx = (artW / 2 + 30.dp) * scale
+    val ry = (artH / 2 + 24.dp) * scale
+    val stageW = if (config.orbitStyle == "off") (artW + 24.dp) else (rx + 18.dp) * 2
+    val stageH = if (config.orbitStyle == "off") (artH + 20.dp) else (ry + 18.dp) * 2
 
     val orbitAlpha by animateFloatAsState(
-        targetValue = if (orbitActive && orbitItems.isNotEmpty()) 1f else 0f,
+        targetValue = if (showOrbit) 1f else 0f,
         animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "orbitAlpha",
     )
 
-    val angleRad: Float = if (motion && orbitActive && orbitItems.isNotEmpty()) {
+    val durationMs = (18000f / config.speedMultiplier).roundToInt().coerceIn(5000, 36000)
+    val angleRad: Float = if (motion && showOrbit) {
         val infinite = rememberInfiniteTransition(label = "orbitLoop")
         val deg by infinite.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 18000, easing = LinearEasing),
+                animation = tween(durationMillis = durationMs, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "orbitAngle",
@@ -430,27 +569,27 @@ internal fun AdaptiveOrbitStage(
         modifier = Modifier.size(width = stageW, height = stageH),
         contentAlignment = Alignment.Center,
     ) {
-        // Soft radial aura behind center artwork
-        Box(
-            Modifier
-                .fillMaxSize()
-                .scale(auraScale)
-                .background(
-                    Brush.radialGradient(
-                        colors = if (liquid) listOf(
-                            accentColor.copy(alpha = 0.30f),
-                            Color(0xFF60D5FF).copy(alpha = 0.12f),
-                            Color.Transparent,
-                        ) else listOf(
-                            accentColor.copy(alpha = 0.24f),
-                            Color.Transparent,
+        if (config.ringGlow) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .scale(auraScale)
+                    .background(
+                        Brush.radialGradient(
+                            colors = if (liquid) listOf(
+                                accentColor.copy(alpha = 0.30f),
+                                Color(0xFF60D5FF).copy(alpha = 0.12f),
+                                Color.Transparent,
+                            ) else listOf(
+                                accentColor.copy(alpha = 0.24f),
+                                Color.Transparent,
+                            )
                         )
                     )
-                )
-        )
+            )
+        }
 
-        // Dashed adaptive ellipse path
-        if (orbitAlpha > 0.01f) {
+        if (config.ringGlow && orbitAlpha > 0.01f) {
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -472,7 +611,7 @@ internal fun AdaptiveOrbitStage(
             }
         }
 
-        // Center artwork: unboxed & unclipped for transparent mascot/custom GIFs; rounded corners only for wide/custom media.
+        // Center artwork: unboxed & unclipped for transparent mascot; rounded corners for custom media.
         val centerModifier = if (hasCustomArtwork) {
             Modifier
                 .size(width = artW, height = artH)
@@ -486,7 +625,6 @@ internal fun AdaptiveOrbitStage(
             content = centerContent,
         )
 
-        // Orbiting .tmod icons along the exact ellipse
         if (orbitAlpha > 0.01f && orbitItems.isNotEmpty()) {
             val count = orbitItems.size
             orbitItems.forEachIndexed { idx, item ->
@@ -530,23 +668,241 @@ internal fun AdaptiveOrbitStage(
                         .border(borderWidth, borderColor, RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (item.bitmap != null) {
-                        Image(
-                            bitmap = item.bitmap,
-                            contentDescription = item.id,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                    OrbitModTileInner(item)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrbitModTileInner(item: OrbitModItem) {
+    if (item.bitmap != null) {
+        Image(
+            bitmap = item.bitmap,
+            contentDescription = item.id,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    } else {
+        val initials = item.id.filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { "M" }
+        Text(
+            text = initials,
+            color = Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun OphanimOrbitStage(
+    aspectRatio: Float,
+    hasCustomArtwork: Boolean,
+    orbitActive: Boolean,
+    orbitItems: List<OrbitModItem>,
+    motion: Boolean,
+    liquid: Boolean,
+    accentColor: Color,
+    ringCount: Int,
+    config: LoadingUiConfig,
+    centerContent: @Composable BoxScope.() -> Unit,
+) {
+    val ratio = aspectRatio.coerceIn(0.55f, 2.2f)
+    val (artW, artH) = if (!hasCustomArtwork) {
+        118.dp to 104.dp
+    } else when {
+        ratio > 1.25f -> (86f * ratio).coerceIn(112f, 158f).dp to 86.dp
+        ratio < 0.85f -> (98f * ratio).coerceIn(62f, 84f).dp to 98.dp
+        else -> 102.dp to 102.dp
+    }
+    val baseRadiusDp = (maxOf(artW.value, artH.value) * 0.78f + 16f) * config.orbitScale
+    val stageW = (baseRadiusDp * 2.55f).coerceIn(220f, 360f).dp
+    val stageH = (baseRadiusDp * 1.65f).coerceIn(154f, 200f).dp
+
+    val orbitAlpha by animateFloatAsState(
+        targetValue = if (orbitActive && orbitItems.isNotEmpty()) 1f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "ophanimAlpha",
+    )
+
+    var timeSec by remember { mutableFloatStateOf(0.8f) }
+    LaunchedEffect(motion, orbitActive, config.speedMultiplier) {
+        if (!motion || !orbitActive) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (lastNs != 0L) {
+                    val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    timeSec += dt * config.speedMultiplier
+                }
+                lastNs = now
+            }
+        }
+    }
+
+    val density = LocalDensity.current
+    val baseRadiusPx = with(density) { baseRadiusDp.dp.toPx() }
+    val focalPx = with(density) { 310.dp.toPx() }
+    val camDist = 12f * density.density
+
+    val t = timeSec
+    val rings = buildList {
+        add(
+            GimbalRingSpec(
+                radiusPx = baseRadiusPx * 1.05f,
+                rx = 1.12f + sin(t * 0.42f) * 0.30f,
+                ry = 0.35f + cos(t * 0.35f) * 0.38f,
+                rz = 0.42f + sin(t * 0.28f) * 0.22f,
+                spin = t * 0.85f,
+                bandColor = if (liquid) Color(0xFF93C5FD) else accentColor,
+                nodeColor = Color(0xFFFDE047),
+            )
+        )
+        add(
+            GimbalRingSpec(
+                radiusPx = baseRadiusPx * 0.90f,
+                rx = 1.08f + cos(t * 0.46f) * 0.34f,
+                ry = -0.45f - sin(t * 0.38f) * 0.36f,
+                rz = -0.52f + cos(t * 0.30f) * 0.24f,
+                spin = -t * 0.78f + 1.1f,
+                bandColor = if (liquid) Color(0xFFFFA8DC) else Color(0xFFA9C6FF),
+                nodeColor = Color(0xFFA78BFA),
+            )
+        )
+        if (ringCount >= 3) {
+            add(
+                GimbalRingSpec(
+                    radiusPx = baseRadiusPx * 0.76f,
+                    rx = 0.65f + sin(t * 0.52f) * 0.42f,
+                    ry = t * 0.32f,
+                    rz = 0.18f + cos(t * 0.36f) * 0.25f,
+                    spin = t * 0.95f + 2.3f,
+                    bandColor = Color(0xFFFDE047),
+                    nodeColor = Color.White,
+                )
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier.size(width = stageW, height = stageH),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (config.ringGlow) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .zIndex(0f)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color(0x28FDE047),
+                                accentColor.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            )
                         )
-                    } else {
-                        val initials = item.id.filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { "M" }
-                        Text(
-                            text = initials,
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
+                    )
+            )
+        }
+
+        // BACK 3D RING ARCS (z < 0, behind mascot)
+        if (config.ringGlow && orbitAlpha > 0.01f) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(1f)
+                    .alpha(orbitAlpha)
+            ) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                rings.forEach { drawGimbalRingHalf(it, cx, cy, focalPx, drawBack = true) }
+            }
+        }
+
+        // CENTER HERO ARTWORK (z == 0, unboxed mascot or adaptive rounded GIF/MP4)
+        val centerModifier = if (hasCustomArtwork) {
+            Modifier
+                .zIndex(10f)
+                .size(width = artW, height = artH)
+                .clip(RoundedCornerShape(14.dp))
+        } else {
+            Modifier
+                .zIndex(10f)
+                .size(width = artW, height = artH)
+        }
+        Box(
+            modifier = centerModifier,
+            contentAlignment = Alignment.Center,
+            content = centerContent,
+        )
+
+        // FRONT 3D RING ARCS (z >= 0, sweeping in front of mascot)
+        if (config.ringGlow && orbitAlpha > 0.01f) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(15f)
+                    .alpha(orbitAlpha)
+            ) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                rings.forEach { drawGimbalRingHalf(it, cx, cy, focalPx, drawBack = false) }
+            }
+        }
+
+        // 3D FORESHORTENED MOD ICONS (split behind zIndex 2..8 vs in front zIndex 20..30!)
+        if (orbitAlpha > 0.01f && orbitItems.isNotEmpty()) {
+            val total = orbitItems.size
+            orbitItems.forEachIndexed { idx, item ->
+                val ring = rings[idx % rings.size]
+                val slot = idx / rings.size
+                val perRing = (total + rings.size - 1) / rings.size
+                val a = ring.spin + (slot.toFloat() / perRing.coerceAtLeast(1)) * (2f * PI.toFloat())
+                val p3 = rot3D(cos(a) * ring.radiusPx, sin(a) * ring.radiusPx, 0f, ring.rx, ring.ry, ring.rz)
+                val pr = project3D(p3, 0f, 0f, focalPx)
+                val depthNorm = ((pr.z / ring.radiusPx) + 1f).coerceIn(0f, 2f) * 0.5f
+
+                val perspScale = 0.64f + depthNorm * 0.58f
+                val finalScale = if (item.state == OrbitItemState.ACTIVE) perspScale * 1.18f else perspScale
+                val rotY = (p3.x / ring.radiusPx) * 34f
+                val rotX = -(p3.y / ring.radiusPx) * 24f
+                val baseAlpha = when (item.state) {
+                    OrbitItemState.ACTIVE -> 1f
+                    OrbitItemState.DONE -> 0.94f
+                    OrbitItemState.QUEUED -> 0.50f
+                }
+                val finalAlpha = baseAlpha * (0.34f + depthNorm * 0.66f) * orbitAlpha
+                val itemZ = if (pr.z < 0f) 2f + depthNorm * 5f else 20f + depthNorm * 10f
+
+                val borderColor = when (item.state) {
+                    OrbitItemState.ACTIVE -> Color(0xFFFDE047)
+                    OrbitItemState.DONE -> Color(0xFF34D399)
+                    OrbitItemState.QUEUED -> Color.White.copy(alpha = 0.22f)
+                }
+                val borderWidth = if (item.state == OrbitItemState.ACTIVE) 2.dp else 1.dp
+                val tileBg = if (item.bitmap != null) Color(0xCC121828) else modAccentColor(item.id).copy(alpha = 0.88f)
+
+                Box(
+                    modifier = Modifier
+                        .zIndex(itemZ)
+                        .offset { IntOffset(pr.sx.roundToInt(), pr.sy.roundToInt()) }
+                        .graphicsLayer {
+                            scaleX = finalScale
+                            scaleY = finalScale
+                            rotationY = rotY
+                            rotationX = rotX
+                            cameraDistance = camDist
+                            alpha = finalAlpha
+                        }
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(tileBg)
+                        .border(borderWidth, borderColor, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OrbitModTileInner(item)
                 }
             }
         }
@@ -562,6 +918,7 @@ internal fun SegmentedModProgressBlock(
     fraction: Float,
     modLoad: ModLoadSnapshot?,
     skin: String,
+    showStages: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val liquid = skin == "liquid"
@@ -627,8 +984,8 @@ internal fun SegmentedModProgressBlock(
 
         Spacer(Modifier.height(7.dp))
 
-        // Unified 5-segment milestone bar during mod load, or sleek single bar during pre-mod boot
-        if (isModActive && modLoad != null) {
+        // Unified 5-segment milestone bar during mod load, or sleek single bar during pre-mod boot / when disabled
+        if (isModActive && showStages && modLoad != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),

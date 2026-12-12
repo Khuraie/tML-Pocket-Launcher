@@ -43,6 +43,7 @@ internal class LauncherUi(
     fun operationRunning(name: String) = state.optBoolean("operationBusy") && state.optString("operation") == name
     var loadingBackgroundVersion by mutableIntStateOf(0)
     var loadingArtworkVersion by mutableIntStateOf(0)
+    var loadingAudioVersion by mutableIntStateOf(0)
     var wallpaperVersion by mutableIntStateOf(0)
     var updateCheck by mutableIntStateOf(0)
     val history = mutableStateListOf<SessionEntry>()
