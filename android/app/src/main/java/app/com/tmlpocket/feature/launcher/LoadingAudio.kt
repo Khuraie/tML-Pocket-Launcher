@@ -77,6 +77,7 @@ internal class LoadingMusicPlayer(
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var currentVolume = initialVolume.coerceIn(0f, 1f)
+    private var paused = false
     private var fading = false
     private var released = false
 
@@ -95,7 +96,7 @@ internal class LoadingMusicPlayer(
                 mp.isLooping = true
                 mp.setVolume(currentVolume, currentVolume)
                 mp.setOnPreparedListener {
-                    if (!released && !fading) runCatching { it.start() }
+                    if (!released && !fading && !paused) runCatching { it.start() }
                 }
                 mp.setOnErrorListener { _, _, _ ->
                     releaseNow()
@@ -118,11 +119,13 @@ internal class LoadingMusicPlayer(
 
     fun pause() {
         if (released || fading) return
+        paused = true
         runCatching { if (player?.isPlaying == true) player?.pause() }
     }
 
     fun resume() {
         if (released || fading) return
+        paused = false
         runCatching { if (player?.isPlaying == false) player?.start() }
     }
 

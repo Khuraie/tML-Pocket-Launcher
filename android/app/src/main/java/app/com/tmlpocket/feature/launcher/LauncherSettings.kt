@@ -120,6 +120,7 @@ class LauncherSettings(private val context: Context) {
                 "loadingOrbitSpeed" -> require(value in listOf("slow", "normal", "fast"))
                 "loadingOrbitIcons" -> require(value is Number && value.toInt() in 4..12)
                 "loadingOrbitScale" -> require(value is Number && value.toInt() in 75..135)
+                "loadingArtworkScale" -> require(value is Number && value.toInt() in 50..160)
                 "loadingMusicVolume" -> require(value is Number && value.toInt() in 0..100)
                 "loadingRingGlow",
                 "loadingShowStages",

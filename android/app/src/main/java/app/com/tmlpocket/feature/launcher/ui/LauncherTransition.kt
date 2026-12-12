@@ -36,11 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
-import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -79,26 +75,6 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
     val liquid = skin == "liquid"
     val colors = MaterialTheme.colorScheme
     val config = remember(ui.preferences) { LoadingUiConfig.fromPreferences(ui.preferences) }
-
-    // Play custom MP3/MP4 background loading music; pause if user backgrounds app, fade out smoothly on Main Menu entry.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(ui.launching, ui.loadingAudioVersion, config.musicVolume) {
-        val musicPlayer = if (ui.launching && config.musicVolume > 0.001f) {
-            LoadingMusicPlayer(context, config.musicVolume)
-        } else null
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_STOP -> musicPlayer?.pause()
-                Lifecycle.Event.ON_START -> musicPlayer?.resume()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            musicPlayer?.fadeOutAndRelease(360L)
-        }
-    }
 
     // Combine real startup milestones with a gentle creep only before live mod progress arrives.
     var creepPercent by remember { mutableFloatStateOf(0f) }

@@ -51,7 +51,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.ui.AdaptiveOrbitStage
@@ -84,6 +86,14 @@ internal class ModReloadOverlay(
     private val motion = preferences.optBoolean("motion", true)
     private val config = LoadingUiConfig.fromPreferences(preferences)
     private var reloadMusicPlayer: LoadingMusicPlayer? = null
+
+    fun pauseMusic() {
+        reloadMusicPlayer?.pause()
+    }
+
+    fun resumeMusic() {
+        reloadMusicPlayer?.resume()
+    }
 
     private var mode by mutableStateOf(Mode.IDLE)
     private var snapshot by mutableStateOf(ModLoadSnapshot())
@@ -275,6 +285,8 @@ internal class ModReloadOverlay(
             ModLoadIconLoader.buildOrbitWindow(iconIndex, snap.modId, seenModIds, config.orbitIcons)
         }
 
+        val hasCustomArtwork = remember { LoadingArtwork.custom(activity, background = false).isFile }
+        val aspectRatio = remember { LoadingArtwork.aspectRatio(activity, background = false) }
         val animatedFraction by animateFloatAsState(
             targetValue = (percent / 100f).coerceIn(0f, 1f),
             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
@@ -323,8 +335,8 @@ internal class ModReloadOverlay(
                     .padding(horizontal = 28.dp),
             ) {
                 AdaptiveOrbitStage(
-                    aspectRatio = 1f,
-                    hasCustomArtwork = false,
+                    aspectRatio = aspectRatio,
+                    hasCustomArtwork = hasCustomArtwork,
                     orbitActive = true,
                     orbitItems = orbitItems,
                     motion = motion,
@@ -332,7 +344,11 @@ internal class ModReloadOverlay(
                     accentColor = config.customBarStart ?: if (liquid) Color(0xFF60D5FF) else colors.primary,
                     config = config,
                 ) {
-                    TmlGearTreeEmblem(motion = motion)
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { LoadingArtwork.view(it, skin, motion, background = false) },
+                        onRelease = { if (it is android.webkit.WebView) it.destroy() },
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 SegmentedModProgressBlock(

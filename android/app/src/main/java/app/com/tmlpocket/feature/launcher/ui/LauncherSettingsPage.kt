@@ -304,6 +304,10 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
     var dragOrbitScale by remember(savedOrbitScale) { mutableStateOf<Int?>(null) }
     val effectiveOrbitScale = dragOrbitScale ?: savedOrbitScale
 
+    val savedArtworkScale = p.optInt("loadingArtworkScale", 100).coerceIn(50, 160)
+    var dragArtworkScale by remember(savedArtworkScale) { mutableStateOf<Int?>(null) }
+    val effectiveArtworkScale = dragArtworkScale ?: savedArtworkScale
+
     val savedMusicVol = p.optInt("loadingMusicVolume", 75).coerceIn(0, 100)
     var dragMusicVol by remember(savedMusicVol) { mutableStateOf<Int?>(null) }
     val effectiveMusicVol = dragMusicVol ?: savedMusicVol
@@ -371,6 +375,23 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
     }
 
     SettingToggle(ui, "loadingMuteGameMusic", "加载时静音 tML 原生音乐", true)
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(ui.t("加载动画大小"), fontSize = 13.sp)
+            Text("$effectiveArtworkScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+            value = effectiveArtworkScale.toFloat(),
+            onValueChange = { dragArtworkScale = it.roundToInt().coerceIn(50, 160) },
+            onValueChangeFinished = {
+                dragArtworkScale?.let { ui.save("loadingArtworkScale", it) }
+                dragArtworkScale = null
+            },
+            valueRange = 50f..160f,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 
     Choice(
         ui,

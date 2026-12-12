@@ -180,6 +180,7 @@ internal data class LoadingUiConfig(
     val orbitSpeed: String = "normal",    // "slow" | "normal" | "fast"
     val orbitIcons: Int = 8,              // 4..12
     val orbitScale: Float = 1f,           // 0.75..1.35
+    val artworkScale: Float = 1f,         // 0.50..1.60
     val ringGlow: Boolean = true,
     val showStages: Boolean = true,
     val showTimer: Boolean = true,
@@ -216,6 +217,7 @@ internal data class LoadingUiConfig(
             } ?: "normal",
             orbitIcons = prefs.optInt("loadingOrbitIcons", 8).coerceIn(4, 12),
             orbitScale = (prefs.optInt("loadingOrbitScale", 100).coerceIn(75, 135) / 100f),
+            artworkScale = (prefs.optInt("loadingArtworkScale", 100).coerceIn(50, 160) / 100f),
             ringGlow = prefs.optBoolean("loadingRingGlow", true),
             showStages = prefs.optBoolean("loadingShowStages", true),
             showTimer = prefs.optBoolean("loadingShowTimer", true),
@@ -531,14 +533,17 @@ internal fun AdaptiveOrbitStage(
 
     val ratio = aspectRatio.coerceIn(0.55f, 2.2f)
     val scale = config.orbitScale
-    // Built-in mascot floats large & unboxed like Stable; custom GIF/MP4 scales adaptively by aspect ratio.
-    val (artW, artH) = if (!hasCustomArtwork) {
-        126.dp to 112.dp
+    val artScale = config.artworkScale
+    // Built-in mascot floats large & unboxed like Stable; custom GIF/MP4 scales adaptively by aspect ratio & user size.
+    val (baseW, baseH) = if (!hasCustomArtwork) {
+        126f to 112f
     } else when {
-        ratio > 1.25f -> (92f * ratio).coerceIn(116f, 168f).dp to 92.dp
-        ratio < 0.85f -> (106f * ratio).coerceIn(66f, 88f).dp to 106.dp
-        else -> 108.dp to 108.dp
+        ratio > 1.25f -> (92f * ratio).coerceIn(116f, 168f) to 92f
+        ratio < 0.85f -> (106f * ratio).coerceIn(66f, 88f) to 106f
+        else -> 108f to 108f
     }
+    val artW = (baseW * artScale).coerceIn(48f, 230f).dp
+    val artH = (baseH * artScale).coerceIn(48f, 175f).dp
     val showOrbit = config.orbitStyle != "off" && orbitActive && orbitItems.isNotEmpty()
     val rx = (artW / 2 + 30.dp) * scale
     val ry = (artH / 2 + 24.dp) * scale
@@ -727,16 +732,19 @@ private fun OphanimOrbitStage(
     centerContent: @Composable BoxScope.() -> Unit,
 ) {
     val ratio = aspectRatio.coerceIn(0.55f, 2.2f)
-    val (artW, artH) = if (!hasCustomArtwork) {
-        118.dp to 104.dp
+    val artScale = config.artworkScale
+    val (baseW, baseH) = if (!hasCustomArtwork) {
+        118f to 104f
     } else when {
-        ratio > 1.25f -> (86f * ratio).coerceIn(112f, 158f).dp to 86.dp
-        ratio < 0.85f -> (98f * ratio).coerceIn(62f, 84f).dp to 98.dp
-        else -> 102.dp to 102.dp
+        ratio > 1.25f -> (86f * ratio).coerceIn(112f, 158f) to 86f
+        ratio < 0.85f -> (98f * ratio).coerceIn(62f, 84f) to 98f
+        else -> 102f to 102f
     }
+    val artW = (baseW * artScale).coerceIn(48f, 220f).dp
+    val artH = (baseH * artScale).coerceIn(48f, 168f).dp
     val baseRadiusDp = (maxOf(artW.value, artH.value) * 0.78f + 16f) * config.orbitScale
-    val stageW = (baseRadiusDp * 2.55f).coerceIn(220f, 360f).dp
-    val stageH = (baseRadiusDp * 1.65f).coerceIn(154f, 200f).dp
+    val stageW = (baseRadiusDp * 2.55f).coerceIn(220f, 400f).dp
+    val stageH = (baseRadiusDp * 1.65f).coerceIn(154f, 230f).dp
 
     val orbitAlpha by animateFloatAsState(
         targetValue = if (orbitActive && orbitItems.isNotEmpty()) 1f else 0f,

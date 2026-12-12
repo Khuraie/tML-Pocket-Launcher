@@ -45,6 +45,7 @@ import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.ui.launcherColors
 import androidx.compose.ui.graphics.toArgb
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CompletableFuture
@@ -144,6 +145,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
     private var overlay: GameOverlay? = null
     private var modReloadOverlay: ModReloadOverlay? = null
+    private var bootMusicPlayer: LoadingMusicPlayer? = null
     private var toolsOverlay: GameToolsOverlay? = null
     private var startupView: View? = null
     private var startupStatusText: TextView? = null
@@ -316,6 +318,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
         val strings = launcherSettings.localizedContext(preferences)
         updateStartupStatus(strings.getString(R.string.launch_prepare), 26)
+        val bootMusicVol = preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
+        if (bootMusicVol > 0.001f) {
+            bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol)
+        }
         AndroidBridge.attach(this)
         bridgeAttached = true
         AndroidBridge.setAdpfEnabled(preferences.optBoolean("adpfEnabled", true))
@@ -588,6 +594,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         bootModLoadActive = false
         if (bridgeAttached) AndroidBridge.setStartupLoading(false)
         val fastReveal = lastModLoadError || failed
+        bootMusicPlayer?.fadeOutAndRelease(if (fastReveal) 140L else 360L)
+        bootMusicPlayer = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Paint a theme-matched reveal veil over sdlSurface, unhide the already-rendering
             // Terraria Main Menu underneath, then smoothly fade + scale the veil away.
@@ -675,6 +683,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onPause() {
         viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        bootMusicPlayer?.pause()
+        modReloadOverlay?.pauseMusic()
         inlineName.close()
         activityResumed = false
         if (!sdlLoadFailed() && sdlHasFocus() && !hasWindowFocus()) {
@@ -692,6 +702,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onResume() {
         activityResumed = true
+        bootMusicPlayer?.resume()
+        modReloadOverlay?.resumeMusic()
         verifyHardwareDeviceStillConnected()
         sdlOnResume()
         viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
@@ -892,6 +904,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         documentSelection = null
         if (!failed) crashSession?.let { GameCrashReports.normalExit(this, it) }
         removeStartupView()
+        bootMusicPlayer?.releaseNow()
+        bootMusicPlayer = null
         releaseModReloadOverlay()
         toolsOverlay?.closeMenu()
         failureDismissed?.countDown()
