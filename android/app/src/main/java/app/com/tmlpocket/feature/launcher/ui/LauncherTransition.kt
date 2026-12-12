@@ -169,7 +169,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         listOf(modLoad.stageLabel, modLoad.sub).filter { it.isNotBlank() }.joinToString(" · ")
             .ifBlank { description }
     } else description
-    val accentColor = if (isModLoading && !modLoad?.modId.isNullOrBlank()) {
+    val accentColor = config.customBarStart ?: if (isModLoading && !modLoad?.modId.isNullOrBlank()) {
         Color(0xFF60D5FF)
     } else if (liquid) Color(0xFFFF8EC7) else colors.primary
 
@@ -225,6 +225,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
                 modLoad = modLoad,
                 skin = skin,
                 showStages = config.showStages,
+                config = config,
             )
         }
     }

@@ -329,7 +329,7 @@ internal class ModReloadOverlay(
                     orbitItems = orbitItems,
                     motion = motion,
                     liquid = liquid,
-                    accentColor = if (liquid) Color(0xFF60D5FF) else colors.primary,
+                    accentColor = config.customBarStart ?: if (liquid) Color(0xFF60D5FF) else colors.primary,
                     config = config,
                 ) {
                     TmlGearTreeEmblem(motion = motion)
@@ -344,6 +344,7 @@ internal class ModReloadOverlay(
                     modLoad = snap.copy(active = true),
                     skin = skin,
                     showStages = config.showStages,
+                    config = config,
                 )
             }
 

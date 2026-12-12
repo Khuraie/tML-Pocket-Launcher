@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
@@ -183,6 +184,8 @@ internal data class LoadingUiConfig(
     val showStages: Boolean = true,
     val showTimer: Boolean = true,
     val musicVolume: Float = 0.75f,
+    val barColorHex: String = "",
+    val barColorEndHex: String = "",
 ) {
     val speedMultiplier: Float
         get() = when (orbitSpeed) {
@@ -191,7 +194,19 @@ internal data class LoadingUiConfig(
             else -> 1f
         }
 
+    val customBarStart: Color?
+        get() = parseHexColorOrNull(barColorHex)
+
+    val customBarEnd: Color?
+        get() = parseHexColorOrNull(barColorEndHex) ?: customBarStart?.let { lerp(it, Color.White, 0.30f) }
+
     companion object {
+        fun parseHexColorOrNull(raw: String): Color? {
+            if (!Regex("^#[0-9a-fA-F]{6}$").matches(raw)) return null
+            val rgb = raw.substring(1).toIntOrNull(16) ?: return null
+            return Color(0xFF000000.toInt() or rgb)
+        }
+
         fun fromPreferences(prefs: JSONObject): LoadingUiConfig = LoadingUiConfig(
             orbitStyle = prefs.optString("loadingOrbitStyle", "classic").takeIf {
                 it in listOf("classic", "ophanim2", "ophanim3", "off")
@@ -205,6 +220,8 @@ internal data class LoadingUiConfig(
             showStages = prefs.optBoolean("loadingShowStages", true),
             showTimer = prefs.optBoolean("loadingShowTimer", true),
             musicVolume = (prefs.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f),
+            barColorHex = prefs.optString("loadingBarColor", ""),
+            barColorEndHex = prefs.optString("loadingBarColorEnd", ""),
         )
     }
 }
@@ -919,23 +936,32 @@ internal fun SegmentedModProgressBlock(
     modLoad: ModLoadSnapshot?,
     skin: String,
     showStages: Boolean = true,
+    config: LoadingUiConfig = LoadingUiConfig(),
     modifier: Modifier = Modifier,
 ) {
     val liquid = skin == "liquid"
     val colors = MaterialTheme.colorScheme
     val trackShape = RoundedCornerShape(if (skin == "tml") 2.dp else 999.dp)
     val trackColor = if (liquid) Color(0xEA232A42) else colors.surfaceVariant
+    val customStart = config.customBarStart
+    val customEnd = config.customBarEnd
     val fillBrush = Brush.horizontalGradient(
-        colors = if (liquid) listOf(
-            Color(0xFFFF8EC7),
-            Color(0xFFA78BFA),
-            Color(0xFF60D5FF),
-        ) else listOf(colors.outline, colors.primary),
+        colors = if (customStart != null && customEnd != null) {
+            listOf(customStart, customEnd)
+        } else if (liquid) {
+            listOf(
+                Color(0xFFFF8EC7),
+                Color(0xFFA78BFA),
+                Color(0xFF60D5FF),
+            )
+        } else {
+            listOf(colors.outline, colors.primary)
+        },
     )
     val inkColor = if (liquid) Color(0xFFF6F7FB) else colors.onSurface
     val mutedColor = if (liquid) Color(0xFF9AA8C7) else colors.onSurfaceVariant
-    val pctColor = if (liquid) Color(0xFFFFCBE5) else colors.primary
-    val doneLabelColor = if (liquid) Color(0xFF93C5FD) else colors.primary.copy(alpha = 0.85f)
+    val pctColor = customEnd ?: if (liquid) Color(0xFFFFCBE5) else colors.primary
+    val doneLabelColor = customEnd?.copy(alpha = 0.88f) ?: if (liquid) Color(0xFF93C5FD) else colors.primary.copy(alpha = 0.85f)
 
     val isModActive = modLoad?.active == true
 

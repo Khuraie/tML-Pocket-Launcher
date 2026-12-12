@@ -40,6 +40,9 @@ import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.runtime.GameRuntime
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import app.com.tmlpocket.feature.launcher.LauncherFont
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LoadingAudio
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
@@ -184,6 +187,7 @@ private fun AppearanceSettings(ui: LauncherUi) {
         Choice(ui, "界面语言", p.optString("language","system"), mapOf("system" to "跟随系统", "zh-CN" to "简体中文", "en" to "English", "ru" to "Русский", "es" to "Español", "pt" to "Português")) { ui.save("language",it) }
         ThemeModeRow(ui)
         Choice(ui, "主题样式", p.launcherThemeStyle, mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.launcherThemeStyle == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
+        LauncherFontSettings(ui)
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
         AnimationSettings(ui)
@@ -417,6 +421,232 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
 
     SettingToggle(ui, "loadingShowStages", "五段式加载进度条", true)
     SettingToggle(ui, "loadingShowTimer", "显示加载计时器", true)
+    LoadingBarColorSettings(ui)
+}
+
+@Composable
+private fun LauncherFontSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val hasCustomFont = remember(ui.launcherFontVersion) { LauncherFont.custom(context).isFile }
+    val selectedFont = ui.preferences.optString("launcherFont", "system")
+
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LauncherFont.import(context, uri) }
+                    ui.launcherFontVersion++
+                    ui.save("launcherFont", "custom")
+                    ui.notify(ui.t("已应用自定义字体"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LauncherFont.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("字体文件导入失败"))
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val options = buildMap {
+        put("system", "系统默认")
+        put("sans", "无衬线")
+        put("serif", "衬线体")
+        put("mono", "等宽体")
+        put("cursive", "手写体")
+        if (hasCustomFont) put("custom", "自定义字体")
+    }
+    Choice(ui, "启动器字体", if (selectedFont == "custom" && !hasCustomFont) "system" else selectedFont, options) {
+        ui.save("launcherFont", it)
+    }
+    SettingsRow(ui, "导入自定义字体", "支持 TTF / OTF 字体文件，实时生效于启动器与加载界面。") {
+        TextButton(
+            enabled = !busy,
+            onClick = { fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*")) },
+        ) {
+            Text(ui.t("选择 TTF/OTF"))
+        }
+        if (hasCustomFont) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (LauncherFont.clear(context)) {
+                        ui.launcherFontVersion++
+                        if (selectedFont == "custom") ui.save("launcherFont", "system")
+                    } else {
+                        ui.notify(ui.t("无法清除自定义字体"))
+                    }
+                },
+            ) {
+                Text(ui.t("恢复默认字体"))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LoadingBarColorSettings(ui: LauncherUi) {
+    val p = ui.preferences
+    val startHex = p.optString("loadingBarColor", "")
+    val endHex = p.optString("loadingBarColorEnd", "")
+    var pickerOpen by remember { mutableStateOf(false) }
+
+    val presets = listOf(
+        Triple("主题默认", "", ""),
+        Triple("樱粉", "#ff8ec7", "#60d5ff"),
+        Triple("深海蓝", "#3b82f6", "#22d3ee"),
+        Triple("翡翠绿", "#10b981", "#a3e635"),
+        Triple("耀阳金", "#f59e0b", "#fde047"),
+        Triple("绯红", "#ef4444", "#fb923c"),
+        Triple("星紫", "#8b5cf6", "#ec4899"),
+    )
+
+    val previewColors = run {
+        val c1 = LoadingUiConfig.parseHexColorOrNull(startHex)
+        val c2 = LoadingUiConfig.parseHexColorOrNull(endHex) ?: c1?.let { androidx.compose.ui.graphics.lerp(it, Color.White, 0.30f) }
+        if (c1 != null && c2 != null) listOf(c1, c2)
+        else listOf(Color(0xFFFF8EC7), Color(0xFFA78BFA), Color(0xFF60D5FF))
+    }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(ui.t("加载进度条颜色"), fontSize = 13.sp)
+                Text(
+                    if (startHex.isEmpty()) ui.t("当前跟随主题默认渐变") else "$startHex → ${endHex.ifEmpty { ui.t("自动高光") }}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box(
+                Modifier
+                    .width(72.dp)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Brush.horizontalGradient(previewColors))
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp)),
+            )
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            presets.forEach { (label, sHex, eHex) ->
+                val selected = startHex.equals(sHex, ignoreCase = true) && endHex.equals(eHex, ignoreCase = true)
+                val dotColor = LoadingUiConfig.parseHexColorOrNull(sHex) ?: MaterialTheme.colorScheme.primary
+                LauncherButton(
+                    selected = selected,
+                    onClick = {
+                        ui.run {
+                            ui.request(
+                                "settings.save",
+                                params("preferences" to params("loadingBarColor" to sHex, "loadingBarColorEnd" to eHex)),
+                            )
+                        }
+                    },
+                ) {
+                    if (sHex.isNotEmpty()) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+                    }
+                    Text(ui.t(label), fontSize = 12.sp)
+                }
+            }
+            LauncherButton(onClick = { pickerOpen = true }) {
+                Text(ui.t("自定义 RGB"), fontSize = 12.sp)
+            }
+        }
+    }
+
+    if (pickerOpen) {
+        LoadingBarColorDialog(
+            ui = ui,
+            initialStartHex = startHex.ifEmpty { "#ff8ec7" },
+            initialEndHex = endHex.ifEmpty { "#60d5ff" },
+            onDismiss = { pickerOpen = false },
+            onConfirm = { sHex, eHex ->
+                pickerOpen = false
+                ui.run {
+                    ui.request(
+                        "settings.save",
+                        params("preferences" to params("loadingBarColor" to sHex, "loadingBarColorEnd" to eHex)),
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LoadingBarColorDialog(
+    ui: LauncherUi,
+    initialStartHex: String,
+    initialEndHex: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    fun hexToRgb(hex: String, fallback: Int): Int =
+        hex.removePrefix("#").toIntOrNull(16)?.and(0xFFFFFF) ?: fallback
+
+    var editingEnd by remember { mutableStateOf(false) }
+    var startRgb by rememberSaveable { mutableIntStateOf(hexToRgb(initialStartHex, 0xFF8EC7)) }
+    var endRgb by rememberSaveable { mutableIntStateOf(hexToRgb(initialEndHex, 0x60D5FF)) }
+    val activeRgb = if (editingEnd) endRgb else startRgb
+    val startHex = "#%06x".format(startRgb)
+    val endHex = "#%06x".format(endRgb)
+
+    LauncherAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(ui.t("自定义进度条渐变色")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFF000000.toInt() or startRgb),
+                                    Color(0xFF000000.toInt() or endRgb),
+                                )
+                            )
+                        )
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LauncherButton(selected = !editingEnd, onClick = { editingEnd = false }, modifier = Modifier.weight(1f)) {
+                        Text("${ui.t("起点")} $startHex", fontSize = 12.sp)
+                    }
+                    LauncherButton(selected = editingEnd, onClick = { editingEnd = true }, modifier = Modifier.weight(1f)) {
+                        Text("${ui.t("终点")} $endHex", fontSize = 12.sp)
+                    }
+                }
+                listOf("R", "G", "B").forEachIndexed { index, label ->
+                    val shift = 16 - index * 8
+                    val channel = (activeRgb shr shift) and 255
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(label, fontSize = 12.sp, modifier = Modifier.width(16.dp))
+                        Slider(
+                            value = channel.toFloat(),
+                            onValueChange = { v ->
+                                val next = (activeRgb and (255 shl shift).inv()) or (v.roundToInt().coerceIn(0, 255) shl shift)
+                                if (editingEnd) endRgb = next else startRgb = next
+                            },
+                            valueRange = 0f..255f,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("$channel", fontSize = 11.sp, modifier = Modifier.width(28.dp))
+                    }
+                }
+            }
+        },
+        dismissButton = { LauncherButton(onClick = onDismiss) { Text(ui.t("取消")) } },
+        confirmButton = { LauncherButton(onClick = { onConfirm(startHex, endHex) }) { Text(ui.t("确定")) } },
+    )
 }
 
 @Composable
