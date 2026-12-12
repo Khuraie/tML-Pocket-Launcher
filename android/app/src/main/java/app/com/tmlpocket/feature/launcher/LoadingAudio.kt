@@ -77,6 +77,7 @@ internal class LoadingMusicPlayer(
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var currentVolume = initialVolume.coerceIn(0f, 1f)
+    private var prepared = false
     private var paused = false
     private var fading = false
     private var released = false
@@ -96,15 +97,21 @@ internal class LoadingMusicPlayer(
                 mp.isLooping = true
                 mp.setVolume(currentVolume, currentVolume)
                 mp.setOnPreparedListener {
-                    if (!released && !fading && !paused) runCatching { it.start() }
+                    prepared = true
+                    if (!released && !fading && !paused) {
+                        runCatching { it.start() }
+                            .onFailure { err -> android.util.Log.w("tMLPocketAudio", "Loading music start failed", err) }
+                    }
                 }
-                mp.setOnErrorListener { _, _, _ ->
+                mp.setOnErrorListener { _, what, extra ->
+                    android.util.Log.w("tMLPocketAudio", "Loading music MediaPlayer error what=$what extra=$extra")
                     releaseNow()
                     true
                 }
                 mp.prepareAsync()
                 player = mp
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                android.util.Log.w("tMLPocketAudio", "Loading music init failed", err)
                 runCatching { mp.release() }
             }
         }
@@ -112,7 +119,7 @@ internal class LoadingMusicPlayer(
 
     fun setVolume(volume: Float) {
         currentVolume = volume.coerceIn(0f, 1f)
-        if (!fading && !released) {
+        if (prepared && !fading && !released) {
             runCatching { player?.setVolume(currentVolume, currentVolume) }
         }
     }
@@ -120,19 +127,27 @@ internal class LoadingMusicPlayer(
     fun pause() {
         if (released || fading) return
         paused = true
-        runCatching { if (player?.isPlaying == true) player?.pause() }
+        if (prepared) {
+            runCatching { if (player?.isPlaying == true) player?.pause() }
+        }
     }
 
     fun resume() {
         if (released || fading) return
         paused = false
-        runCatching { if (player?.isPlaying == false) player?.start() }
+        if (prepared) {
+            runCatching { if (player?.isPlaying == false) player?.start() }
+        }
     }
 
     fun fadeOutAndRelease(durationMs: Long = 360L) {
         if (released || fading) return
         val mp = player ?: run {
             released = true
+            return
+        }
+        if (!prepared) {
+            releaseNow()
             return
         }
         fading = true
@@ -160,11 +175,13 @@ internal class LoadingMusicPlayer(
     fun releaseNow() {
         if (released) return
         released = true
+        val wasPrepared = prepared
+        prepared = false
         handler.removeCallbacksAndMessages(null)
         val mp = player
         player = null
         if (mp != null) {
-            runCatching { if (mp.isPlaying) mp.stop() }
+            if (wasPrepared) runCatching { if (mp.isPlaying) mp.stop() }
             runCatching { mp.release() }
         }
     }
