@@ -183,6 +183,7 @@ internal class LauncherUi(
     var launchStage by mutableIntStateOf(0)
     var launchProgressPercent by mutableIntStateOf(0)
     var modLoad by mutableStateOf<ModLoadSnapshot?>(null)
+    var launchModsDir by mutableStateOf("")
     var handoff by mutableStateOf(false)
     var launchError by mutableStateOf("")
     var lastLaunch = JSONObject()
@@ -190,6 +191,7 @@ internal class LauncherUi(
         launching = false
         launchProgressPercent = 0
         modLoad = null
+        launchModsDir = ""
         missingPe = false
         handoff = false
         launchError = ""

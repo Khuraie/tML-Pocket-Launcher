@@ -117,12 +117,13 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
     )
     val displayPercent = (animatedFraction * 100f).roundToInt().coerceIn(0, 100)
 
+    val hasCustomArtwork = remember(ui.loadingArtworkVersion) {
+        LoadingArtwork.custom(context, background = false).isFile
+    }
     val aspectRatio = remember(ui.loadingArtworkVersion) {
         LoadingArtwork.aspectRatio(context, background = false)
     }
-    val modsDir = remember(ui.state) {
-        ui.state.optJSONObject("storage")?.optString("mods").orEmpty()
-    }
+    val modsDir = ui.launchModsDir
     val seenModIds = remember(ui.launching) { mutableStateListOf<String>() }
     LaunchedEffect(modLoad?.modId) {
         val id = modLoad?.modId.orEmpty()
@@ -177,6 +178,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         ) {
             AdaptiveOrbitStage(
                 aspectRatio = aspectRatio,
+                hasCustomArtwork = hasCustomArtwork,
                 orbitActive = isModLoading,
                 orbitItems = orbitItems,
                 motion = motion,

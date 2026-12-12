@@ -311,6 +311,7 @@ internal class ModReloadOverlay(
             ) {
                 AdaptiveOrbitStage(
                     aspectRatio = 1f,
+                    hasCustomArtwork = false,
                     orbitActive = true,
                     orbitItems = orbitItems,
                     motion = motion,
@@ -460,7 +461,7 @@ private fun TmlGearTreeEmblem(motion: Boolean) {
         deg
     } else 0f
 
-    Canvas(Modifier.size(48.dp)) {
+    Canvas(Modifier.size(76.dp)) {
         val cx = size.width / 2f
         val cy = size.height / 2f
         val r = size.minDimension * 0.34f

@@ -40,7 +40,7 @@ object GameRuntime {
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
             strings.getString(R.string.launch_prepare),
-            52,
+            26,
         )
         val runtime = DotnetRuntime.forLaunch(preferences.optString("dotnetRuntime")) { AssetBootstrap.net11Installed(context) }
         var lastProgress = ""
@@ -49,7 +49,7 @@ object GameRuntime {
             val detail = if (stage == "assets") strings.getString(R.string.launch_pe_warm, pct)
                 else strings.getString(R.string.launch_pe_read)
             if (detail != lastProgress) {
-                AndroidBridge.setStartupStatus(strings.getString(R.string.launch_ready), detail, 52 + pct / 11)
+                AndroidBridge.setStartupStatus(strings.getString(R.string.launch_ready), detail, 26 + pct / 20)
                 lastProgress = detail
             }
             true
@@ -59,7 +59,7 @@ object GameRuntime {
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
             strings.getString(R.string.launch_prepare),
-            62,
+            31,
         )
         setEnvironment("DOTNET_ROOT", prepared.runtimeRoot)
         setEnvironment("HOME", prepared.userDataDirectory)
@@ -247,7 +247,7 @@ object GameRuntime {
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_entering),
             strings.getString(R.string.launch_waiting_frame),
-            70,
+            33,
         )
         val result =
             NativeCoreClr.nativeLaunch(

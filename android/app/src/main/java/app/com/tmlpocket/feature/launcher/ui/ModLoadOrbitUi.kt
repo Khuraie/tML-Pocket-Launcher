@@ -183,7 +183,30 @@ internal data class ModIconIndex(
 /** Reads enabled mod order and small 64px bitmaps from .tmod archives asynchronously on IO. */
 internal object ModLoadIconLoader {
     private const val MAX_ORBIT_ICONS = 8
-    private const val MAX_DECODED_ICONS = 32
+    private const val MAX_DECODED_ICONS = 40
+
+    fun resolveModsDir(context: android.content.Context, explicitPath: String): String {
+        if (explicitPath.isNotBlank() && File(explicitPath).isDirectory) return explicitPath
+        return runCatching {
+            File(app.com.tmlpocket.feature.installation.GameStorage(context).userData(), "Mods").absolutePath
+        }.getOrDefault("")
+    }
+
+    private fun collectTmodFiles(modsDir: File): List<File> {
+        val out = ArrayList<File>()
+        modsDir.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+            .sortedBy { it.name }
+            .forEach(out::add)
+        // Also scan Workshop mod folder next to Mods/ if present
+        val workshopRoot = File(modsDir.parentFile, "workshop/content/1281930")
+        if (workshopRoot.isDirectory) {
+            workshopRoot.walkTopDown().maxDepth(3)
+                .filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+                .forEach(out::add)
+        }
+        return out
+    }
 
     suspend fun load(modsDirPath: String): ModIconIndex = withContext(Dispatchers.IO) {
         if (modsDirPath.isBlank()) return@withContext ModIconIndex()
@@ -191,22 +214,36 @@ internal object ModLoadIconLoader {
         if (!dir.isDirectory) return@withContext ModIconIndex()
 
         val enabledIds = readEnabledIds(File(dir, "enabled.json"))
-        val tmodFiles = dir.listFiles().orEmpty()
-            .filter { it.isFile && it.extension.equals("tmod", ignoreCase = true) }
+        val tmodFiles = collectTmodFiles(dir)
         val byLowerName = tmodFiles.associateBy { it.nameWithoutExtension.lowercase() }
 
         val orderedIds = if (enabledIds.isNotEmpty()) {
             enabledIds.distinct()
         } else {
-            tmodFiles.map { it.nameWithoutExtension }.sorted()
+            tmodFiles.map { it.nameWithoutExtension }.distinct().sorted()
         }
 
         val icons = LinkedHashMap<String, ImageBitmap?>()
-        val targets = orderedIds.take(MAX_DECODED_ICONS)
-        for (id in targets) {
+        val pending = orderedIds.take(MAX_DECODED_ICONS).toMutableSet()
+
+        // Fast pass: direct filename match
+        for (id in pending.toList()) {
             val file = byLowerName[id.lowercase()] ?: continue
-            val bmp = decodeTmodIcon(file, id)
-            icons[id] = bmp
+            val decoded = decodeTmodIcon(file, setOf(id))
+            if (decoded != null) {
+                icons[decoded.first] = decoded.second
+                pending.remove(id)
+                pending.remove(decoded.first)
+            }
+        }
+        // Fallback pass: match by internal .tmod header id (handles renamed / Workshop files)
+        if (pending.isNotEmpty()) {
+            for (file in tmodFiles) {
+                if (pending.isEmpty()) break
+                val decoded = decodeTmodIcon(file, pending) ?: continue
+                icons[decoded.first] = decoded.second
+                pending.remove(decoded.first)
+            }
         }
         ModIconIndex(enabledOrder = orderedIds, icons = icons)
     }
@@ -214,11 +251,17 @@ internal object ModLoadIconLoader {
     suspend fun loadSingle(modsDirPath: String, modId: String): ImageBitmap? = withContext(Dispatchers.IO) {
         if (modsDirPath.isBlank() || modId.isBlank()) return@withContext null
         val dir = File(modsDirPath)
-        val file = dir.listFiles().orEmpty().firstOrNull {
-            it.isFile && it.extension.equals("tmod", ignoreCase = true) &&
-                it.nameWithoutExtension.equals(modId, ignoreCase = true)
-        } ?: return@withContext null
-        decodeTmodIcon(file, modId)
+        if (!dir.isDirectory) return@withContext null
+        val tmodFiles = collectTmodFiles(dir)
+        val direct = tmodFiles.firstOrNull { it.nameWithoutExtension.equals(modId, ignoreCase = true) }
+        if (direct != null) {
+            decodeTmodIcon(direct, setOf(modId))?.second?.let { return@withContext it }
+        }
+        for (file in tmodFiles) {
+            val decoded = decodeTmodIcon(file, setOf(modId)) ?: continue
+            return@withContext decoded.second
+        }
+        null
     }
 
     fun buildOrbitWindow(
@@ -269,33 +312,38 @@ internal object ModLoadIconLoader {
         }.getOrDefault(emptyList())
     }
 
-    private fun decodeTmodIcon(file: File, id: String): ImageBitmap? = runCatching {
-        val dataUri = TmodReader.readIcon(file, setOf(id))?.second ?: return null
+    private fun decodeTmodIcon(file: File, requested: Set<String>): Pair<String, ImageBitmap>? = runCatching {
+        val (id, dataUri) = TmodReader.readIcon(file, requested) ?: return null
         val comma = dataUri.indexOf(',')
         if (comma < 0) return null
         val raw = Base64.decode(dataUri.substring(comma + 1), Base64.DEFAULT)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val sample = Integer.highestOneBit((maxOf(bounds.outWidth, bounds.outHeight) / 64).coerceAtLeast(1))
+        val sample = Integer.highestOneBit((maxOf(bounds.outWidth, bounds.outHeight) / 80).coerceAtLeast(1))
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)?.asImageBitmap()
+        val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts)?.asImageBitmap() ?: return null
+        id to bmp
     }.getOrNull()
 }
 
 @Composable
 internal fun rememberModIconIndex(modsDirPath: String, activeModId: String): ModIconIndex {
-    var index by remember(modsDirPath) { mutableStateOf(ModIconIndex()) }
-    LaunchedEffect(modsDirPath) {
-        index = ModLoadIconLoader.load(modsDirPath)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val resolvedDir = remember(modsDirPath) { ModLoadIconLoader.resolveModsDir(context, modsDirPath) }
+    var index by remember(resolvedDir) { mutableStateOf(ModIconIndex()) }
+    LaunchedEffect(resolvedDir) {
+        index = ModLoadIconLoader.load(resolvedDir)
     }
-    LaunchedEffect(modsDirPath, activeModId) {
+    LaunchedEffect(resolvedDir, activeModId) {
         if (activeModId.isNotBlank() &&
             !activeModId.equals("ModLoader", ignoreCase = true) &&
             index.icons.keys.none { it.equals(activeModId, ignoreCase = true) }
         ) {
-            val bmp = ModLoadIconLoader.loadSingle(modsDirPath, activeModId)
-            index = index.copy(icons = index.icons + (activeModId to bmp))
+            val bmp = ModLoadIconLoader.loadSingle(resolvedDir, activeModId)
+            if (bmp != null) {
+                index = index.copy(icons = index.icons + (activeModId to bmp))
+            }
         }
     }
     return index
@@ -320,6 +368,7 @@ private fun modAccentColor(id: String): Color {
 @Composable
 internal fun AdaptiveOrbitStage(
     aspectRatio: Float,
+    hasCustomArtwork: Boolean,
     orbitActive: Boolean,
     orbitItems: List<OrbitModItem>,
     motion: Boolean,
@@ -328,12 +377,15 @@ internal fun AdaptiveOrbitStage(
     centerContent: @Composable BoxScope.() -> Unit,
 ) {
     val ratio = aspectRatio.coerceIn(0.55f, 2.2f)
-    val (artW, artH) = when {
-        ratio > 1.25f -> (82f * ratio).coerceIn(104f, 156f).dp to 82.dp
-        ratio < 0.85f -> (88f * ratio).coerceIn(56f, 74f).dp to 88.dp
-        else -> 74.dp to 74.dp
+    // Built-in mascot floats large & unboxed like Stable; custom GIF/MP4 scales adaptively by aspect ratio.
+    val (artW, artH) = if (!hasCustomArtwork) {
+        126.dp to 112.dp
+    } else when {
+        ratio > 1.25f -> (92f * ratio).coerceIn(116f, 168f).dp to 92.dp
+        ratio < 0.85f -> (106f * ratio).coerceIn(66f, 88f).dp to 106.dp
+        else -> 108.dp to 108.dp
     }
-    val rx = artW / 2 + 28.dp
+    val rx = artW / 2 + 30.dp
     val ry = artH / 2 + 24.dp
     val stageW = (rx + 18.dp) * 2
     val stageH = (ry + 18.dp) * 2
@@ -420,13 +472,16 @@ internal fun AdaptiveOrbitStage(
             }
         }
 
-        // Center customizable artwork (sized adaptively to preserve GIF/MP4 aspect ratio!)
-        Box(
-            modifier = Modifier
+        // Center artwork: unboxed & unclipped for transparent mascot/custom GIFs; rounded corners only for wide/custom media.
+        val centerModifier = if (hasCustomArtwork) {
+            Modifier
                 .size(width = artW, height = artH)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xB80E1424))
-                .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(16.dp)),
+                .clip(RoundedCornerShape(14.dp))
+        } else {
+            Modifier.size(width = artW, height = artH)
+        }
+        Box(
+            modifier = centerModifier,
             contentAlignment = Alignment.Center,
             content = centerContent,
         )
@@ -439,7 +494,7 @@ internal fun AdaptiveOrbitStage(
                 val itemAccent = modAccentColor(item.id)
                 val iconScale by animateFloatAsState(
                     targetValue = when (item.state) {
-                        OrbitItemState.ACTIVE -> 1.22f
+                        OrbitItemState.ACTIVE -> 1.24f
                         OrbitItemState.DONE -> 1.0f
                         OrbitItemState.QUEUED -> 0.90f
                     },
@@ -448,15 +503,16 @@ internal fun AdaptiveOrbitStage(
                 )
                 val itemAlpha = when (item.state) {
                     OrbitItemState.ACTIVE -> 1f
-                    OrbitItemState.DONE -> 0.88f
-                    OrbitItemState.QUEUED -> 0.38f
+                    OrbitItemState.DONE -> 0.90f
+                    OrbitItemState.QUEUED -> 0.40f
                 } * orbitAlpha
                 val borderColor = when (item.state) {
                     OrbitItemState.ACTIVE -> Color(0xFFFDE047)
                     OrbitItemState.DONE -> Color(0xFF34D399)
-                    OrbitItemState.QUEUED -> Color.White.copy(alpha = 0.20f)
+                    OrbitItemState.QUEUED -> Color.White.copy(alpha = 0.22f)
                 }
                 val borderWidth = if (item.state == OrbitItemState.ACTIVE) 2.dp else 1.dp
+                val tileBg = if (item.bitmap != null) Color(0xCC121828) else itemAccent.copy(alpha = 0.85f)
 
                 Box(
                     modifier = Modifier
@@ -468,10 +524,10 @@ internal fun AdaptiveOrbitStage(
                         }
                         .scale(iconScale)
                         .alpha(itemAlpha)
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(itemAccent.copy(alpha = 0.85f))
-                        .border(borderWidth, borderColor, RoundedCornerShape(7.dp)),
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(tileBg)
+                        .border(borderWidth, borderColor, RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.bitmap != null) {

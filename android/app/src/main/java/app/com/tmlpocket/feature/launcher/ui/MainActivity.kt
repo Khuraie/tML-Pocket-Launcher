@@ -443,6 +443,8 @@ class MainActivity : ComponentActivity() {
                                 it.optString("version"),
                                 controller.settings.read().optString("rendererPlugin", "native"),
                             )
+                            val modsDir = plan.optString("modsDir")
+                            ui.launchModsDir = modsDir
                             try {
                                 startActivity(
                                     Intent(this, GameActivity::class.java)
@@ -452,7 +454,7 @@ class MainActivity : ComponentActivity() {
                                         .putExtra("layoutEditor", editor?.code ?: 0)
                                         .putExtra("instance", plan.getString("instance"))
                                         .putExtra("packId", plan.getString("packId"))
-                                        .putExtra("modsDir", ui.state.optJSONObject("storage")?.optString("mods").orEmpty())
+                                        .putExtra("modsDir", modsDir)
                                         .putExtra("tmlVersion", it.optString("version")),
                                     ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle(),
                                 )
