@@ -97,7 +97,8 @@ pub mod icon_id {
     pub const STEAM_ICON: u8 = 36;
     pub const STEAM_CLOUD: u8 = 37;
     pub const STEAM_LOCK: u8 = 38;
-    pub const COUNT: usize = 39;
+    pub const ADD_SHORTCUT: u8 = 39;
+    pub const COUNT: usize = 40;
 }
 
 #[derive(Clone, Debug, Default)]

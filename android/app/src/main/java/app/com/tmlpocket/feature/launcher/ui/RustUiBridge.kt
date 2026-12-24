@@ -149,6 +149,7 @@ internal object RustUiBridge {
             IconResource(36, R.drawable.steam_icon, true, logo),
             IconResource(37, R.drawable.steam_cloud_import, true, ico),
             IconResource(38, R.drawable.steam_lock, true, ico),
+            IconResource(39, R.drawable.add_shortcut_to_home_screen, true, ico),
         )
     }
 
@@ -554,6 +555,13 @@ internal object RustUiBridge {
                     modalBody = ui.t("请允许安装来自此启动器的应用，授予权限后将自动继续安装。")
                     modalCancel = ui.t("取消")
                     modalPrimary = ui.t("打开安装权限")
+                }
+                localModal == "pinShortcut" -> {
+                    modalKind = 5
+                    modalTitle = ui.t("添加游戏快捷方式")
+                    modalBody = ui.t("在手机主屏幕添加一个「Launch game」图标，点击后可直接启动游戏，无需手动进入启动器页面。")
+                    modalCancel = ui.t("取消")
+                    modalPrimary = ui.t("添加")
                 }
                 localModal?.startsWith("updateLatest:") == true -> {
                     modalKind = 5
