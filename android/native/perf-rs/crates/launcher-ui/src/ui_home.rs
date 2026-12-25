@@ -1843,7 +1843,14 @@ impl UiController {
             }
             list.icon(center_square(log_d, 14.0 * dp * self.bounce_scale(82)), icon_id::FILE, palette.primary);
 
-            let res_max_w = (log_r.x - 12.0 * dp - (rect.x + pad_x)).max(110.0 * dp);
+            let pin_r = Rect::new(log_r.x - 6.0 * dp - 40.0 * dp, btn_y + 2.0 * dp, 40.0 * dp, 40.0 * dp);
+            let (p_pin, pin_d) = self.push_hit_bounced(84, pin_r, "home.pinShortcut", true);
+            if p_pin > 0.0 || (self.bounce_scale(84) - 1.0).abs() > 0.008 {
+                list.rect_rounded(pin_d, pin_d.h * 0.5, 2.0, palette.on_surface.with_alpha(0.10));
+            }
+            list.icon(center_square(pin_d, 15.0 * dp * self.bounce_scale(84)), icon_id::ADD_SHORTCUT, palette.primary);
+
+            let res_max_w = (pin_r.x - 12.0 * dp - (rect.x + pad_x)).max(110.0 * dp);
             let badge_sz = 34.0 * dp;
             let max_text_avail = (res_max_w - badge_sz - 36.0 * dp).max(40.0 * dp);
             let (t1_w, t1_h) = measure_text_w(atlas, &state.s_dock_terraria_title, 13.0 * dp, true, max_text_avail);

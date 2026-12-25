@@ -13,7 +13,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -129,6 +132,7 @@ class MainActivity : ComponentActivity() {
     private var crashCheckPending = false
     private var pendingCrash by mutableStateOf<GameCrashReports.Report?>(null)
     private var noticeAccepted by mutableStateOf(false)
+    private var pendingShortcutLaunch by mutableStateOf(false)
     private var rustOwnsScreen by mutableStateOf(false)
     private var rustView: RustLauncherView? = null
     private var composeView: ComposeView? = null
@@ -267,6 +271,9 @@ class MainActivity : ComponentActivity() {
         pendingSettingsExport.json = savedInstanceState?.getString(SETTINGS_EXPORT_JSON)
         savedInstanceState?.getStringArrayList("pages")?.filter { it in destinations }?.forEach(ui::navigate)
         if (intent.action == WORKSHOP_ACTION) enterWorkshop(intent, savedInstanceState == null)
+        if (savedInstanceState == null && intent.action == LAUNCH_SHORTCUT_ACTION) {
+            pendingShortcutLaunch = true
+        }
         onBackPressedDispatcher.addCallback(this, rustBackCallback)
         val root = FrameLayout(this)
         val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -372,6 +379,7 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(root)
         startRustUiSync()
+        observeShortcutLaunch()
         bindGogBrowser(root)
         enterImmersiveMode()
     }
@@ -379,6 +387,44 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == WORKSHOP_ACTION) enterWorkshop(intent, true)
+        else if (intent.action == LAUNCH_SHORTCUT_ACTION) {
+            setIntent(intent)
+            pendingShortcutLaunch = true
+        }
+    }
+
+    private fun observeShortcutLaunch() {
+        lifecycleScope.launch {
+            snapshotFlow {
+                val st = ui.state
+                listOf(
+                    pendingShortcutLaunch,
+                    noticeAccepted,
+                    PreviewGateState.gateVersion,
+                    st.optString("appVersion"),
+                    st.optBoolean("ready"),
+                    st.optBoolean("launchBlocked", st.optBoolean("busy")),
+                    st.optBoolean("gameRunning"),
+                    ui.launching,
+                )
+            }.distinctUntilChanged().collect {
+                if (!pendingShortcutLaunch) return@collect
+                val previewUnlocked = !BuildConfig.IS_PREVIEW ||
+                    app.com.tmlpocket.feature.releases.PreviewKeyManager.isUnlocked(this@MainActivity)
+                if (!noticeAccepted || !previewUnlocked) return@collect
+                if (ui.state.libraryString("appVersion").isEmpty()) return@collect
+                if (ui.state.optBoolean("launchBlocked", ui.state.optBoolean("busy"))) return@collect
+                pendingShortcutLaunch = false
+                if (intent?.action == LAUNCH_SHORTCUT_ACTION) {
+                    setIntent(Intent(this@MainActivity, MainActivity::class.java))
+                }
+                when {
+                    ui.state.optBoolean("gameRunning") || ui.launching -> Unit
+                    ui.state.optBoolean("ready") -> ui.action("launch")
+                    else -> ui.notify("请先在启动器中完成游戏准备后再使用快捷方式启动")
+                }
+            }
+        }
     }
 
     private fun enterWorkshop(request: Intent, openMods: Boolean) {
@@ -1222,6 +1268,7 @@ class MainActivity : ComponentActivity() {
 
             // ---- Phase 1 Home & Runtime ----
             action == "home.customize" -> ui.rustOverlayCustomize = true
+            action == "home.pinShortcut" -> ui.rustLocalModal = "pinShortcut"
             action == "home.news" -> ui.navigate("news")
             action == "home.help" -> ui.rustLocalModal = "help"
             action == "home.back" -> ui.rustLocalModal = "exit"
@@ -1323,6 +1370,10 @@ class MainActivity : ComponentActivity() {
                 ui.rustLocalModal == "updatePermNeeded" -> {
                     ui.rustLocalModal = null
                     openInstallUnknownAppsSettings()
+                }
+                ui.rustLocalModal == "pinShortcut" -> {
+                    ui.rustLocalModal = null
+                    requestPinLaunchShortcut()
                 }
                 ui.rustLocalModal?.startsWith("updateAvail:") == true ||
                     ui.rustLocalModal?.startsWith("updateDownloadError:") == true -> {
@@ -2900,7 +2951,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestPinLaunchShortcut() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            ui.notify("当前桌面不支持添加快捷方式")
+            return
+        }
+        val shortcutManager = getSystemService(ShortcutManager::class.java)
+        if (shortcutManager == null || !shortcutManager.isRequestPinShortcutSupported) {
+            ui.notify("当前桌面不支持添加快捷方式")
+            return
+        }
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            action = LAUNCH_SHORTCUT_ACTION
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val iconRes = app.com.tmlpocket.feature.launcher.LauncherAppIcon.mipmapRes(
+            app.com.tmlpocket.feature.launcher.LauncherAppIcon.readSavedPreset(this),
+        )
+        val shortcut = ShortcutInfo.Builder(this, LAUNCH_SHORTCUT_ID)
+            .setShortLabel("Launch game")
+            .setLongLabel("Launch game")
+            .setIcon(Icon.createWithResource(this, iconRes))
+            .setIntent(launchIntent)
+            .build()
+        val requested = runCatching { shortcutManager.requestPinShortcut(shortcut, null) }
+            .onFailure { Log.w("tMLPocketLauncher", "Could not request pinned shortcut", it) }
+            .getOrDefault(false)
+        if (!requested) {
+            ui.notify("无法创建桌面快捷方式")
+        }
+    }
+
     companion object {
+        private const val LAUNCH_SHORTCUT_ACTION = "app.com.tmlpocket.action.LAUNCH_GAME_SHORTCUT"
+        private const val LAUNCH_SHORTCUT_ID = "launch_game"
         private const val SETTINGS_EXPORT_JSON = "pendingSettingsExportJson"
         private const val GOG_LOGIN = 103
         private const val FILE_ACCESS = 104

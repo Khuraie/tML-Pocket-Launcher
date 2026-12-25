@@ -415,6 +415,14 @@ internal class LauncherStrings(private val resources: Resources) {
             "需要" to "Requires",
             "此渲染器插件需要 Android API {detail}+" to "This renderer plugin requires Android API {detail}+",
             "此 Vulkan 驱动需要 Android API {detail}+" to "This Vulkan driver requires Android API {detail}+",
+
+            // Home screen game launch shortcut
+            "添加游戏快捷方式" to "Add Launch Shortcut",
+            "在手机主屏幕添加一个「Launch game」图标，点击后可直接启动游戏，无需手动进入启动器页面。" to "Add a \"Launch game\" shortcut icon to your home screen so you can launch the game directly without navigating the launcher menu.",
+            "添加" to "Add",
+            "当前桌面不支持添加快捷方式" to "Your home screen launcher does not support pinned shortcuts.",
+            "无法创建桌面快捷方式" to "Could not create home screen shortcut.",
+            "请先在启动器中完成游戏准备后再使用快捷方式启动" to "Finish game setup in the launcher before launching from a shortcut.",
         )
 
         private val extraRussian: Map<String, String> = mapOf(
@@ -466,6 +474,14 @@ internal class LauncherStrings(private val resources: Resources) {
             "需要" to "Требуется",
             "此渲染器插件需要 Android API {detail}+" to "Для этого плагина рендерера требуется Android API {detail}+",
             "此 Vulkan 驱动需要 Android API {detail}+" to "Для этого драйвера Vulkan требуется Android API {detail}+",
+
+            // Home screen game launch shortcut
+            "添加游戏快捷方式" to "Добавить ярлык запуска",
+            "在手机主屏幕添加一个「Launch game」图标，点击后可直接启动游戏，无需手动进入启动器页面。" to "Добавить ярлык «Launch game» на главный экран, чтобы запускать игру напрямую, минуя меню лаунчера.",
+            "添加" to "Добавить",
+            "当前桌面不支持添加快捷方式" to "Текущий рабочий стол не поддерживает закреплённые ярлыки.",
+            "无法创建桌面快捷方式" to "Не удалось создать ярлык на главном экране.",
+            "请先在启动器中完成游戏准备后再使用快捷方式启动" to "Сначала завершите подготовку игры в лаунчере.",
         )
 
         private fun loadBundle(resources: Resources): Bundle {
