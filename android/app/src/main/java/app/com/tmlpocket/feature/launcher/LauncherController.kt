@@ -2065,31 +2065,28 @@ internal class LauncherController(private val context: Context) {
 
     private fun storage(): JSONObject {
         val root = if (gameStorage.sharedEnabled) gameStorage.sharedRoot else context.filesDir
+        val spaceTarget = if (root.exists()) root else context.filesDir
         val userData = runCatching { gameStorage.userData() }.getOrDefault(File(root, "userdata"))
+        val breakdown = StorageUsageBreakdown.measure(
+            filesDir = context.filesDir,
+            cacheDir = context.cacheDir,
+            noBackupFilesDir = context.noBackupFilesDir,
+            packageRoot = gameStorage.packageRoot,
+            dataRoot = root,
+        )
         return JSONObject()
             .put("games", File(gameStorage.packageRoot, "games").absolutePath)
             .put("userdata", userData.absolutePath)
             .put("mods", File(userData, "Mods").absolutePath)
             .put("cache", context.cacheDir.absolutePath)
-            .put("availableBytes", root.usableSpace)
+            .put("availableBytes", spaceTarget.usableSpace)
+            .put("totalSpaceBytes", spaceTarget.totalSpace)
             .put("shared", gameStorage.sharedEnabled)
             .put("storageGranted", gameStorage.granted)
             .put("sharedExists", gameStorage.sharedExists)
             .put("sharedRoot", gameStorage.sharedRoot.absolutePath)
-            .put(
-                "cacheBytes",
-                (context.cacheDir
-                    .listFiles()
-                    ?.filter {
-                        it.isFile &&
-                            (it.name.startsWith("package-") ||
-                                it.name.startsWith("tml-") ||
-                                it.name.startsWith("workshop-"))
-                    }
-                    ?.sumOf { it.length() } ?: 0L) +
-                    updateApkCacheFiles(context.cacheDir).sumOf { it.length() } +
-                    releaseCacheFiles().sumOf { it.length() },
-            )
+            .put("cacheBytes", breakdown.downloadCacheBytes)
+            .put("breakdown", breakdown.toJson())
     }
 
     private fun launchProgress(stage: String, text: String) {
@@ -2262,22 +2259,8 @@ internal class LauncherController(private val context: Context) {
             ?.any { it.processName == context.packageName + ":game" } == true
 
     companion object {
-        private val SHADER_CACHE_DIRS = listOf(
-            "egl-blob-cache",
-            "angle-blob-cache",
-            "turnip-shader-cache",
-            "dxvk-state-cache",
-            "gl-program-cache",
-            "dxbc-cache",
-        )
-
-        private val UPDATE_APK_CACHE_DIRS = listOf(
-            "launcher-updates",
-            "apk-updates",
-        )
-
         internal fun updateApkCacheFiles(cacheDir: File): List<File> =
-            UPDATE_APK_CACHE_DIRS.flatMap { dirName ->
+            StorageUsageBreakdown.UPDATE_APK_CACHE_DIRS.flatMap { dirName ->
                 val dir = File(cacheDir, dirName)
                 if (!dir.isDirectory || java.nio.file.Files.isSymbolicLink(dir.toPath())) {
                     emptyList()
@@ -2288,19 +2271,13 @@ internal class LauncherController(private val context: Context) {
                 }
             }
 
-        private fun fileTreeBytes(file: File): Long {
-            if (!file.exists()) return 0L
-            if (file.isFile) return file.length()
-            return file.listFiles().orEmpty().sumOf(::fileTreeBytes)
-        }
-
         internal fun clearShaderCaches(cacheDir: File): Pair<Int, Long> {
             var deleted = 0
             var freedBytes = 0L
-            for (dirName in SHADER_CACHE_DIRS) {
+            for (dirName in StorageUsageBreakdown.SHADER_CACHE_DIRS) {
                 val dir = File(cacheDir, dirName)
                 if (dir.exists()) {
-                    val bytes = fileTreeBytes(dir)
+                    val bytes = StorageUsageBreakdown.treeBytes(dir)
                     if (dir.deleteRecursively()) {
                         deleted++
                         freedBytes += bytes
@@ -2308,11 +2285,8 @@ internal class LauncherController(private val context: Context) {
                 }
             }
             cacheDir.listFiles()?.forEach { file ->
-                if (file.isFile &&
-                    file.name.startsWith("vk_pipeline") &&
-                    (file.name.endsWith(".bin") || file.name.endsWith(".bin.tmp"))
-                ) {
-                    val bytes = file.length()
+                if (file.isFile && StorageUsageBreakdown.isVkPipelineCacheFile(file.name)) {
+                    val bytes = StorageUsageBreakdown.regularFileBytes(file)
                     if (file.delete()) {
                         deleted++
                         freedBytes += bytes

@@ -1683,6 +1683,7 @@ class MainActivity : ComponentActivity() {
                     if (flag == "adv") rustCfg.advancedSettingsExpanded = true
                     if (flag == "patches") rustCfg.patchesExpanded = true
                     if (flag == "paths") rustCfg.storagePathsExpanded = true
+                    if (flag == "breakdown") rustCfg.storageBreakdownExpanded = true
                     if (flag == "effects") rustCfg.engineEffectsExpanded = true
                 } else {
                     ui.settingSection = raw
@@ -1736,6 +1737,7 @@ class MainActivity : ComponentActivity() {
             action == "settings.toggleEffectsCustom" -> rustCfg.engineEffectsCustomOpen = !rustCfg.engineEffectsCustomOpen
             action == "settings.toggleLiquidControls" -> rustCfg.liquidControlsExpanded = !rustCfg.liquidControlsExpanded
             action == "settings.toggleAdvanced" -> rustCfg.advancedSettingsExpanded = !rustCfg.advancedSettingsExpanded
+            action == "settings.toggleStorageBreakdown" -> rustCfg.storageBreakdownExpanded = !rustCfg.storageBreakdownExpanded
             action == "settings.toggleStoragePaths" -> rustCfg.storagePathsExpanded = !rustCfg.storagePathsExpanded
             action == "settings.togglePatches" -> rustCfg.patchesExpanded = !rustCfg.patchesExpanded
             action == "settings.copyDeviceSpecs" -> copyDeviceSpecsFromRust()
@@ -1853,6 +1855,7 @@ class MainActivity : ComponentActivity() {
                 val freed = res?.optLong("freedBytes", 0L) ?: 0L
                 val suffix = if (freed > 0L) "（${librarySize(freed)}）" else ""
                 ui.notify(ui.t("着色器缓存已清理。") + suffix)
+                rustCfg.refreshStorageIfLoaded(ui)
             }
             action.startsWith("turnip.delete:") -> {
                 val key = action.removePrefix("turnip.delete:")
@@ -2011,6 +2014,7 @@ class MainActivity : ComponentActivity() {
             action == "settings.flowDialog" -> rustCfg.overlayFlowSettings = true
 
             // ---- Phase 3: Storage & About ----
+            action == "storage.refresh" -> rustCfg.loadStorageInfo(ui)
             action == "storage.clearCache" -> rustCfg.clearCache(ui)
             action.startsWith("storage.resetInput:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), includeSettings = false)
             action.startsWith("storage.resetGame:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), includeSettings = true)
