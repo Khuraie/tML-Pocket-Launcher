@@ -47,7 +47,9 @@ internal class RustSettingsState(
     var engineEffectsCustomOpen by mutableStateOf(false)
     var liquidControlsExpanded by mutableStateOf(false)
     var advancedSettingsExpanded by mutableStateOf(false)
+    var storageBreakdownExpanded by mutableStateOf(true)
     var storagePathsExpanded by mutableStateOf(false)
+    var storageLoading by mutableStateOf(false)
     var patchesExpanded by mutableStateOf(false)
     var childProcessStatus by mutableStateOf("unknown")
     var liveTotalRamMiB by mutableIntStateOf(0)
@@ -59,6 +61,8 @@ internal class RustSettingsState(
     var loadingArtworkBusy by mutableStateOf(false)
     private var loadedControlsInstance = ""
     private var loadedStorageKey = ""
+    private var loadingStorageKey = ""
+    private var storageLoadGeneration = 0L
     private var rendererCatalogRequested = false
     private var turnipCatalogRequested = false
 
@@ -212,14 +216,14 @@ internal class RustSettingsState(
                         }
                     }
                     "存储" -> {
-                        val skey = "$instance:${ui.state.optBoolean("storageGranted")}"
-                        if (loadedStorageKey != skey) loadStorageInfo(ui)
+                        val skey = storageKey(ui)
+                        if (loadedStorageKey != skey && (!storageLoading || loadingStorageKey != skey)) loadStorageInfo(ui)
                     }
                 }
             }
             "storage" -> {
-                val skey = "$instance:${ui.state.optBoolean("storageGranted")}"
-                if (loadedStorageKey != skey) loadStorageInfo(ui)
+                val skey = storageKey(ui)
+                if (loadedStorageKey != skey && (!storageLoading || loadingStorageKey != skey)) loadStorageInfo(ui)
             }
             "controls" -> {
                 if (loadedControlsInstance != instance || controlsProfile == null) {
@@ -322,15 +326,23 @@ internal class RustSettingsState(
         }
     }
 
+    private fun storageKey(ui: LauncherUi): String =
+        "${ui.state.optString("activeInstance")}:${ui.state.optBoolean("storageGranted")}:${ui.state.optString("packageRevision")}:${ui.state.optJSONArray("mods")?.length() ?: 0}"
+
     fun loadStorageInfo(ui: LauncherUi) {
         val instance = ui.state.optString("activeInstance")
-        val key = "$instance:${ui.state.optBoolean("storageGranted")}"
+        val granted = ui.state.optBoolean("storageGranted")
+        val key = storageKey(ui)
+        val gen = ++storageLoadGeneration
         loadedStorageKey = ""
+        loadingStorageKey = key
+        storageLoading = true
         scope.launch {
             try {
                 val info = ui.request("storage") as JSONObject
-                if (ui.state.optString("activeInstance") == instance &&
-                    ui.state.optBoolean("storageGranted") == key.substringAfter(':').toBoolean()
+                if (storageLoadGeneration == gen &&
+                    ui.state.optString("activeInstance") == instance &&
+                    ui.state.optBoolean("storageGranted") == granted
                 ) {
                     storageInfo = info
                     loadedStorageKey = key
@@ -338,15 +350,29 @@ internal class RustSettingsState(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (loadedStorageKey == key) loadedStorageKey = ""
+                if (storageLoadGeneration == gen && loadedStorageKey == key) loadedStorageKey = ""
+            } finally {
+                if (storageLoadGeneration == gen) {
+                    storageLoading = false
+                    loadingStorageKey = ""
+                }
             }
         }
+    }
+
+    fun refreshStorageIfLoaded(ui: LauncherUi) {
+        if (storageInfo.length() > 0) loadStorageInfo(ui)
     }
 
     fun enableSharedStorage(ui: LauncherUi) {
         scope.launch {
             ui.libraryCall {
-                storageInfo = ui.request("storage.enable") as JSONObject
+                val info = ui.request("storage.enable") as JSONObject
+                storageLoadGeneration++
+                storageInfo = info
+                loadedStorageKey = storageKey(ui)
+                storageLoading = false
+                loadingStorageKey = ""
             }
         }
     }
@@ -365,7 +391,12 @@ internal class RustSettingsState(
     fun clearCache(ui: LauncherUi) {
         scope.launch {
             ui.libraryCall {
-                storageInfo = ui.request("cache.clear") as JSONObject
+                val info = ui.request("cache.clear") as JSONObject
+                storageLoadGeneration++
+                storageInfo = info
+                loadedStorageKey = storageKey(ui)
+                storageLoading = false
+                loadingStorageKey = ""
                 ui.notify("缓存已清理")
             }
         }

@@ -9,6 +9,7 @@ import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.MobileControlsSettings
 import app.com.tmlpocket.feature.launcher.PerfCustomConfig
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.StorageUsageBreakdown
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.launcherThemeMode
 import app.com.tmlpocket.core.runtime.DotnetRuntime
@@ -76,6 +77,7 @@ internal object RustSettingsPacker {
         SearchHit("控制", "模组快捷键轮盘", "4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）", "hotkey wheel calamity rage adrenaline dash"),
         SearchHit("控制", "游戏补丁", "内置适配随启动器更新。", "patch perfconfig optimization suite", flag = "patches"),
         SearchHit("存储", "存储与下载", "存档备份、仅 Wi-Fi 下载与缓存清理", "storage folder backup wifi cache downloads"),
+        SearchHit("存储", "存储占用分布", "按分类查看 Terraria 资源、tModLoader 版本、模组、存档、运行时与缓存的空间占用。", "storage breakdown usage disk space size mods saves shader cache terraria tmodloader runtime", flag = "breakdown"),
         SearchHit("存储", "清理游戏配置", "菜单按钮高亮却点不动时，可先重置输入配置。", "重置游戏设置 输入配置 按键 鼠标 点击失效 reset controls keybinds input profiles.json config.json"),
         SearchHit("存储", "游戏与用户数据", "查看游戏资源、存档和模组的位置。", "paths directory root userdata mods", flag = "paths"),
         SearchHit("关于", "关于启动器", "版本检查更新、诊断日志、社区链接与开源许可", "about version update logs license qq discord github"),
@@ -1476,6 +1478,113 @@ internal object RustSettingsPacker {
             ),
         )
         out.add(panel)
+
+        // Collapsible Storage Usage Breakdown panel
+        val breakdownPanel = PanelOut(
+            title = ui.t("存储占用分布"),
+            collapsible = true,
+            expanded = cfg.storageBreakdownExpanded,
+            expandAction = "settings.toggleStorageBreakdown",
+        )
+        if (cfg.storageBreakdownExpanded) {
+            val breakdown = StorageUsageBreakdown.fromJson(info.optJSONObject("breakdown"))
+            if (breakdown == null) {
+                breakdownPanel.blocks.add(
+                    BlockOut.ActionRow(
+                        title = ui.t(if (cfg.storageLoading) "正在统计存储占用…" else "暂未获取存储占用数据"),
+                        buttons = if (cfg.storageLoading) emptyList() else listOf(
+                            BtnOut(ui.t("重新统计"), "storage.refresh", style = 2),
+                        ),
+                    ),
+                )
+            } else {
+                val totalSpaceBytes = info.optLong("totalSpaceBytes", 0L).coerceAtLeast(0L)
+                val availBytes = info.optLong("availableBytes", 0L).coerceAtLeast(0L)
+                if (totalSpaceBytes > 0L) {
+                    val launcherBytes = breakdown.totalBytes.coerceAtLeast(0L)
+                    val otherUsedBytes = (totalSpaceBytes - availBytes - launcherBytes).coerceAtLeast(0L)
+                    val allocPct = if (launcherBytes == 0L) 0f else (launcherBytes.toFloat() / totalSpaceBytes.toFloat()).coerceIn(0.015f, 1f)
+                    val usedPct = (otherUsedBytes.toFloat() / totalSpaceBytes.toFloat()).coerceIn(0f, (1f - allocPct).coerceAtLeast(0f))
+                    breakdownPanel.blocks.add(
+                        BlockOut.RamBar(
+                            usedPct = usedPct,
+                            allocPct = allocPct,
+                            overAvail = availBytes < 512L * 1024L * 1024L,
+                            leftText = "${ui.t("启动器")}: ${StorageUsageBreakdown.formatBytes(launcherBytes)}",
+                            rightText = "${ui.t("可用")}: ${StorageUsageBreakdown.formatBytes(availBytes)}",
+                        ),
+                    )
+                }
+                val summaryDetail = if (breakdown.instanceCount > 1) {
+                    ui.t("已统计 {count} 个实例的游戏数据、运行环境与缓存。")
+                        .replace("{count}", breakdown.instanceCount.toString())
+                } else {
+                    ui.t("已统计游戏资源、模组、存档、运行环境与缓存。")
+                }
+                breakdownPanel.blocks.add(
+                    BlockOut.ActionRow(
+                        title = ui.t("总计已占用"),
+                        detail = summaryDetail,
+                        badge = StorageUsageBreakdown.formatBytes(breakdown.totalBytes),
+                        buttons = listOf(
+                            BtnOut(
+                                ui.t(if (cfg.storageLoading) "统计中…" else "重新统计"),
+                                "storage.refresh",
+                                style = 2,
+                                enabled = !cfg.storageLoading,
+                            ),
+                        ),
+                    ),
+                )
+                val busy = ui.state.optBoolean("busy")
+                fun addCategory(title: String, detail: String, bytes: Long, buttons: List<BtnOut> = emptyList()) {
+                    breakdownPanel.blocks.add(
+                        BlockOut.ActionRow(
+                            title = ui.t(title),
+                            detail = ui.t(detail),
+                            badge = StorageUsageBreakdown.formatSizeWithShare(bytes, breakdown.totalBytes),
+                            buttons = buttons,
+                        ),
+                    )
+                }
+                addCategory("Terraria 资源", "Steam / GOG / Android 版游戏资源与贴图缓存", breakdown.terrariaBytes)
+                addCategory("tModLoader 版本", "已安装的 tModLoader 发行包", breakdown.tmodloaderBytes)
+                addCategory("模组与资源包", "全部实例的已安装模组与材质资源包", breakdown.modsBytes)
+                addCategory("存档与备份", "全部实例的角色、世界与本地存档备份", breakdown.savesAndBackupsBytes)
+                addCategory("运行时与驱动插件", ".NET 运行时、启动器宿主、渲染插件与 Vulkan 驱动", breakdown.runtimesAndPluginsBytes)
+                if (breakdown.astcCacheBytes > 0L) {
+                    addCategory("ASTC 纹理缓存", "纹理内存压缩生成的本地磁盘缓存", breakdown.astcCacheBytes)
+                }
+                addCategory(
+                    "着色器缓存",
+                    "GLES / ANGLE / Turnip / DXVK / Vulkan 着色器与管线缓存",
+                    breakdown.shaderCacheBytes,
+                    if (breakdown.shaderCacheBytes > 0L) {
+                        listOf(BtnOut(ui.t("清理"), "cache.clearShaders", style = 3, enabled = !running && !busy))
+                    } else {
+                        emptyList()
+                    },
+                )
+                addCategory(
+                    "下载临时缓存",
+                    "启动器下载安装包与工坊内容时的临时文件",
+                    breakdown.downloadCacheBytes,
+                    if (breakdown.downloadCacheBytes > 0L) {
+                        listOf(
+                            BtnOut(
+                                ui.t("清理"),
+                                "confirm:storage.clearCache\u001f${ui.t("清理缓存")}\u001f${ui.t("仅清理启动器下载临时文件。")}\u001f${ui.t("清理")}\u001f1",
+                                style = 3,
+                                enabled = !busy,
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    },
+                )
+            }
+        }
+        out.add(breakdownPanel)
 
         // Collapsible Folder Locations panel (hides verbose raw file paths by default)
         val dirPanel = PanelOut(
