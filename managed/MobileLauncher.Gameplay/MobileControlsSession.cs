@@ -192,7 +192,10 @@ public sealed class MobileControlsSession : IDisposable
         if (!ready) { next(time); return; }
         MobileJoystickInput.ClearSynthesizedWorldMouseLeft();
         using var input = new MobileUiScale.ModScope(true);
-        using var pointer = new MobileModPopupTouch.PointerScope(true, Main.UIScale, customPanel: true);
+        var pointerSample = MobileModPopupTouch.Current;
+        bool suppress = !pointerSample.HasValue && MobileInventorySystem.SuppressExternalUiInput;
+        using var pointer = new MobileModPopupTouch.PointerScope(suppress ? MobileModPopupTouch.OffscreenHover : pointerSample,
+            Main.UIScale, null, customPanel: !suppress);
         using (new MobileMenuSystem.EditorSceneScope(Main.ingameOptionsWindow && MobileMenuSystem.EditingInterfaceLayout))
             next(time);
         MobileModPopupTouch.CompleteWithdrawal(null);

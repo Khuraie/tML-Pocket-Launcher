@@ -13,6 +13,7 @@ internal static class MobileModPopupTouch
     internal enum Phase { Hover, Down, Hold, Up }
     internal readonly record struct Route(string Layer, string Mod, Terraria.UI.UIElement Root, string HandleId = null);
     internal readonly record struct Sample(Vector2 Point, Phase Phase, Terraria.UI.UIState Target, int BagIndex = -1, Vector2 BagPoint = default, object SilkyUi = null, bool Untargeted = false, Route Custom = default, SlotDrop Drop = null);
+    internal static readonly Sample OffscreenHover = new(new Vector2(-10000f), Phase.Hover, null);
 
     // Never write a mod's backing array. Keep a short-lived destination identity,
     // then let the recipient process its ordinary click with the native cursor.
@@ -198,7 +199,8 @@ internal static class MobileModPopupTouch
                 if (touch.Id == finger || touch.State != TouchLocationState.Pressed
                     || MobileJoystickInput.IsStickFinger(touch.Id) || MobileJoystickInput.ButtonOwnsContact(touch.Id)
                     || MobileInventorySystem.OwnsContact(touch.Id) || Reserved(touch.Id)) continue;
-                if (!MobileExternalUiSystem.HitsModPopup(MobileJoystickInput.ScaleTouchPosition(MobileTouchInput.UiPress(touch)))) continue;
+                var press = MobileJoystickInput.ScaleTouchPosition(MobileTouchInput.UiPress(touch));
+                if (MobileInventorySystem.SuppressPopupPressAt(press) || !MobileExternalUiSystem.HitsModPopup(press)) continue;
                 panelFinger = touch.Id;
                 if (finger >= 0) Cancel();
                 break;
@@ -209,6 +211,7 @@ internal static class MobileModPopupTouch
                 if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.IsStickFinger(touch.Id)
                     || MobileJoystickInput.ButtonOwnsContact(touch.Id) || MobileInventorySystem.OwnsContact(touch.Id) || Reserved(touch.Id)) continue;
                 var hit = MobileJoystickInput.ScaleTouchPosition(MobileTouchInput.UiPress(touch));
+                if (MobileInventorySystem.SuppressPopupPressAt(hit)) continue;
                 bool knownPanel = touch.Id == panelFinger;
                 if (!knownPanel && (panelFinger >= 0 || !AllowFallback || !MobileJoystickInput.EnabledThisFrame || Main.hideUI
                     || MobileExternalUiSystem.BlocksInventory(hit)

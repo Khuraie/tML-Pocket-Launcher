@@ -123,6 +123,8 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		if (overlay) BindStarsDialogue(state);
 		var overlayPointer = overlay && HandleStarsFinger(state, Main.UIScale)
 			? quietStarsPointer : WandMenuPointer(state, MobileModPopupTouch.Current, Main.UIScale);
+		if (overlay && !overlayPointer.HasValue && MobileInventorySystem.SuppressExternalUiInput)
+			overlayPointer = MobileModPopupTouch.OffscreenHover;
 		using var pointer = new MobileModPopupTouch.PointerScope(overlay ? overlayPointer : sample, Main.UIScale, state);
 		using var quiet = sample.HasValue ? MobileSettingsTouchAudio.Enter() : default;
 		if (overlay || fullScreen) RefreshModLayout(self, menu.NeedsRecalculate);

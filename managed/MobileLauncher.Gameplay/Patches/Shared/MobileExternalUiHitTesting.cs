@@ -359,8 +359,10 @@ public sealed partial class MobileExternalUiSystem
 			using var viewport = new MobileUiScale.ViewportScope(drawingUnscaled && !Main.gameMenu ? 1f : 0f);
 			// SpriteBatch-only panels often poll their buttons inside the layer's draw callback.
 			var drawInput = layerSample = modLayer && !passive ? MobileModPopupTouch.ForLayer(layer.Name) : null;
-			using var pointer = new MobileModPopupTouch.PointerScope(drawInput,
-				layer.ScaleType == InterfaceScaleType.UI ? MobileUiScale.GameplayLayerScale : 1f, null, customPanel: true, receiver: new(layer.Name, null, null));
+			bool suppressDraw = modLayer && !passive && !drawInput.HasValue && !MobileModPopupTouch.Current.HasValue
+				&& MobileInventorySystem.SuppressExternalUiInput;
+			using var pointer = new MobileModPopupTouch.PointerScope(suppressDraw ? MobileModPopupTouch.OffscreenHover : drawInput,
+				layer.ScaleType == InterfaceScaleType.UI ? MobileUiScale.GameplayLayerScale : 1f, null, customPanel: !suppressDraw, receiver: new(layer.Name, null, null));
 			using var spriteScope = MobileSpriteLayerLayout.Begin(layer);
 			if (drawingUiLayer != null && (HasSavedLegacyLayer(drawingUiLayer) || HasSavedSilkyLayout(layer) || IsInnoVaultLayer(layer)))
 				MobileSpriteLayerLayout.PreferElementAdapter();
@@ -400,8 +402,10 @@ public sealed partial class MobileExternalUiSystem
 		bool changeMatrix = menu.Active && previousMatrix != Main.UIScaleMatrix;
 		var sample = page && Main.hasFocus && MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true }
 			? MobileTouchInput.PointerForPage(state) : null;
-		using var pointer = new MobileModPopupTouch.PointerScope(page ? sample : drawingUiLayer != null && IsForeignState(state)
-			? MobileModPopupTouch.ForState(state) : null, scale, state);
+		MobileModPopupTouch.Sample? stateInput = overlay ? MobileModPopupTouch.ForState(state) : null;
+		if (!page && overlay && !stateInput.HasValue && !MobileModPopupTouch.Current.HasValue && MobileInventorySystem.SuppressExternalUiInput)
+			stateInput = MobileModPopupTouch.OffscreenHover;
+		using var pointer = new MobileModPopupTouch.PointerScope(page ? sample : stateInput, scale, state);
 		try {
 			drawingInterface = ui;
 			drewInterfaceChild = false;
@@ -481,8 +485,10 @@ public sealed partial class MobileExternalUiSystem
 		// A draw-only root should see the same edge as its layer, even when
 		// multiple updates occurred before this draw.
 		var input = !managed ? layerSample ?? MobileModPopupTouch.Current : ui != drawingInterface ? MobileModPopupTouch.ForState((UIState)element) : null;
-		using var pointer = new MobileModPopupTouch.PointerScope(input, scale,
-			managed ? (UIState)element : null, customPanel: !managed, receiver: new(drawingUiLayer, null, element));
+		bool suppressElement = !input.HasValue && !MobileModPopupTouch.Current.HasValue
+			&& (!managed || ui != drawingInterface) && MobileInventorySystem.SuppressExternalUiInput;
+		using var pointer = new MobileModPopupTouch.PointerScope(suppressElement ? MobileModPopupTouch.OffscreenHover : input, scale,
+			managed && !suppressElement ? (UIState)element : null, customPanel: !managed && !suppressElement, receiver: new(drawingUiLayer, null, element));
 		orig(element, batch);
 		if (scale <= 0f) return;
 		if (managed) RecordInterface(ui, (UIState)element);

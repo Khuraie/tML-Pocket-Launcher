@@ -193,7 +193,51 @@ public partial class MobileInventorySystem
 	}
 	private bool explicitUseActive;
 	private int explicitUseGrace;
+	private const long ExternalDropBounceQuietMs = 120;
+	private const float ExternalDropBounceRadiusSq = 64f * 64f;
+	private ulong externalDropQuietUntilVersion;
+	private long externalDropQuietUntilMs;
+	private Vector2 externalDropPosition;
 	internal static bool HasItemGesture => Active && Instance.dragSource.HasValue;
+
+	private bool ExternalDropQuietActive =>
+		externalDropQuietUntilVersion != 0 && inputVersion <= externalDropQuietUntilVersion
+		|| externalDropQuietUntilMs != 0 && Environment.TickCount64 < externalDropQuietUntilMs;
+
+	internal static bool SuppressExternalUiInput
+	{
+		get {
+			if (!Active) return false;
+			var bag = Instance;
+			if (bag.touchId >= 0 || bag.touchInput && bag.pointerReleased || bag.dragSource.HasValue
+				|| bag.splitSliding || bag.ExternalDropQuietActive)
+				return true;
+			if ((bag.pointerDown || bag.pointerPressed) && bag.HitArea(bag.pointer))
+				return true;
+			return bag.pendingPointerPress is { Position: var press } && bag.HitArea(press);
+		}
+	}
+
+	internal static bool SuppressPopupPressAt(Vector2 screenPoint)
+	{
+		if (!Active) return false;
+		var bag = Instance;
+		if (bag.externalDropQuietUntilMs == 0 || Environment.TickCount64 >= bag.externalDropQuietUntilMs)
+			return false;
+		return Vector2.DistanceSquared(screenPoint, bag.externalDropPosition) <= ExternalDropBounceRadiusSq;
+	}
+
+	private void ArmExternalDropQuiet(Vector2 position, bool debounceBounce)
+	{
+		// Keep foreign UIs on an offscreen released pointer for two input ticks after
+		// HasItemGesture ends so suspended UserInterface instances wake cleanly without
+		// firing a stale LeftClick, and briefly ignore touch lift-off bounces at the drop point.
+		externalDropQuietUntilVersion = Math.Max(externalDropQuietUntilVersion, inputVersion + 2);
+		if (debounceBounce) {
+			externalDropPosition = position;
+			externalDropQuietUntilMs = Environment.TickCount64 + ExternalDropBounceQuietMs;
+		}
+	}
 
 	private bool CanPauseInventoryUse(On_Main.orig_CanPauseGame orig)
 	{
@@ -266,6 +310,8 @@ public partial class MobileInventorySystem
 		pendingSelectedUse = false;
 		explicitUseActive = false;
 		explicitUseGrace = 0;
+		externalDropQuietUntilVersion = 0;
+		externalDropQuietUntilMs = 0;
 		craftingCategoryOpen = false;
 	}
 
@@ -569,14 +615,23 @@ public partial class MobileInventorySystem
 				dragSource = null;
 				if (target.ClearSplit) splitSource = null;
 				dragging = false;
+				ConsumeNativeClick();
+				ArmExternalDropQuiet(dropPosition, debounceBounce: touchInput);
 				CloseRecipeDetails();
 				return;
 			}
 			// An unknown foreign panel is never an instruction to discard a stack.
-			if (MobileExternalUiSystem.BlocksInventory(dropPosition)) { dragSource = null; dragging = false; return; }
+			if (MobileExternalUiSystem.BlocksInventory(dropPosition)) {
+				dragSource = null;
+				dragging = false;
+				ConsumeNativeClick();
+				ArmExternalDropQuiet(dropPosition, debounceBounce: touchInput);
+				return;
+			}
 			if (MobileShop && layout.ShopArea.Contains(dropPoint)) {
 				SellInventoryItem(dragSource.Value, dragAmount);
 				dragSource = null; dragging = false;
+				ArmExternalDropQuiet(dropPosition, debounceBounce: false);
 				return;
 			}
 			bool overSlot = false;
@@ -592,6 +647,7 @@ public partial class MobileInventorySystem
 				else if (IsWorldDropPosition(dropPosition)) DropInventoryItem(dragSource.Value, dragAmount);
 			}
 		}
+		ArmExternalDropQuiet(dropPosition, debounceBounce: false);
 		dragSource = null;
 		dragging = false;
 	}
