@@ -346,7 +346,7 @@ internal static partial class MobileJoystickInput
 	internal static Vector2 DirectionalPosition => InteractOwnsCursor ? InteractAimPosition : GrappleCursor;
 	public static Vector2 TouchAimPosition => MainAimActive ? MainAimPosition
 		: HasInteractAim ? InteractAimPosition : GrappleOwnsCursor ? GrappleCursor : StickAimPosition;
-	private static bool UseParkedAim => AimOnlyWorld || KeepPrecisionAim && !StickAiming && !launcherCursorActive
+	private static bool UseParkedAim => !InputDeviceHud.MouseVisible && (AimOnlyWorld || KeepPrecisionAim && !StickAiming && !launcherCursorActive)
 		|| MobileInventorySystem.AimOnlyWorldTouch && !AimStickHeld;
 	private static Vector2 StickAimPosition => UseParkedAim ? AimOnlyCursor
 		: AimStickHeld && LimitStickRange && activeStickOffset is { } offset ? StickRange(SmartCursorEnabled).Screen(offset)
@@ -373,7 +373,7 @@ internal static partial class MobileJoystickInput
 		get {
 			if (MainAimActive) return MainAimPosition;
 			if (DirectionalCursor) return DirectionalPosition;
-			return AimOnlyWorld || KeepPrecisionAim ? AimOnlyCursor : null;
+			return !InputDeviceHud.MouseVisible && (AimOnlyWorld || KeepPrecisionAim) ? AimOnlyCursor : null;
 		}
 	}
 

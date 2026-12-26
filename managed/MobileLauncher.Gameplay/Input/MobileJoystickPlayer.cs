@@ -203,6 +203,8 @@ public class MobileJoystickPlayer
 		if (MobileJoystickInput.WeaponPointer is { } weapon) return weapon;
 		if (MobileJoystickInput.HasInteractAim || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.MoveStickAiming)
 			return MobileJoystickInput.TouchAimPosition;
+		if (InputDeviceHud.MouseVisible && !MobileJoystickInput.AttackHeld && !MobileJoystickInput.HasExplicitTouchAim)
+			return MobileJoystickInput.ClampCursor(MobileMouseButtons.LastPointer);
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
 		Player player = Main.LocalPlayer;
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;

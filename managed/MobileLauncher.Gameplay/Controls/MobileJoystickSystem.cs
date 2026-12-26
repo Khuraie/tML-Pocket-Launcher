@@ -147,7 +147,8 @@ public partial class MobileJoystickSystem : MobileSystem
 	private static bool HideNativeCursor => MobileJoystickConfig.Instance?.EnableMobileControls == true
 		&& !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
 		&& (MobileJoystickInput.EnabledThisFrame && !Main.mapFullscreen && !Main.hideUI && !MobileMenuSystem.DrawingEditorHud
-			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.KeepPrecisionAim)
+			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor
+				|| !InputDeviceHud.MouseVisible && (MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.KeepPrecisionAim))
 			|| !InputDeviceHud.MouseVisible && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact));
 	private static bool drawTitleCursor;
 	private static bool CanDrawNativeCursor => !HideNativeCursor && (!Main.gameMenu || drawTitleCursor);
