@@ -157,15 +157,16 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
 		// The native mouse layer can otherwise leave a second grid at its cached mouse position.
+		bool parkedCrosshair = !InputDeviceHud.MouseVisible && (MobileJoystickInput.KeepPrecisionAim || MobileJoystickInput.AimOnlyWorld);
 		if (MobileJoystickInput.EnabledThisFrame && MobileTouchInput.UsingTouch && !PlayerInput.UsingGamepad
-			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.KeepPrecisionAim || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact)) {
+			&& (MobileJoystickInput.ShowTouchCrosshair || parkedCrosshair || !InputDeviceHud.MouseVisible && MobileJoystickInput.HasButtonAimContact)) {
 			var nativeGrid = layers.Find(layer => layer.Name == "Vanilla: Tile Grid Option");
 			if (nativeGrid != null) nativeGrid.Active = false;
 		}
 		replacesLockLayer = false;
 		if (MobileJoystickInput.DirectionalCursor || MobileWorldInteraction.ShowMagnifier
 			|| MobileJoystickInput.EnabledThisFrame && !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
-				&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.KeepPrecisionAim || MobileJoystickInput.AimOnlyWorld)
+				&& (MobileJoystickInput.ShowTouchCrosshair || parkedCrosshair)
 				&& LockedReticleTarget == null) {
 			var nativeLock = layers.Find(layer => layer.Name == "Vanilla: Gamepad Lock On");
 			if (nativeLock != null) nativeLock.Active = false;

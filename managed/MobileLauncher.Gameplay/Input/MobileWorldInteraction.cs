@@ -207,7 +207,8 @@ internal static partial class MobileWorldInteraction
 			UpdateAimOnlyTouch(stickHeld);
 			// Captured mod panels get their own scoped coordinates. Keep HoldItem and
 			// world previews at the parked aim while that finger operates the panel.
-			if (!MobileJoystickInput.HasExternalUiTouch || MobileModPopupTouch.Captured) {
+			if ((!MobileJoystickInput.HasExternalUiTouch || MobileModPopupTouch.Captured)
+				&& (!InputDeviceHud.MouseVisible || MobileJoystickInput.HasExplicitTouchAim || aimOnlyTouchHeld)) {
 				Vector2 cursor = MobileJoystickInput.DirectionalCursor || MobileJoystickInput.MoveStickAiming
 					? MobileJoystickInput.TouchAimPosition : MobileJoystickInput.AimOnlyCursor;
 				MobileJoystickInput.KeepAimOnlyCursorParked();

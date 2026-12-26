@@ -242,6 +242,9 @@ internal static partial class InputDeviceHud
 				var target = PointerTarget(pointer ?? MobileMouseButtons.LastPointer);
 				MobileMouseButtons.PositionPointer(target);
 				MobileTrackpad.SetScreenPosition(target);
+				if (MobileJoystickInput.CanUseWorldItem && !Main.playerInventory
+					&& (MobileJoystickInput.AimOnlyMode || !MobileJoystickInput.SmartCursorEnabled))
+					MobileJoystickInput.ParkAimOnlyCursor(target);
 				pointer = target;
 				MobileMouseButtons.Scroll(scroll);
 			} else if (MobileTouchInput.UsingKeyboardMouse || MobileTouchInput.HasRawContacts && !CapturedThisSample) pointer = null;
