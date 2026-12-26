@@ -276,6 +276,8 @@ internal class LauncherStrings(private val resources: Resources) {
             "未在 GitHub Release 中找到适配当前架构的 APK，请前往网页下载。" to "No matching APK found in this GitHub release. Open the release page to download manually.",
             "安装包校验失败，请重试下载。" to "Downloaded APK failed verification. Please retry.",
             "安装失败，请重试。" to "Installation failed. Please retry.",
+            "取消下载" to "Cancel Download",
+            "已取消下载" to "Download cancelled",
             "已取消更新下载" to "Update download cancelled",
             "当前版本：{current}  →  最新版本：{latest}" to "Current: {current}  →  Latest: {latest}",
 

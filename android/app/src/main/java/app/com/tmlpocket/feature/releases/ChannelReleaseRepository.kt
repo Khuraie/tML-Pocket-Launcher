@@ -3,9 +3,11 @@ package app.com.tmlpocket.feature.releases
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import app.com.tmlpocket.BuildConfig
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONArray
@@ -340,26 +342,40 @@ internal object ChannelReleaseRepository {
         context: Context,
         apkUrl: String,
         targetUri: Uri,
+        expectedBytes: Long = -1L,
+        isCancelled: () -> Boolean = { Thread.currentThread().isInterrupted },
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ) {
         val stageDir = File(File(context.cacheDir, "apk-updates-export"), "export-${System.nanoTime()}")
         activeExportDirs += stageDir
         val staged = File(stageDir, "export.apk")
+        val cancelled = { isCancelled() || Thread.currentThread().isInterrupted }
         try {
             LauncherRelease.downloadApk(
                 url = apkUrl,
                 destFile = staged,
                 onProgress = onProgress,
-                isCancelled = { Thread.currentThread().isInterrupted },
+                isCancelled = cancelled,
+                expectedBytes = expectedBytes,
             )
+            if (cancelled()) throw InterruptedIOException("已取消")
             val out = context.contentResolver.openOutputStream(targetUri)
                 ?: throw IOException("无法写入所选文件位置")
             out.use { output ->
                 staged.inputStream().use { input ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        if (cancelled()) throw InterruptedIOException("已取消")
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                    }
                 }
                 output.flush()
             }
+        } catch (t: Throwable) {
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, targetUri) }
+            throw t
         } finally {
             activeExportDirs -= stageDir
             runCatching { stageDir.deleteRecursively() }
@@ -370,6 +386,8 @@ internal object ChannelReleaseRepository {
         context: Context,
         apkUrl: String,
         fileName: String,
+        expectedBytes: Long = -1L,
+        isCancelled: () -> Boolean = { Thread.currentThread().isInterrupted },
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File {
         val dir = File(context.cacheDir, "apk-updates")
@@ -379,7 +397,8 @@ internal object ChannelReleaseRepository {
             url = apkUrl,
             destFile = target,
             onProgress = onProgress,
-            isCancelled = { Thread.currentThread().isInterrupted },
+            isCancelled = { isCancelled() || Thread.currentThread().isInterrupted },
+            expectedBytes = expectedBytes,
         )
     }
 }

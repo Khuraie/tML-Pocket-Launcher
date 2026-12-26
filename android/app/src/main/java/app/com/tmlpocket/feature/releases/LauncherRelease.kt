@@ -7,6 +7,10 @@ import java.io.FileOutputStream
 import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import java.util.zip.ZipFile
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -182,21 +186,36 @@ internal object LauncherRelease {
         return best
     }
 
+    internal fun verifyDownloadedApk(file: File, expectedBytes: Long = -1L) {
+        val size = if (file.isFile) file.length() else -1L
+        check(size > 1024L && (expectedBytes <= 0L || size == expectedBytes)) {
+            "安装包校验失败，请重试下载。"
+        }
+        val header = ByteArray(4)
+        val readHeader = file.inputStream().use { it.read(header) }
+        val validZipHeader = readHeader == 4 &&
+            header[0] == 0x50.toByte() &&
+            header[1] == 0x4B.toByte() &&
+            header[2] == 0x03.toByte() &&
+            header[3] == 0x04.toByte()
+        check(validZipHeader) { "安装包校验失败，请重试下载。" }
+        val hasManifest = runCatching {
+            ZipFile(file).use { zip -> zip.getEntry("AndroidManifest.xml") != null }
+        }.getOrDefault(false)
+        check(hasManifest) { "安装包校验失败，请重试下载。" }
+    }
+
     fun downloadApk(
         url: String,
         destFile: File,
         onProgress: (doneBytes: Long, totalBytes: Long) -> Unit,
         isCancelled: () -> Boolean,
+        expectedBytes: Long = -1L,
     ): File {
         require(url.startsWith("https://", ignoreCase = true)) { "Invalid APK download URL" }
         val parent = destFile.parentFile ?: error("Missing update directory")
         parent.mkdirs()
-        // Clean up older cached update APKs before downloading a fresh one.
-        parent.listFiles()?.forEach { existing ->
-            if (existing.isFile && existing != destFile) existing.delete()
-        }
-        val partFile = File(parent, "${destFile.name}.part")
-        if (partFile.exists()) partFile.delete()
+        val partFile = File(parent, "${destFile.name}.${UUID.randomUUID()}.part")
 
         var currentUrl = url
         var conn: HttpURLConnection? = null
@@ -210,6 +229,7 @@ internal object LauncherRelease {
                 next.instanceFollowRedirects = false
                 next.setRequestProperty("User-Agent", "tML-Pocket-Launcher")
                 next.setRequestProperty("Accept", "application/octet-stream")
+                next.setRequestProperty("Accept-Encoding", "identity")
                 val code = next.responseCode
                 if (code in setOf(301, 302, 303, 307, 308)) {
                     val loc = next.getHeaderField("Location").orEmpty()
@@ -228,6 +248,7 @@ internal object LauncherRelease {
 
             val activeConn = conn!!
             val total = activeConn.contentLengthLong
+            val effectiveTotal = if (total > 0L) total else expectedBytes
             var done = 0L
             var lastEmitNs = 0L
             val buf = ByteArray(32 * 1024)
@@ -242,26 +263,29 @@ internal object LauncherRelease {
                         val now = System.nanoTime()
                         if (now - lastEmitNs >= 80_000_000L) {
                             lastEmitNs = now
-                            onProgress(done, total)
+                            onProgress(done, effectiveTotal)
                         }
                     }
                     output.flush()
                 }
             }
-            onProgress(done, if (total > 0L) total else done)
+            if (isCancelled()) throw InterruptedIOException("已取消")
+            if (total > 0L) {
+                check(done == total) { "安装包校验失败，请重试下载。" }
+            }
+            verifyDownloadedApk(partFile, expectedBytes = effectiveTotal)
+            onProgress(done, if (effectiveTotal > 0L) effectiveTotal else done)
 
-            // Verify APK ZIP magic header ("PK\x03\x04") and reasonable non-empty size.
-            val header = ByteArray(4)
-            val readHeader = partFile.inputStream().use { it.read(header) }
-            val validZip = readHeader == 4 &&
-                header[0] == 0x50.toByte() &&
-                header[1] == 0x4B.toByte() &&
-                header[2] == 0x03.toByte() &&
-                header[3] == 0x04.toByte()
-            check(validZip && partFile.length() > 1024L) { "安装包校验失败，请重试下载。" }
-
-            if (destFile.exists()) destFile.delete()
-            check(partFile.renameTo(destFile)) { "安装包校验失败，请重试下载。" }
+            if (!partFile.renameTo(destFile)) {
+                Files.move(partFile.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            check(destFile.isFile) { "安装包校验失败，请重试下载。" }
+            // Clean up superseded cached update APKs only after the new APK succeeds.
+            parent.listFiles()?.forEach { existing ->
+                if (existing.isFile && existing != destFile && !existing.name.endsWith(".part")) {
+                    existing.delete()
+                }
+            }
             return destFile
         } catch (t: Throwable) {
             partFile.delete()

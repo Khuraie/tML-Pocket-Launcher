@@ -37,8 +37,13 @@ import app.com.tmlpocket.feature.releases.ChannelReleasesCatalog
 import app.com.tmlpocket.feature.releases.PreviewKeyManager
 import app.com.tmlpocket.feature.releases.ReleaseRelation
 import java.io.File
+import java.io.InterruptedIOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 internal object PreviewGateState {
@@ -720,76 +725,144 @@ internal fun ReleasesAndLogsSheet(
     var downgradeConfirmRelease by remember { mutableStateOf<ChannelRelease?>(null) }
     var downloadingTag by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var downloadGeneration by remember { mutableIntStateOf(0) }
     var readyApkUri by remember { mutableStateOf<Uri?>(null) }
     var readyApkTag by remember { mutableStateOf<String?>(null) }
+
+    fun cancelDownload(notify: Boolean = true) {
+        if (downloadJob == null && downloadingTag == null) return
+        downloadGeneration++
+        downloadJob?.cancel()
+        downloadJob = null
+        downloadingTag = null
+        downloadProgress = null
+        if (notify) ui.notify(ui.t("已取消下载"))
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            downloadGeneration++
+            downloadJob?.cancel()
+            downloadJob = null
+        }
+    }
 
     val saveApkPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive"),
     ) { uri ->
         val rel = pendingSaveRelease
         pendingSaveRelease = null
-        if (uri == null || rel == null || rel.apkUrl.isNullOrBlank()) return@rememberLauncherForActivityResult
+        if (uri == null || rel == null || rel.apkUrl.isNullOrBlank() || downloadingTag != null) return@rememberLauncherForActivityResult
+        val generation = ++downloadGeneration
         downloadingTag = rel.tag
         downloadProgress = 0L to rel.apkSizeBytes
         readyApkUri = null
         readyApkTag = null
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    ChannelReleaseRepository.downloadApkToUri(context, rel.apkUrl, uri) { done, total ->
-                        downloadProgress = done to total
+        downloadJob = scope.launch {
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    ChannelReleaseRepository.downloadApkToUri(
+                        context = context,
+                        apkUrl = rel.apkUrl,
+                        targetUri = uri,
+                        expectedBytes = rel.apkSizeBytes,
+                        isCancelled = { !isActive },
+                    ) { done, total ->
+                        val effectiveTotal = if (total > 0L) total else rel.apkSizeBytes
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (generation == downloadGeneration && downloadingTag == rel.tag) {
+                                downloadProgress = done to effectiveTotal
+                            }
+                        }
                     }
                 }
-            }
-            downloadingTag = null
-            result.onSuccess {
-                readyApkUri = uri
-                readyApkTag = rel.tag
-                ui.notify("${ui.t("APK 已保存")} (${rel.tag})")
-            }.onFailure { err ->
-                ui.notify("${ui.t("下载失败")}：${err.message ?: "Error"}")
+                if (generation == downloadGeneration) {
+                    readyApkUri = uri
+                    readyApkTag = rel.tag
+                    ui.notify("${ui.t("APK 已保存")} (${rel.tag})")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: InterruptedIOException) {
+                if (generation == downloadGeneration) {
+                    ui.notify(ui.t("已取消下载"))
+                }
+            } catch (err: Exception) {
+                if (generation == downloadGeneration) {
+                    ui.notify("${ui.t("下载失败")}：${err.message ?: "Error"}")
+                }
+            } finally {
+                if (generation == downloadGeneration) {
+                    downloadingTag = null
+                    downloadProgress = null
+                    downloadJob = null
+                }
             }
         }
     }
 
     fun startDirectInstall(release: ChannelRelease) {
+        if (downloadingTag != null) return
         if (release.apkUrl.isNullOrBlank()) {
             ui.open(release.htmlUrl)
             return
         }
+        val generation = ++downloadGeneration
         downloadingTag = release.tag
         downloadProgress = 0L to release.apkSizeBytes
         readyApkUri = null
         readyApkTag = null
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
+        downloadJob = scope.launch {
+            try {
+                val file = runInterruptible(Dispatchers.IO) {
                     ChannelReleaseRepository.downloadApkToCacheFile(
-                        context,
-                        release.apkUrl,
-                        release.apkName ?: "tML-Pocket-${release.tag}.apk",
+                        context = context,
+                        apkUrl = release.apkUrl,
+                        fileName = release.apkName ?: "tML-Pocket-${release.tag}.apk",
+                        expectedBytes = release.apkSizeBytes,
+                        isCancelled = { !isActive },
                     ) { done, total ->
-                        downloadProgress = done to total
+                        val effectiveTotal = if (total > 0L) total else release.apkSizeBytes
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (generation == downloadGeneration && downloadingTag == release.tag) {
+                                downloadProgress = done to effectiveTotal
+                            }
+                        }
                     }
                 }
-            }
-            downloadingTag = null
-            result.onSuccess { file ->
-                val uri = runCatching { cacheApkFileUri(context, file) }.getOrNull()
-                if (uri != null) {
-                    readyApkUri = uri
-                    readyApkTag = release.tag
-                    launchApkInstaller(context, uri) { msg -> ui.notify(ui.t(msg)) }
-                } else {
-                    ui.notify(ui.t("下载完成，请使用「另存 APK」手动安装"))
+                if (generation == downloadGeneration) {
+                    val uri = runCatching { cacheApkFileUri(context, file) }.getOrNull()
+                    if (uri != null) {
+                        readyApkUri = uri
+                        readyApkTag = release.tag
+                        launchApkInstaller(context, uri) { msg -> ui.notify(ui.t(msg)) }
+                    } else {
+                        ui.notify(ui.t("下载完成，请使用「另存 APK」手动安装"))
+                    }
                 }
-            }.onFailure { err ->
-                ui.notify("${ui.t("下载失败")}：${err.message ?: "Error"}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: InterruptedIOException) {
+                if (generation == downloadGeneration) {
+                    ui.notify(ui.t("已取消下载"))
+                }
+            } catch (err: Exception) {
+                if (generation == downloadGeneration) {
+                    ui.notify("${ui.t("下载失败")}：${err.message ?: "Error"}")
+                }
+            } finally {
+                if (generation == downloadGeneration) {
+                    downloadingTag = null
+                    downloadProgress = null
+                    downloadJob = null
+                }
             }
         }
     }
 
     fun startSaveAsDownload(release: ChannelRelease) {
+        if (downloadingTag != null) return
         if (release.apkUrl.isNullOrBlank()) {
             ui.open(release.htmlUrl)
             return
@@ -961,16 +1034,29 @@ internal fun ReleasesAndLogsSheet(
 
                                     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         HorizontalDivider(color = colors.outline)
-                                        if (downloadingTag == selected.tag) {
+                                        val activeTag = downloadingTag
+                                        if (activeTag != null) {
                                             val (done, total) = downloadProgress ?: (0L to 0L)
                                             val progress = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
                                             if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                                             else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                            Text(
-                                                "${ui.t("正在下载 APK…")} ${librarySize(done)}${if (total > 0) " / ${librarySize(total)}" else ""}",
-                                                fontSize = 11.sp,
-                                                color = colors.primary,
-                                            )
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    "${ui.t("正在下载 APK…")} ($activeTag) ${librarySize(done)}${if (total > 0) " / ${librarySize(total)}" else ""}",
+                                                    Modifier.weight(1f).padding(end = 8.dp),
+                                                    fontSize = 11.sp,
+                                                    color = colors.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                TextButton(onClick = { cancelDownload() }) {
+                                                    Text(ui.t("取消下载"), fontSize = 12.sp)
+                                                }
+                                            }
                                         }
                                         Row(
                                             Modifier.fillMaxWidth(),
