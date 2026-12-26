@@ -309,7 +309,9 @@ public partial class MobileInventorySystem : MobileSystem
 			break;
 		}
 		if (touchId >= 0 && !touchInput) { pointerDown = false; touchId = -1; pointerCancelled = true; }
+		bool panelPointer = false;
 		if (touchId < 0 && !touchInput && InputDeviceHud.ReadPanelPointer(ref pointer, out bool panelDown)) {
+			panelPointer = true;
 			pointerDown = panelDown;
 			pointerNeedsRelease = false;
 		} else if (trackpadEnabled) {
@@ -335,7 +337,7 @@ public partial class MobileInventorySystem : MobileSystem
 			Main.LocalPlayer.mouseInterface = true;
 			return;
 		}
-		UpdateWorldUse(!hasTouch && pointerDown && !previous);
+		UpdateWorldUse((!hasTouch || panelPointer) && pointerDown && !previous, panelPointer);
 		UpdateMagicStorageTouch();
 		if (touchCursorItem != null) {
 			if (Main.mouseItem.IsAir || !ReferenceEquals(touchCursorItem, Main.mouseItem)) touchCursorItem = null;

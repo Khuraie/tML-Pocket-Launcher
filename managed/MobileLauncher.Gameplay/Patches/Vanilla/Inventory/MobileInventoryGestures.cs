@@ -99,11 +99,11 @@ public partial class MobileInventorySystem
 		? !Main.mouseItem.IsAir && Main.mouseItem.type == cursorUseType
 		: Main.mouseItem.IsAir && player.selectedItem == worldUseSlot && player.inventory[worldUseSlot].type == cursorUseType);
 
-	private void UpdateWorldUse(bool mousePressed)
+	private void UpdateWorldUse(bool mousePressed, bool panelPointer)
 	{
 		worldRightStarted = false;
 		var player = Main.LocalPlayer;
-		bool touchAimMode = MobileJoystickInput.AimOnlyMode && !MobileTouchInput.UsingKeyboardMouse;
+		bool touchAimMode = MobileJoystickInput.AimOnlyMode && !MobileTouchInput.UsingKeyboardMouse && !InputDeviceHud.MouseVisible;
 		// SDL can report a pressed mouse after the world finger's release or disappearance.
 		aimOnlyTouchThisFrame = touchAimMode && (worldAimOnly || aimOnlyTouchThisFrame && !MobileTouchInput.HasRawContacts
 			&& Terraria.GameInput.PlayerInput.MouseInfo.LeftButton == ButtonState.Pressed);
@@ -123,8 +123,8 @@ public partial class MobileInventorySystem
 				int id = contact.Id < 0 ? MouseWorldContact : contact.Id;
 				if (Accept(id, contact.Position, contact.State == Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Pressed)) return;
 			}
-			// A physical mouse still works when mouse-to-touch simulation is disabled.
-			if (MobileJoystickInput.ActiveContacts.Count == 0 && pointerDown && IsWorldDropPosition(pointer)
+			// A physical mouse or virtual mouse panel still works when mouse-to-touch simulation is disabled.
+			if ((panelPointer || MobileJoystickInput.ActiveContacts.Count == 0) && pointerDown && IsWorldDropPosition(pointer)
 				&& Accept(MouseWorldContact, pointer, mousePressed)) return;
 		}
 		// Short taps can finish between paused input polls. Deliver one action to the
