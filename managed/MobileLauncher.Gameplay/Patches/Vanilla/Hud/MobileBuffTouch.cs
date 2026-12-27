@@ -74,6 +74,12 @@ public partial class MobileResourceLayoutSystem
 
 	internal static bool HitsBuff(Vector2 position) => BuffAt(position) > 0;
 
+	private static bool HasContact(List<MobileTouchContact> contacts, int id)
+	{
+		for (int i = 0; i < contacts.Count; i++) if (contacts[i].Id == id) return true;
+		return false;
+	}
+
 	internal static bool ReadBuffTouches(List<MobileTouchContact> contacts)
 	{
 		if (Main.playerInventory || Main.hideUI || Main.mapFullscreen || Main.ingameOptionsWindow || Main.inFancyUI
@@ -82,7 +88,7 @@ public partial class MobileResourceLayoutSystem
 			return false;
 		}
 		if (inspectedBuff > 0 && Main.LocalPlayer.FindBuffIndex(inspectedBuff) < 0) ClearBuffTap();
-		if (buffFinger >= 0 && !contacts.Exists(c => c.Id == buffFinger)) buffFinger = -1;
+		if (buffFinger >= 0 && !HasContact(contacts, buffFinger)) buffFinger = -1;
 		bool consumed = false;
 		for (int i = 0; i < contacts.Count; i++) {
 			var contact = contacts[i];

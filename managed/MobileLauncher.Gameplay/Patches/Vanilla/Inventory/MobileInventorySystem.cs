@@ -151,6 +151,7 @@ public partial class MobileInventorySystem : MobileSystem
 		if (!Main.dedServ) IL_Main.DrawInterface_38_MouseCarriedObject -= FilterTouchCarriedIcon;
 		if (!Main.dedServ) On_Main.CanPauseGame -= CanPauseInventoryUse;
 		textures.Clear();
+		MobileTooltipText.ClearCache();
 		loadoutIcons?.Dispose();
 		loadoutIcons = null;
 		recipeDetailsClip.Dispose();
@@ -160,6 +161,7 @@ public partial class MobileInventorySystem : MobileSystem
 		FinishChestRename(false);
 		worldInfoPlayer = null;
 		DisposeHotbarDetails();
+		MobileTooltipText.ClearCache();
 		display = default;
 		EndEditorInventory();
 		if (guideSession) CloseGuideSession();
@@ -627,7 +629,7 @@ public partial class MobileInventorySystem : MobileSystem
 				used = true;
 			}
 		}
-		if (hovering) { Main.HoverItem = new Item(); Main.hoverItemName = ""; }
+		if (hovering) ClearHoverItem();
 		bool dropTarget = IsHighlightedDropSlot(slot);
 		bool bag = ReferenceEquals(items, Main.LocalPlayer.inventory) && index < 50;
 		Item displayed = dragging && dragSource is { } source && source.SameSlot(slot) && ReferenceEquals(slot.Item, dragItem)
@@ -752,8 +754,16 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	private float panelTextScale = 1f;
 
+	private void ClearHoverItem()
+	{
+		emptyHoverItem.TurnToAir();
+		Main.HoverItem = emptyHoverItem;
+		Main.hoverItemName = "";
+	}
+
 	private void Text(string text, Rectangle r, float size = .8f, Color? color = null, bool alignRight = false)
 	{
+		if (string.IsNullOrEmpty(text)) return;
 		var font = FontAssets.MouseText.Value;
 		float textScale = layout.Scale * panelTextScale;
 		float width = font.MeasureString(text).X;
@@ -762,8 +772,9 @@ public partial class MobileInventorySystem : MobileSystem
 		foreach (char c in text) if (!char.IsWhiteSpace(c) && font.SpriteCharacters.TryGetValue(c, out var g)) { top = Math.Min(top, g.Padding.Y); bottom = Math.Max(bottom, g.Padding.Y + g.Glyph.Height); }
 		Vector2 pos = new(alignRight ? r.Right - width * scale : r.Center.X - width * scale / 2, r.Center.Y - (top == int.MaxValue ? font.LineSpacing / 2f : (top + bottom) / 2f) * scale);
 		int edge = Math.Max(1, (int)layout.Scale);
-		for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) if (x != 0 || y != 0)
-			Main.spriteBatch.DrawString(font, text, pos + new Vector2(x * edge, y * edge), Color.Black, 0, Vector2.Zero, scale, SpriteEffects.None, 0);
-		Main.spriteBatch.DrawString(font, text, pos, color ?? Color.White, 0, Vector2.Zero, scale, SpriteEffects.None, 0);
+		Vector2[] dirs = Terraria.UI.Chat.ChatManager.ShadowDirections;
+		for (int i = 0; i < dirs.Length; i++)
+			Main.spriteBatch.DrawString(font, text, pos + dirs[i] * edge, Color.Black, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+		Main.spriteBatch.DrawString(font, text, pos, color ?? Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
 	}
 }

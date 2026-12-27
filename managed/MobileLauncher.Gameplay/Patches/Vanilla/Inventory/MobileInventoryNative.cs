@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ModLoader;
@@ -14,16 +15,28 @@ internal static class MobileInventoryNative
 	private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 	private const BindingFlags StaticPrivate = BindingFlags.Static | BindingFlags.NonPublic;
 	private static readonly Action<Recipe> CraftItem = typeof(Main).GetMethod("CraftItem", StaticPrivate | BindingFlags.Public, null, new[] { typeof(Recipe) }, null)?.CreateDelegate<Action<Recipe>>();
-	private static readonly FieldInfo Accessories = typeof(ModAccessorySlotPlayer).GetField("exAccessorySlot", Private);
-	private static readonly FieldInfo Dyes = typeof(ModAccessorySlotPlayer).GetField("exDyesAccessory", Private);
-	private static readonly FieldInfo Hidden = typeof(ModAccessorySlotPlayer).GetField("exHideAccessory", Private);
-	private static readonly FieldInfo DrawCounter = typeof(AccessorySlotLoader).GetField("slotDrawLoopCounter", Private);
+	private static readonly bool HasAccessories = typeof(ModAccessorySlotPlayer).GetField("exAccessorySlot", Private)?.FieldType == typeof(Item[]);
+	private static readonly bool HasDyes = typeof(ModAccessorySlotPlayer).GetField("exDyesAccessory", Private)?.FieldType == typeof(Item[]);
+	private static readonly bool HasHidden = typeof(ModAccessorySlotPlayer).GetField("exHideAccessory", Private)?.FieldType == typeof(bool[]);
+	private static readonly bool HasDrawCounter = typeof(AccessorySlotLoader).GetField("slotDrawLoopCounter", Private)?.FieldType == typeof(int);
 	private static readonly Action<AccessorySlotLoader, Item[], int, int, bool, int, int, bool> DrawSlot = typeof(AccessorySlotLoader).GetMethod("DrawSlot", Private)
 		?.CreateDelegate<Action<AccessorySlotLoader, Item[], int, int, bool, int, int, bool>>();
 
+	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "exAccessorySlot")]
+	private static extern ref Item[] ExAccessorySlot(ModAccessorySlotPlayer player);
+
+	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "exDyesAccessory")]
+	private static extern ref Item[] ExDyesAccessory(ModAccessorySlotPlayer player);
+
+	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "exHideAccessory")]
+	private static extern ref bool[] ExHideAccessory(ModAccessorySlotPlayer player);
+
+	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "slotDrawLoopCounter")]
+	private static extern ref int SlotDrawLoopCounter(AccessorySlotLoader loader);
+
 	internal static bool CanCraft => CraftItem != null;
-	internal static bool CanDrawModSlots => Accessories != null && Dyes != null && DrawCounter != null && DrawSlot != null;
-	internal static bool[] ModVisibility => Hidden?.GetValue(Main.LocalPlayer.GetModPlayer<ModAccessorySlotPlayer>()) as bool[];
+	internal static bool CanDrawModSlots => HasAccessories && HasDyes && HasDrawCounter && DrawSlot != null;
+	internal static bool[] ModVisibility => HasHidden ? ExHideAccessory(Main.LocalPlayer.GetModPlayer<ModAccessorySlotPlayer>()) : null;
 	internal static bool CanReceiveCraftOutput(Item output)
 	{
 		Item held = Main.mouseItem;
@@ -44,13 +57,14 @@ internal static class MobileInventoryNative
 		Recipe.FindRecipes();
 	}
 	internal static (Item[] Accessories, Item[] Dyes) GetModSlotItems(ModAccessorySlotPlayer player)
-		=> ((Item[])Accessories.GetValue(player), (Item[])Dyes.GetValue(player));
+		=> (ExAccessorySlot(player), ExDyesAccessory(player));
 
 	internal static void DrawModSlot(AccessorySlotLoader loader, Item[] items, int context, int index, Point position, bool enabled, bool skipInput)
 	{
-		object previousCounter = DrawCounter.GetValue(loader);
-		DrawCounter.SetValue(loader, 0);
+		ref int counter = ref SlotDrawLoopCounter(loader);
+		int previousCounter = counter;
+		counter = 0;
 		try { DrawSlot(loader, items, context, index, !enabled, position.X, position.Y, skipInput); }
-		finally { DrawCounter.SetValue(loader, previousCounter); }
+		finally { counter = previousCounter; }
 	}
 }

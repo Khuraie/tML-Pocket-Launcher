@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
@@ -21,8 +22,8 @@ namespace MobileJoystick;
 // each boss to the best available style (custom ModBossBar -> Infernum/Calamity -> Adaptive).
 internal sealed class MobileBossBarSystem : MobileSystem
 {
-	private sealed record ModStyleProvider(Type StyleType, ModBossBarStyle Style, IList Bars, FieldInfo NpcIndexField,
-		bool IsInfernum, FieldInfo PhaseInfosField, PropertyInfo CanUseCustomAIsProp, FieldInfo OneToManyField);
+	private sealed record ModStyleProvider(Type StyleType, ModBossBarStyle Style, IList Bars, Func<object, int> GetNpcIndex,
+		bool IsInfernum, Func<int, bool> HasPhaseInfo, Func<bool> CanUseCustomAIs, Func<Dictionary<int, int[]>> GetOneToMany);
 
 	private readonly List<Rectangle> obstacles = new(64);
 	private readonly Dictionary<Type, bool> supported = new();
@@ -155,18 +156,98 @@ internal sealed class MobileBossBarSystem : MobileSystem
 			var registered = FindRegisteredStyle(style);
 			var npcField = row.GetField("NPCIndex", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 			if (registered == null || npcField?.FieldType != typeof(int)) return null;
+			Func<object, int> getNpcIndex = CreateNpcIndexGetter(row, npcField);
 			FieldInfo phaseField = infernum ? style.GetField("PhaseInfos", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public) : null;
 			PropertyInfo customAiProp = infernum ? mod.GetType().GetProperty("CanUseCustomAIs", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
 			Type calManager = infernum && ModLoader.TryGetMod("CalamityMod", out var calMod)
 				? calMod.Code.GetType("CalamityMod.UI.BossHealthBarManager")
 				: style;
 			FieldInfo oneToManyField = calManager?.GetField("OneToMany", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-			return new ModStyleProvider(style, registered, bars, npcField, infernum, phaseField, customAiProp, oneToManyField);
+			return new ModStyleProvider(style, registered, bars, getNpcIndex, infernum,
+				CreatePhaseInfoLookup(phaseField), CreateStaticBoolGetter(customAiProp),
+				CreateStaticFieldGetter<Dictionary<int, int[]>>(oneToManyField));
 		}
 		catch (Exception e) {
 			MobileControlsSession.Logger.Warn($"Leaving {name} boss bars at their original position", e);
 			return null;
 		}
+	}
+
+	internal static Func<object, int> CreateNpcIndexGetter(Type rowType, FieldInfo npcField)
+	{
+		var dm = new DynamicMethod(
+			$"BossBar_Get_{rowType.Name}_{npcField.Name}",
+			typeof(int),
+			new[] { typeof(object) },
+			typeof(MobileBossBarSystem),
+			skipVisibility: true);
+		ILGenerator il = dm.GetILGenerator();
+		il.Emit(OpCodes.Ldarg_0);
+		il.Emit(rowType.IsValueType ? OpCodes.Unbox : OpCodes.Castclass, rowType);
+		il.Emit(OpCodes.Ldfld, npcField);
+		il.Emit(OpCodes.Ret);
+		return dm.CreateDelegate<Func<object, int>>();
+	}
+
+	internal static Func<int, bool> CreatePhaseInfoLookup(FieldInfo phaseField)
+	{
+		if (phaseField == null || !phaseField.IsStatic) return null;
+		MethodInfo containsKey = phaseField.FieldType.GetMethod(
+			"ContainsKey",
+			BindingFlags.Instance | BindingFlags.Public,
+			null,
+			new[] { typeof(int) },
+			null);
+		if (containsKey != null && containsKey.ReturnType == typeof(bool) && !phaseField.FieldType.IsValueType) {
+			var dm = new DynamicMethod(
+				$"BossBar_HasPhase_{phaseField.DeclaringType?.Name}_{phaseField.Name}",
+				typeof(bool),
+				new[] { typeof(int) },
+				typeof(MobileBossBarSystem),
+				skipVisibility: true);
+			ILGenerator il = dm.GetILGenerator();
+			Label returnFalse = il.DefineLabel();
+			il.Emit(OpCodes.Ldsfld, phaseField);
+			il.Emit(OpCodes.Dup);
+			il.Emit(OpCodes.Brfalse_S, returnFalse);
+			il.Emit(OpCodes.Ldarg_0);
+			il.Emit(OpCodes.Callvirt, containsKey);
+			il.Emit(OpCodes.Ret);
+			il.MarkLabel(returnFalse);
+			il.Emit(OpCodes.Pop);
+			il.Emit(OpCodes.Ldc_I4_0);
+			il.Emit(OpCodes.Ret);
+			return dm.CreateDelegate<Func<int, bool>>();
+		}
+		if (typeof(IDictionary).IsAssignableFrom(phaseField.FieldType)) {
+			Func<IDictionary> getDict = CreateStaticFieldGetter<IDictionary>(phaseField);
+			return getDict != null ? npcType => getDict() is { } dict && dict.Contains(npcType) : null;
+		}
+		return null;
+	}
+
+	internal static Func<bool> CreateStaticBoolGetter(PropertyInfo prop)
+	{
+		MethodInfo getter = prop?.GetGetMethod(nonPublic: true);
+		if (getter == null || !getter.IsStatic || getter.ReturnType != typeof(bool) || getter.GetParameters().Length != 0)
+			return null;
+		return getter.CreateDelegate<Func<bool>>();
+	}
+
+	internal static Func<T> CreateStaticFieldGetter<T>(FieldInfo field) where T : class
+	{
+		if (field == null || !field.IsStatic || field.FieldType.IsValueType) return null;
+		var dm = new DynamicMethod(
+			$"BossBar_Get_{field.DeclaringType?.Name}_{field.Name}",
+			typeof(T),
+			Type.EmptyTypes,
+			typeof(MobileBossBarSystem),
+			skipVisibility: true);
+		ILGenerator il = dm.GetILGenerator();
+		il.Emit(OpCodes.Ldsfld, field);
+		if (!typeof(T).IsAssignableFrom(field.FieldType)) il.Emit(OpCodes.Isinst, typeof(T));
+		il.Emit(OpCodes.Ret);
+		return dm.CreateDelegate<Func<T>>();
 	}
 
 	private bool HasCustomModBar(NPC npc)
@@ -191,19 +272,18 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		return false;
 	}
 
-	private bool PrefersModProvider(NPC npc, ModStyleProvider provider)
+	private bool PrefersModProvider(NPC npc, ModStyleProvider provider, bool infernumCustomAiActive)
 	{
 		if (npc == null || !npc.active || HasCustomModBar(npc)) return false;
 		string modName = npc.ModNPC?.Mod?.Name;
 		if (modName is "CalamityMod" or "InfernumMode") return true;
-		if (provider.IsInfernum && provider.PhaseInfosField?.GetValue(null) is IDictionary phases &&
-			phases.Contains(npc.type) && provider.CanUseCustomAIsProp?.GetValue(null) is true)
+		if (infernumCustomAiActive && provider.HasPhaseInfo != null && provider.HasPhaseInfo(npc.type))
 			return true;
 		return false;
 	}
 
 	private static int RowNpcIndex(ModStyleProvider provider, object row)
-		=> row != null && provider.NpcIndexField.GetValue(row) is int idx ? idx : -1;
+		=> row != null ? provider.GetNpcIndex(row) : -1;
 
 	private void UpdateStandard(On_BigProgressBarSystem.orig_Update next, BigProgressBarSystem system)
 	{
@@ -214,10 +294,11 @@ internal sealed class MobileBossBarSystem : MobileSystem
 			return;
 		}
 		next(system);
+		bool infernumCustomAiActive = provider.IsInfernum && provider.CanUseCustomAIs?.Invoke() == true;
 		bool anyPreferred = false;
 		for (int i = 0; i < Main.maxNPCs; i++) {
 			NPC npc = Main.npc[i];
-			if (npc != null && npc.active && PrefersModProvider(npc, provider)) {
+			if (npc != null && npc.active && PrefersModProvider(npc, provider, infernumCustomAiActive)) {
 				anyPreferred = true;
 				break;
 			}
@@ -234,7 +315,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 				int idx = RowNpcIndex(provider, provider.Bars[i]);
 				if (idx < 0 || idx >= Main.maxNPCs) continue;
 				NPC npc = Main.npc[idx];
-				if (npc != null && npc.active && !PrefersModProvider(npc, provider))
+				if (npc != null && npc.active && !PrefersModProvider(npc, provider, infernumCustomAiActive))
 					provider.Bars.RemoveAt(i);
 			}
 			adaptiveBarsOwned = provider.Bars.Count > 0;
@@ -267,13 +348,12 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		{
 			bool styleMatches = BossBarLoader.CurrentStyle?.GetType() == style || owner.adaptiveStyle == style;
 			int baseX = Main.screenWidth - (infernum ? 220 : 420);
+			int index = styleMatches && (x == baseX || x == baseX - 250) ? bars.IndexOf(row) : -1;
 			// Accept both normal and event-shifted (-250) anchors; leave custom mod positions alone.
-			if (!styleMatches || (x != baseX && x != baseX - 250) ||
-				!TryGroup(infernum, bars.Count, bars.IndexOf(row), x, y, out var size, out var center)) {
+			if (index < 0 || !TryGroup(infernum, bars.Count, index, x, y, out var size, out var center)) {
 				next(row, batch, x, y);
 				return;
 			}
-			int index = bars.IndexOf(row);
 			int step = infernum ? 110 : 70;
 			int baseY = y + index * step;
 			Matrix projection;
@@ -326,8 +406,9 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		if (tracked == null || !tracked.active) return false;
 		// Suppress excluded/secondary parts (e.g. SlimeGodCore, Artemis, Ares arms, worm bodies)
 		// whenever the active Calamity/Infernum provider is already drawing their boss stack.
-		if (PrefersModProvider(tracked, provider)) return true;
-		if (provider.OneToManyField?.GetValue(null) is Dictionary<int, int[]> oneToMany) {
+		bool infernumCustomAiActive = provider.IsInfernum && provider.CanUseCustomAIs?.Invoke() == true;
+		if (PrefersModProvider(tracked, provider, infernumCustomAiActive)) return true;
+		if (provider.GetOneToMany?.Invoke() is { } oneToMany) {
 			for (int i = 0; i < provider.Bars.Count; i++) {
 				int idx = RowNpcIndex(provider, provider.Bars[i]);
 				if (idx < 0 || idx >= Main.maxNPCs) continue;

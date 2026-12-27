@@ -48,6 +48,7 @@ internal sealed class MobileSetting
 internal static class MobileSettingsCatalog
 {
 	// tModLoader resolves the current client language and falls back to en-US.
+	internal static string Text(string key) => MobileControlsText.Get(key);
 	internal static string Text(string key, params object[] args) => MobileControlsText.Get(key, args);
 	internal static readonly int[] VisibleCategories = { 0, 1, 2, 3, 4, 5, 7 };
 	private static readonly GameCulture.CultureName[] GameLanguages = Enum.GetValues<GameCulture.CultureName>()

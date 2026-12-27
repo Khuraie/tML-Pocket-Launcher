@@ -8,6 +8,7 @@ using Terraria;
 using Terraria.GameContent;
 using Terraria.GameInput;
 using Terraria.ID;
+using Terraria.Localization;
 using Terraria.ModLoader;
 using Terraria.UI;
 using Terraria.UI.Chat;
@@ -25,8 +26,11 @@ public partial class MobileInventorySystem
 	private float recipeDetailsScroll, recipeDetailsLastY, recipeDetailsMaxScroll;
 	private ulong recipeDetailsExpires;
 	private static readonly KeyboardState ShiftOnlyKeyState = new(Keys.LeftShift);
+	private readonly record struct CachedTooltipSnippets(string Text, Color Color, TextSnippet[] Snippets);
 	private readonly List<TooltipLine> recipeDetailLines = new();
+	private readonly List<float> recipeDetailLineWidths = new();
 	private readonly List<Vector2> recipeDetailSizes = new();
+	private readonly List<CachedTooltipSnippets> recipeDetailSnippets = new();
 	private readonly List<DrawableTooltipLine> recipeDetailDrawables = new();
 	private readonly List<Item> recipeDetailMaterials = new();
 	private readonly Item emptyHoverItem = new();
@@ -39,6 +43,7 @@ public partial class MobileInventorySystem
 	private int cachedDetailRecipe = -1, cachedDetailType, cachedDetailStack, cachedDetailPrefix;
 	private bool cachedDetailFavorited;
 	private string cachedDetailSetBonus;
+	private GameCulture cachedDetailCulture;
 	private float cachedDetailScale, cachedDetailTextScale;
 	private ReLogic.Graphics.DynamicSpriteFont cachedDetailFont;
 	private Rectangle cachedDetailAnchor, cachedDetailContainerGrid;
@@ -67,7 +72,9 @@ public partial class MobileInventorySystem
 		recipeDetailsOpen = recipeDetailsDragging = false;
 		recipeDetailsScroll = recipeDetailsMaxScroll = 0;
 		recipeDetailLines.Clear();
+		recipeDetailLineWidths.Clear();
 		recipeDetailSizes.Clear();
+		recipeDetailSnippets.Clear();
 		recipeDetailDrawables.Clear();
 		recipeDetailMaterials.Clear();
 	}
@@ -288,11 +295,13 @@ public partial class MobileInventorySystem
 		float gap = 3 * layout.Scale;
 		float minLineHeight = 20 * layout.Scale;
 		string setBonus = Main.LocalPlayer?.setBonus ?? string.Empty;
+		GameCulture culture = Language.ActiveCulture;
 		var font = FontAssets.MouseText.Value;
 		ulong now = InventoryUiTick;
 		bool cacheHit = recipeDetailCacheValid
 			&& now - cachedDetailTick < DetailRefreshTicks
 			&& ReferenceEquals(cachedDetailFont, font)
+			&& ReferenceEquals(cachedDetailCulture, culture)
 			&& cachedDetailItem != null
 			&& cachedDetailIsItem == itemDetails
 			&& cachedDetailRecipe == (itemDetails ? -1 : selectedRecipe)
@@ -338,18 +347,28 @@ public partial class MobileInventorySystem
 			// glyph height in font units. Apply the batch's text scale once to both.
 			float MeasureWidth(string text) => ChatManager.GetStringSize(font, text, Vector2.One).X * scale;
 			float desiredWidth = 170 * layout.Scale;
+			recipeDetailLineWidths.Clear();
 			foreach (TooltipLine line in recipeDetailLines) {
+				line.Text ??= string.Empty;
 				float lineWidth = containerDetails && line.Mod == "Terraria" && line.Name == "OneDropLogo"
 					? TextureAssets.OneDropLogo.Value.Width * scale : MeasureWidth(line.Text);
+				recipeDetailLineWidths.Add(lineWidth);
 				desiredWidth = Math.Max(desiredWidth, lineWidth + padding * 2);
 			}
 			desiredWidth = Math.Max(desiredWidth, Math.Min(8, recipeDetailMaterials.Count) * 36 * layout.Scale + padding * 2);
 			Rectangle measurePanel = DetailsBounds(desiredWidth, 1, containerGrid);
 			float contentWidth = Math.Max(1, measurePanel.Width - padding * 2), contentHeight = 0;
 			recipeDetailSizes.Clear();
-			foreach (TooltipLine line in recipeDetailLines) {
-				line.Text = MobileTooltipText.Wrap(line.Text, contentWidth, MeasureWidth);
-				Vector2 logical = ChatManager.GetStringSize(font, line.Text, Vector2.One);
+			recipeDetailSnippets.Clear();
+			for (int i = 0; i < recipeDetailLines.Count; i++) {
+				TooltipLine line = recipeDetailLines[i];
+				if (recipeDetailLineWidths[i] > contentWidth || line.Text.IndexOf('\n') >= 0 || line.Text.IndexOf('\r') >= 0) {
+					line.Text = MobileTooltipText.Wrap(line.Text, contentWidth, MeasureWidth);
+				}
+				Color lineColor = line.OverrideColor ?? RecipeDetailColor(line, cachedDetailItem);
+				TextSnippet[] snippets = MobileTooltipText.GetSnippets(line.Text, lineColor);
+				recipeDetailSnippets.Add(new CachedTooltipSnippets(line.Text, lineColor, snippets));
+				Vector2 logical = ChatManager.GetStringSize(font, snippets, Vector2.One);
 				Vector2 size = new(logical.X * scale, MobileTooltipText.Height(line.Text, logical.Y, font.LineSpacing, scale));
 				if (line.Mod == "Terraria" && line.Name == "OneDropLogo") size = TextureAssets.OneDropLogo.Value.Size() * scale;
 				recipeDetailSizes.Add(size);
@@ -369,6 +388,7 @@ public partial class MobileInventorySystem
 			cachedDetailGuideSession = guideSession;
 			cachedDetailGuideQuery = guideQuery;
 			cachedDetailFont = font;
+			cachedDetailCulture = culture;
 			cachedDetailScale = layout.Scale;
 			cachedDetailTextScale = scale;
 			cachedDetailAnchor = recipeDetailsAnchor;
@@ -433,15 +453,20 @@ public partial class MobileInventorySystem
 				bool drawLine;
 				using (new MobileItemDrawing(Main.spriteBatch))
 					drawLine = useStaticName || ItemLoader.PreDrawTooltipLine(item, drawable, ref offset);
+				Color color = (drawable.OverrideColor ?? drawable.Color) * opacity;
+				TextSnippet[] lineSnippets = null;
+				if (drawLine && draw && !drawable.OneDropLogo) {
+					lineSnippets = GetCachedLineSnippets(i, drawable.Text, color);
+				}
 				if (drawLine && draw && !drawable.OneDropLogo && drawable.Rotation == 0f && drawable.Origin == Vector2.Zero
 					&& drawable.MaxWidth <= 0f && drawable.BaseScale.X > 0f
 					&& (drawable.X != defaultX || drawable.BaseScale.X != defaultScale.X)) {
 					// Wrapping happened before the hook. Compare the final text span and the scissor in pixels.
 					float left = drawable.X * scale;
-					float width = ChatManager.GetStringSize(drawable.Font, drawable.Text, drawable.BaseScale * scale).X;
+					float width = ChatManager.GetStringSize(drawable.Font, lineSnippets, drawable.BaseScale * scale).X;
 					if (left < textClip.Left || left + width > textClip.Right) {
 						float defaultLeft = defaultX * scale;
-						float defaultWidth = ChatManager.GetStringSize(drawable.Font, drawable.Text, defaultScale * scale).X;
+						float defaultWidth = ChatManager.GetStringSize(drawable.Font, lineSnippets, defaultScale * scale).X;
 						if (defaultLeft >= textClip.Left && defaultLeft + defaultWidth <= textClip.Right) {
 							drawable.X = defaultX;
 							drawable.BaseScale = defaultScale;
@@ -454,11 +479,15 @@ public partial class MobileInventorySystem
 					int textRight = (int)MathF.Floor((panel.Right - padding - recipeDetailSizes[i].X) / scale);
 					drawable.X = Math.Clamp(drawable.X, textLeft, Math.Max(textLeft, textRight));
 					using var textState = new MobileItemDrawing(Main.spriteBatch);
-					Color color = (drawable.OverrideColor ?? drawable.Color) * opacity;
 					if (drawable.OneDropLogo) Main.spriteBatch.Draw(TextureAssets.OneDropLogo.Value, new Vector2(drawable.X, drawable.Y), null,
 						color, drawable.Rotation, drawable.Origin, drawable.BaseScale, SpriteEffects.None, 0);
-					else ChatManager.DrawColorCodedStringWithShadow(Main.spriteBatch, drawable.Font, drawable.Text, new Vector2(drawable.X, drawable.Y),
-						color, drawable.Rotation, drawable.Origin, drawable.BaseScale, drawable.MaxWidth, drawable.Spread);
+					else {
+						Vector2 position = new(drawable.X, drawable.Y);
+						ChatManager.DrawColorCodedStringShadow(Main.spriteBatch, drawable.Font, lineSnippets, position,
+							new Color(0, 0, 0, color.A), drawable.Rotation, drawable.Origin, drawable.BaseScale, drawable.MaxWidth, drawable.Spread);
+						ChatManager.DrawColorCodedString(Main.spriteBatch, drawable.Font, lineSnippets, position,
+							Color.White, drawable.Rotation, drawable.Origin, drawable.BaseScale, out _, drawable.MaxWidth);
+					}
 				}
 				using (new MobileItemDrawing(Main.spriteBatch))
 					ItemLoader.PostDrawTooltipLine(item, drawable);
@@ -490,9 +519,7 @@ public partial class MobileInventorySystem
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
 				DepthStencilState.None, RasterizerState.CullCounterClockwise);
 			// The anchored mobile tooltip replaces the desktop tooltip at the cursor.
-			emptyHoverItem.TurnToAir();
-			Main.HoverItem = emptyHoverItem;
-			Main.hoverItemName = "";
+			ClearHoverItem();
 		}
 		if (recipeDetailsMaxScroll <= 0 || panel.Height <= 16 || panel.Width <= 4) return panel;
 		var track = new Rectangle(panel.Left + 3, panel.Top + 8, Math.Min(panel.Width - 3, Math.Max(2, (int)(2 * layout.Scale))), panel.Height - 16);
@@ -501,6 +528,22 @@ public partial class MobileInventorySystem
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value,
 			new Rectangle(track.X, track.Y + (int)((track.Height - thumb) * recipeDetailsScroll / recipeDetailsMaxScroll), track.Width, thumb), Color.LightSlateGray * opacity);
 		return panel;
+	}
+
+	private TextSnippet[] GetCachedLineSnippets(int index, string text, Color color)
+	{
+		text ??= string.Empty;
+		if ((uint)index < (uint)recipeDetailSnippets.Count) {
+			CachedTooltipSnippets cached = recipeDetailSnippets[index];
+			if (cached.Color == color && string.Equals(cached.Text, text, StringComparison.Ordinal)) {
+				return cached.Snippets;
+			}
+		}
+		TextSnippet[] snippets = MobileTooltipText.GetSnippets(text, color);
+		if ((uint)index < (uint)recipeDetailSnippets.Count) {
+			recipeDetailSnippets[index] = new CachedTooltipSnippets(text, color, snippets);
+		}
+		return snippets;
 	}
 
 	private static Color RecipeDetailColor(TooltipLine line, Item item)

@@ -603,6 +603,7 @@ HotkeyChecks.TestIcons(Check);
 HotkeyChecks.TestWheel(Check);
 WheelRefreshChecks.Run(Check);
 Wave3Checks.Run(Check);
+Wave1GameplayHotpathChecks.Run(Check);
 
 Console.WriteLine($"Mod compatibility checks passed ({checks}).");
 

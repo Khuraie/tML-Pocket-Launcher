@@ -74,6 +74,21 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		IL_Main.DrawInfoAccs -= AlignInfoLabel;
 		infoAlignmentAvailable = false;
 		drawingHudBuffs = false;
+		ClearLayoutCaches();
+	}
+
+	private static void ClearLayoutCaches()
+	{
+		hasCachedToolbar = false;
+		meterKey = null;
+		cachedLife = cachedMana = null;
+		hasCachedBuffGrid = false;
+		hasCachedInfoLayout = false;
+		hasCachedMinimapPlace = false;
+		fancyHeartSingle = fancyHeartRight = fancyHeartLeft = fancyHeartMiddle = null;
+		fancyStarSingle = fancyStarA = fancyStarB = fancyStarC = null;
+		activeHeartPanelGetter = null;
+		activeStarGetter = null;
 	}
 
 	private readonly record struct ToolbarKey(MobileJoystickConfig Config, int Width, int Height, bool Overlay, float UiScaleWanted,
@@ -132,38 +147,58 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 
 	// The nearest free position can be at the intersection of edges from two different obstacles.
 	// Include the screen edges, and prefer the least overlap if the requested size cannot fit.
-	private static Rectangle FitHud(Rectangle box, ReadOnlySpan<Rectangle> obstacles, int width, int height, int gap,
+	internal static Rectangle FitHud(Rectangle box, ReadOnlySpan<Rectangle> obstacles, int width, int height, int gap,
 		int insetX = 0, int insetY = 0)
 	{
 		int maxX = Math.Max(insetX, width - insetX - box.Width), maxY = Math.Max(insetY, height - insetY - box.Height);
 		Span<int> xs = stackalloc int[3 + 2 * obstacles.Length], ys = stackalloc int[xs.Length];
-		xs[0] = Math.Clamp(box.X, insetX, maxX); ys[0] = Math.Clamp(box.Y, insetY, maxY);
-		xs[1] = insetX; ys[1] = insetY; xs[2] = maxX; ys[2] = maxY;
-		int count = 3;
+		int xCount = 0, yCount = 0;
+		static void AddUnique(Span<int> values, ref int count, int value)
+		{
+			for (int i = 0; i < count; i++) if (values[i] == value) return;
+			values[count++] = value;
+		}
+		AddUnique(xs, ref xCount, Math.Clamp(box.X, insetX, maxX));
+		AddUnique(ys, ref yCount, Math.Clamp(box.Y, insetY, maxY));
+		AddUnique(xs, ref xCount, insetX);
+		AddUnique(ys, ref yCount, insetY);
+		AddUnique(xs, ref xCount, maxX);
+		AddUnique(ys, ref yCount, maxY);
 		foreach (var obstacle in obstacles) {
 			if (obstacle.IsEmpty) continue;
-			xs[count] = Math.Clamp(obstacle.Left - gap - box.Width, insetX, maxX);
-			ys[count++] = Math.Clamp(obstacle.Top - gap - box.Height, insetY, maxY);
-			xs[count] = Math.Clamp(obstacle.Right + gap, insetX, maxX);
-			ys[count++] = Math.Clamp(obstacle.Bottom + gap, insetY, maxY);
+			AddUnique(xs, ref xCount, Math.Clamp(obstacle.Left - gap - box.Width, insetX, maxX));
+			AddUnique(ys, ref yCount, Math.Clamp(obstacle.Top - gap - box.Height, insetY, maxY));
+			AddUnique(xs, ref xCount, Math.Clamp(obstacle.Right + gap, insetX, maxX));
+			AddUnique(ys, ref yCount, Math.Clamp(obstacle.Bottom + gap, insetY, maxY));
 		}
 		var best = box;
 		long minOverlap = long.MaxValue, minDistance = long.MaxValue;
-		foreach (int x in xs[..count]) {
-			foreach (int y in ys[..count]) {
-				var candidate = new Rectangle(x, y, box.Width, box.Height);
-				long dx = x - box.X, dy = y - box.Y, distance = dx * dx + dy * dy;
+		for (int xi = 0; xi < xCount; xi++) {
+			int x = xs[xi];
+			long dx = x - box.X;
+			long dxSq = dx * dx;
+			for (int yi = 0; yi < yCount; yi++) {
+				int y = ys[yi];
+				long dy = y - box.Y;
+				long distance = dxSq + dy * dy;
 				if (minOverlap == 0 && distance >= minDistance) continue;
+				var candidate = new Rectangle(x, y, box.Width, box.Height);
 				long overlap = 0;
+				bool worse = false;
 				foreach (var obstacle in obstacles) {
 					if (obstacle.IsEmpty) continue;
 					var padded = obstacle;
 					padded.Inflate(gap, gap);
 					var intersection = Rectangle.Intersect(candidate, padded);
 					overlap += (long)intersection.Width * intersection.Height;
+					if (overlap > minOverlap || overlap == minOverlap && distance >= minDistance) {
+						worse = true;
+						break;
+					}
 				}
+				if (worse) continue;
 				// The clamped anchor is the first and closest candidate.
-				if (overlap == 0 && x == xs[0] && y == ys[0]) return candidate;
+				if (overlap == 0 && xi == 0 && yi == 0) return candidate;
 				if (overlap > minOverlap || overlap == minOverlap && distance >= minDistance) continue;
 				best = candidate;
 				minOverlap = overlap;
@@ -190,7 +225,20 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 	}
 
 	private const int BuffPitchX = 38, BuffPitchY = 50;
-	private static int BuffSlots => Math.Max(1, Array.FindLastIndex(Main.LocalPlayer.buffType, type => type > 0) + 1);
+	private static int BuffSlots {
+		get {
+			int[] types = Main.LocalPlayer.buffType;
+			for (int i = types.Length - 1; i >= 0; i--) if (types[i] > 0) return i + 1;
+			return 1;
+		}
+	}
+
+	private readonly record struct BuffGridKey(int Width, int Height, bool Inventory, float Ui, int Slots,
+		Rectangle HotbarBounds, float HotbarScale, int Slot0Left, int Slot9Right,
+		Rectangle Toolbar, Rectangle Life, Rectangle Mana, Rectangle Map);
+	private static bool hasCachedBuffGrid;
+	private static BuffGridKey cachedBuffGridKey;
+	private static (Point origin, int columns) cachedBuffGrid;
 
 	private static Rectangle MapObstacle(int width, int height)
 	{
@@ -202,26 +250,41 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 	{
 		var hotbar = MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height);
 		float ui = RegionPixels(MobileInterfaceRegion.Buffs, width, height);
-		int left = (int)MathF.Ceiling((hotbar.GetSlot(9).Right + 10f * hotbar.Scale) / ui);
+		int slot9Right = hotbar.GetSlot(9).Right;
+		int left = (int)MathF.Ceiling((slot9Right + 10f * hotbar.Scale) / ui);
 		int top = (int)(6f * hotbar.Scale / ui);
 		int columns = Math.Clamp(((int)(width * .6f / ui) - left) / BuffPitchX, 1, 10);
 		if (Main.playerInventory) return (new(left, top), columns);
 
 		int slots = BuffSlots;
+		int slot0Left = hotbar.GetSlot(0).Left;
+		var layout = new MobileInventoryLayout(width, height, -1, MobileMenuSystem.InterfaceLayoutDraft);
+		Rectangle toolbar = Toolbar(width, height);
+		Rectangle life = layout.PlacedBounds(MobileInterfaceRegion.Life);
+		Rectangle mana = layout.PlacedBounds(MobileInterfaceRegion.Mana);
+		Rectangle map = MapObstacle(width, height);
+		var key = new BuffGridKey(width, height, false, ui, slots, hotbar.Bounds, hotbar.Scale, slot0Left, slot9Right,
+			toolbar, life, mana, map);
+		if (hasCachedBuffGrid && key.Equals(cachedBuffGridKey) && !MobileMenuSystem.DrawingEditorHud && !MobileMenuSystem.EditingCustomControls) {
+			return cachedBuffGrid;
+		}
+
 		int maxRows = Math.Max(1, (int)(height / (BuffPitchY * ui)));
 		if (columns < Math.Min(slots, 3) || columns * maxRows < slots) {
 			// A horizontal or moved hotbar can consume the entire first row.
-			left = (int)MathF.Ceiling(hotbar.GetSlot(0).Left / ui);
+			left = (int)MathF.Ceiling(slot0Left / ui);
 			top = (int)MathF.Ceiling(hotbar.Bounds.Bottom / ui) + 3;
 			int columnsNeeded = (slots + maxRows - 1) / maxRows;
 			columns = Math.Clamp(Math.Max(10, columnsNeeded), 1, Math.Max(1, (int)(width / (BuffPitchX * ui))));
 		}
-		var layout = new MobileInventoryLayout(width, height, -1, MobileMenuSystem.InterfaceLayoutDraft);
 		Rectangle box = new((int)MathF.Round(left * ui), (int)MathF.Round(top * ui),
 			(int)MathF.Ceiling(Math.Min(slots, columns) * BuffPitchX * ui), (int)MathF.Ceiling(((slots + columns - 1) / columns) * BuffPitchY * ui));
-		var fit = FitHud(box, [hotbar.Bounds, Toolbar(width, height), layout.PlacedBounds(MobileInterfaceRegion.Life),
-			layout.PlacedBounds(MobileInterfaceRegion.Mana), MapObstacle(width, height)], width, height, (int)MathF.Ceiling(2 * ui));
-		return (new((int)MathF.Round(fit.X / ui), (int)MathF.Round(fit.Y / ui)), columns);
+		var fit = FitHud(box, [hotbar.Bounds, toolbar, life, mana, map], width, height, (int)MathF.Ceiling(2 * ui));
+		var result = (new Point((int)MathF.Round(fit.X / ui), (int)MathF.Round(fit.Y / ui)), columns);
+		cachedBuffGridKey = key;
+		cachedBuffGrid = result;
+		hasCachedBuffGrid = true;
+		return result;
 	}
 
 	internal static Rectangle DefaultBounds(MobileInterfaceRegion region, int width, int height)
@@ -246,7 +309,8 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		MobileHotbarOrientation Orientation, int EdgePadding, float ControlScale, bool ShowTopButtons, bool HorizontalHook);
 	private static MeterKey? meterKey;
 	private static MeterGeometry? cachedLife, cachedMana;
-	private static ReLogic.Content.Asset<Texture2D> fancyHeartSingle, fancyHeartRight, fancyHeartLeft;
+	private static ReLogic.Content.Asset<Texture2D> fancyHeartSingle, fancyHeartRight, fancyHeartLeft, fancyHeartMiddle;
+	private static ReLogic.Content.Asset<Texture2D> fancyStarSingle, fancyStarA, fancyStarB, fancyStarC;
 
 	private static MeterGeometry ResolveMeter(MobileInterfaceRegion region, int width, int height)
 	{
@@ -344,12 +408,18 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 	{
 		const string folder = "Images/UI/PlayerResourceSets/FancyClassic/Star_";
 		if (rows == 0) return Vector2.Zero;
-		if (rows == 1) return Main.Assets.Request<Texture2D>(folder + "Single").Size();
-		Vector2 top = Main.Assets.Request<Texture2D>(folder + "A").Size();
-		Vector2 bottom = Main.Assets.Request<Texture2D>(folder + "C").Size();
-		Vector2 middle = rows > 2 ? Main.Assets.Request<Texture2D>(folder + "B").Size() : Vector2.Zero;
+		if (rows == 1) return (fancyStarSingle ??= Main.Assets.Request<Texture2D>(folder + "Single")).Size();
+		Vector2 top = (fancyStarA ??= Main.Assets.Request<Texture2D>(folder + "A")).Size();
+		Vector2 bottom = (fancyStarC ??= Main.Assets.Request<Texture2D>(folder + "C")).Size();
+		Vector2 middle = rows > 2 ? (fancyStarB ??= Main.Assets.Request<Texture2D>(folder + "B")).Size() : Vector2.Zero;
 		return new(Math.Max(top.X, Math.Max(middle.X, bottom.X)), top.Y + (rows - 2) * middle.Y + bottom.Y);
 	}
+
+	private readonly record struct MinimapPlaceKey(Rectangle Map, Rectangle Frame, int Width, int Height, int Gap, bool Bars,
+		Rectangle Life, Rectangle Mana, Rectangle Toolbar, Rectangle Hotbar);
+	private static bool hasCachedMinimapPlace;
+	private static MinimapPlaceKey cachedMinimapPlaceKey;
+	private static Rectangle cachedMinimapPlace;
 
 	internal static Rectangle PlaceMinimap(Rectangle map, int width, int height, int gap)
 	{
@@ -360,7 +430,16 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		Rectangle toolbar = Toolbar(width, height);
 		bool bars = Main.ResourceSetsManager?.ActiveSet is HorizontalBarsPlayerResourcesDisplaySet;
 		Rectangle hotbar = Main.playerInventory ? Rectangle.Empty : MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height).Bounds;
-		return AlignMinimap(map, MobileMinimapSystem.VisibleFrame(map), width, height, gap, bars, life, mana, toolbar, hotbar);
+		Rectangle frame = MobileMinimapSystem.VisibleFrame(map);
+		var key = new MinimapPlaceKey(map, frame, width, height, gap, bars, life, mana, toolbar, hotbar);
+		if (hasCachedMinimapPlace && key.Equals(cachedMinimapPlaceKey) && !MobileMenuSystem.DrawingEditorHud && !MobileMenuSystem.EditingCustomControls) {
+			return cachedMinimapPlace;
+		}
+		Rectangle placed = AlignMinimap(map, frame, width, height, gap, bars, life, mana, toolbar, hotbar);
+		cachedMinimapPlaceKey = key;
+		cachedMinimapPlace = placed;
+		hasCachedMinimapPlace = true;
+		return placed;
 	}
 
 	private static Rectangle AlignMinimap(Rectangle map, Rectangle frame, int width, int height, int gap, bool bars,
@@ -490,6 +569,35 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 
 	private delegate void DrawResourcePass(ref ResourceDrawSettings settings, SpriteBatch batch, ref bool hovered);
 
+	private static readonly ResourceDrawSettings.TextureGetter FancyHeartRowGetter = GetFancyHeartRowTexture;
+	private static ResourceDrawSettings.TextureGetter activeHeartPanelGetter;
+	private static float activeHeartLeftWidth, activeHeartPitch;
+
+	private static readonly ResourceDrawSettings.TextureGetter FancyStarGridGetter = GetFancyStarGridTexture;
+	private static ResourceDrawSettings.TextureGetter activeStarGetter;
+	private static float activeStarRightY, activeStarLeftY, activeStarStep, activeStarTextureStep;
+
+	private static void GetFancyHeartRowTexture(int index, int first, int last, out ReLogic.Content.Asset<Texture2D> texture,
+		out Vector2 offset, out float scale, out Rectangle? source)
+	{
+		int column = last - index;
+		activeHeartPanelGetter(first + column, first, last, out texture, out offset, out scale, out source);
+		if (column > 0) offset.X += activeHeartLeftWidth + (column - 1) * activeHeartPitch;
+	}
+
+	private static void GetFancyStarGridTexture(int index, int first, int last, out ReLogic.Content.Asset<Texture2D> texture,
+		out Vector2 offset, out float scale, out Rectangle? source)
+	{
+		int column = (index - first) % StarsPerRow;
+		int columnFirst = first + column;
+		int columnLast = last - (last - columnFirst) % StarsPerRow;
+		activeStarGetter(index, columnFirst, columnLast, out texture, out offset, out scale, out source);
+		ref float y = ref (column == 0 ? ref activeStarRightY : ref activeStarLeftY);
+		offset += new Vector2(-column * StarColumnPitch, y);
+		// Panels advance by their frame height. Fills advance by their frame height minus two.
+		y += activeStarStep + (source?.Height ?? texture.Height()) * activeStarTextureStep;
+	}
+
 	private static void ArrangeFancyHearts(ILContext il)
 	{
 		var cursor = new ILCursor(il);
@@ -508,27 +616,35 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 
 		const int columns = 10;
 		const string folder = "Images/UI/PlayerResourceSets/FancyClassic/Heart_";
-		float pitch = Main.Assets.Request<Texture2D>(folder + "Middle").Width();
+		float pitch = (fancyHeartMiddle ??= Main.Assets.Request<Texture2D>(folder + "Middle")).Width();
 		var row = settings;
 		if (row.OffsetSpriteAnchorByTexturePercentile.X != 0f) {
 			// Heart fills are center-anchored. Keep the original life index and pulse.
 			row.TopLeftAnchor.X += (columns - 1) * pitch;
 			row.OffsetPerDraw.X *= -1;
 			row.OffsetPerDrawByTexturePercentile.X *= -1;
-		} else {
-			// Pick end caps by their visual position while mods still receive the logical heart index.
-			row.TopLeftAnchor.X += (columns - row.ElementCount) * pitch;
-			float leftWidth = Main.Assets.Request<Texture2D>(folder + "Left").Width();
-			var panel = row.GetTextureMethod;
-			row.OffsetPerDrawByTexturePercentile = Vector2.Zero;
-			row.GetTextureMethod = (int index, int first, int last, out ReLogic.Content.Asset<Texture2D> texture,
-				out Vector2 offset, out float scale, out Rectangle? source) => {
-				int column = last - index;
-				panel(first + column, first, last, out texture, out offset, out scale, out source);
-				if (column > 0) offset.X += leftWidth + (column - 1) * pitch;
-			};
+			row.Draw(batch, ref hovered);
+			return;
 		}
-		row.Draw(batch, ref hovered);
+
+		// Pick end caps by their visual position while mods still receive the logical heart index.
+		row.TopLeftAnchor.X += (columns - row.ElementCount) * pitch;
+		float leftWidth = (fancyHeartLeft ??= Main.Assets.Request<Texture2D>(folder + "Left")).Width();
+		row.OffsetPerDrawByTexturePercentile = Vector2.Zero;
+		ResourceDrawSettings.TextureGetter prevPanel = activeHeartPanelGetter;
+		float prevLeftWidth = activeHeartLeftWidth, prevPitch = activeHeartPitch;
+		activeHeartPanelGetter = row.GetTextureMethod;
+		activeHeartLeftWidth = leftWidth;
+		activeHeartPitch = pitch;
+		row.GetTextureMethod = FancyHeartRowGetter;
+		try {
+			row.Draw(batch, ref hovered);
+		}
+		finally {
+			activeHeartPanelGetter = prevPanel;
+			activeHeartLeftWidth = prevLeftWidth;
+			activeHeartPitch = prevPitch;
+		}
 	}
 
 	private static void WrapFancyStars(ILContext il)
@@ -550,22 +666,26 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 			return;
 		}
 		var grid = settings;
-		var getTexture = settings.GetTextureMethod;
-		float rightY = 0f, leftY = 0f;
-		float step = settings.OffsetPerDraw.Y, textureStep = settings.OffsetPerDrawByTexturePercentile.Y;
 		grid.OffsetPerDraw = grid.OffsetPerDrawByTexturePercentile = Vector2.Zero;
-		grid.GetTextureMethod = (int index, int first, int last, out ReLogic.Content.Asset<Texture2D> texture,
-			out Vector2 offset, out float scale, out Rectangle? source) => {
-			int column = (index - first) % StarsPerRow;
-			int columnFirst = first + column;
-			int columnLast = last - (last - columnFirst) % StarsPerRow;
-			getTexture(index, columnFirst, columnLast, out texture, out offset, out scale, out source);
-			ref float y = ref (column == 0 ? ref rightY : ref leftY);
-			offset += new Vector2(-column * StarColumnPitch, y);
-			// Panels advance by their frame height. Fills advance by their frame height minus two.
-			y += step + (source?.Height ?? texture.Height()) * textureStep;
-		};
-		grid.Draw(batch, ref hovered);
+		ResourceDrawSettings.TextureGetter prevGetter = activeStarGetter;
+		float prevRightY = activeStarRightY, prevLeftY = activeStarLeftY;
+		float prevStep = activeStarStep, prevTextureStep = activeStarTextureStep;
+		activeStarGetter = settings.GetTextureMethod;
+		activeStarRightY = 0f;
+		activeStarLeftY = 0f;
+		activeStarStep = settings.OffsetPerDraw.Y;
+		activeStarTextureStep = settings.OffsetPerDrawByTexturePercentile.Y;
+		grid.GetTextureMethod = FancyStarGridGetter;
+		try {
+			grid.Draw(batch, ref hovered);
+		}
+		finally {
+			activeStarGetter = prevGetter;
+			activeStarRightY = prevRightY;
+			activeStarLeftY = prevLeftY;
+			activeStarStep = prevStep;
+			activeStarTextureStep = prevTextureStep;
+		}
 	}
 
 	private static void WrapClassicStars(ILContext il)
@@ -641,26 +761,36 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 	internal static Rectangle VisibleInfoBounds => Main.GameUpdateCount - lastInfoDraw <= 1 ? lastInfoBounds : Rectangle.Empty;
 	private static Point infoBelowMap;
 	private readonly record struct InfoGeometry(Rectangle Bounds, Point FirstIcon, int FirstRows, Point NextOffset);
+	private readonly record struct InfoLayoutKey(int Width, int Height, int Rows, float Ui, bool HasCustomLayout,
+		Rectangle Toolbar, Rectangle Life, Rectangle Mana, Rectangle Hotbar, Rectangle Buffs, Rectangle Map);
+	private static bool hasCachedInfoLayout;
+	private static InfoLayoutKey cachedInfoLayoutKey;
+	private static InfoGeometry cachedInfoLayout;
 
 	private static InfoGeometry InfoLayout(int width, int height)
 	{
 		int rows = Math.Max(1, MobileInventorySystem.VisibleWorldInfoCount);
 		float ui = RegionPixels(MobileInterfaceRegion.InfoDisplays, width, height);
-		// Reserve the widest vanilla label (Russian), its icon and four units of text ascent.
-		int columnWidth = Math.Max(1, (int)MathF.Ceiling((265 + InfoLabelGap + InfoIconSize) * ui));
-		int RowHeight(int count) => Math.Max(1, (int)MathF.Ceiling(count * InfoRowHeight * ui));
-		int gap = Math.Max(1, (int)MathF.Ceiling(4 * ui));
 		var profile = MobileMenuSystem.InterfaceLayoutDraft ?? MobileJoystickConfig.Instance?.InterfaceLayout;
+		bool hasCustomLayout = profile?.Has(MobileInterfaceRegion.InfoDisplays) == true;
 		var layout = new MobileInventoryLayout(width, height, -1, profile);
 		Rectangle map = MapObstacle(width, height), toolbar = Toolbar(width, height);
 		Rectangle life = layout.PlacedBounds(MobileInterfaceRegion.Life), mana = layout.PlacedBounds(MobileInterfaceRegion.Mana);
 		Rectangle hotbar = MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height).Bounds;
 		Rectangle buffs = Main.LocalPlayer.buffType[0] > 0 ? layout.PlacedBounds(MobileInterfaceRegion.Buffs) : Rectangle.Empty;
+		var key = new InfoLayoutKey(width, height, rows, ui, hasCustomLayout, toolbar, life, mana, hotbar, buffs, map);
+		if (hasCachedInfoLayout && key.Equals(cachedInfoLayoutKey) && !MobileMenuSystem.DrawingEditorHud && !MobileMenuSystem.EditingCustomControls) {
+			return cachedInfoLayout;
+		}
+		// Reserve the widest vanilla label (Russian), its icon and four units of text ascent.
+		int columnWidth = Math.Max(1, (int)MathF.Ceiling((265 + InfoLabelGap + InfoIconSize) * ui));
+		int RowHeight(int count) => Math.Max(1, (int)MathF.Ceiling(count * InfoRowHeight * ui));
+		int gap = Math.Max(1, (int)MathF.Ceiling(4 * ui));
 		ReadOnlySpan<Rectangle> obstacles = [toolbar, life, mana, hotbar, buffs, map];
 		int right = !map.IsEmpty ? map.Left - gap : width - gap;
 		int top = !map.IsEmpty ? map.Top : Math.Max(life.Bottom, toolbar.Bottom) + gap;
 		int firstRows = rows;
-		if (!map.IsEmpty && profile?.Has(MobileInterfaceRegion.InfoDisplays) != true) {
+		if (!map.IsEmpty && !hasCustomLayout) {
 			// Keep one extra readout directly below the stack on the left before wrapping under the map.
 			int fullRows = (int)MathF.Floor(map.Height / (InfoRowHeight * ui));
 			int screenRows = Math.Max(1, (int)MathF.Floor((height - top) / (InfoRowHeight * ui)));
@@ -668,11 +798,18 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		}
 		Rectangle first = FitHud(new(right - columnWidth, top, columnWidth, RowHeight(firstRows)), obstacles, width, height, gap);
 		Point icon = new(first.Right - (int)MathF.Ceiling(InfoIconSize * ui), first.Top + gap);
-		if (firstRows == rows) return new(first, icon, firstRows, Point.Zero);
-		Rectangle next = FitHud(new(map.Right - columnWidth, map.Bottom + gap, columnWidth, RowHeight(rows - firstRows)),
-			[toolbar, life, mana, hotbar, buffs, map, first], width, height, gap);
-		Point offset = new((int)MathF.Round((next.Right - first.Right) / ui), (int)MathF.Round((next.Top - first.Top) / ui));
-		return new(Rectangle.Union(first, next), icon, firstRows, offset);
+		InfoGeometry result;
+		if (firstRows == rows) result = new(first, icon, firstRows, Point.Zero);
+		else {
+			Rectangle next = FitHud(new(map.Right - columnWidth, map.Bottom + gap, columnWidth, RowHeight(rows - firstRows)),
+				[toolbar, life, mana, hotbar, buffs, map, first], width, height, gap);
+			Point offset = new((int)MathF.Round((next.Right - first.Right) / ui), (int)MathF.Round((next.Top - first.Top) / ui));
+			result = new(Rectangle.Union(first, next), icon, firstRows, offset);
+		}
+		cachedInfoLayoutKey = key;
+		cachedInfoLayout = result;
+		hasCachedInfoLayout = true;
+		return result;
 	}
 
 	private static Point InfoRowOffset(int row) => row < infoRowsBesideMap
