@@ -132,7 +132,13 @@ object TurnipDriver {
         }
     }
 
-    private external fun prepare(nativeDir: String, driverDir: String, libraryName: String): Boolean
+    private external fun prepare(
+        nativeDir: String,
+        driverDir: String,
+        tmpLibDir: String,
+        libraryName: String,
+        requireQualcomm: Boolean,
+    ): Boolean
 
     private external fun setTurbo(enabled: Boolean): Boolean
 
@@ -327,9 +333,17 @@ object TurnipDriver {
             Os.setenv("MESA_SHADER_CACHE_DISABLE", "false", false)
             Os.setenv("MESA_DISK_CACHE_SINGLE_FILE", "1", false)
             Os.setenv("MESA_SHADER_CACHE_DIR", cacheDir.absolutePath, false)
+            val tmpDir = File(context.codeCacheDir, "turnip-tmp").apply { mkdirs() }
+            val requireQualcomm = id == "turnip"
             System.loadLibrary("tml_turnip")
             val ok = prepareWithMarker(pending, token) {
-                prepare(context.applicationInfo.nativeLibraryDir + "/", dir.absolutePath + "/", driver.name)
+                prepare(
+                    context.applicationInfo.nativeLibraryDir + "/",
+                    dir.absolutePath + "/",
+                    tmpDir.absolutePath + "/",
+                    driver.name,
+                    requireQualcomm,
+                )
             }
             if (!ok) lastFallbackReason = "Custom Vulkan driver failed to initialize; using system Vulkan."
             ok

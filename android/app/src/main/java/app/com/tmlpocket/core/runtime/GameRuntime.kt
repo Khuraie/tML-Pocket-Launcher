@@ -133,7 +133,7 @@ object GameRuntime {
         setEnvironment("TML_TMODLOADER_ASSEMBLY", prepared.tmlAssembly)
         setEnvironment("TML_ANDROID_CONTENT", prepared.contentDirectory)
         if (prepared.textureCacheDirectory != null) setEnvironment("TML_PE_TEXTURE_CACHE", prepared.textureCacheDirectory)
-        else Os.unsetenv("TML_PE_TEXTURE_CACHE")
+        else unsetEnvironment("TML_PE_TEXTURE_CACHE")
         setEnvironment("TML_ANDROID_TERRARIA_ROOT", prepared.terrariaDirectory)
         val settingsStylePath = when (prepared.terrariaSource.name) {
             "STEAM", "GOG" -> File(prepared.userDataDirectory, "mobile-settings-style.txt").absolutePath
@@ -585,6 +585,7 @@ object GameRuntime {
     }
 
     private fun unsetEnvironment(name: String) {
+        if (runCatching { NativeCoreClr.nativeUnsetEnv(name) == 0 }.getOrDefault(false)) return
         runCatching { Os.unsetenv(name) }
     }
 
@@ -597,6 +598,8 @@ object GameRuntime {
             "MESA_DISK_CACHE_DATABASE",
             "TU_DEBUG",
             "FD_DEV_FEATURES",
+            "VULKAN_PTR",
+            "VK_GET_INSTANCE_PROC_ADDR",
         )) {
             unsetEnvironment(name)
         }
@@ -750,7 +753,10 @@ object GameRuntime {
     ): TurnipUbwcPolicy {
         if (dxvk) return TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false)
         val soc = socModel.trim().uppercase()
-        val isAdreno740 = soc.startsWith("SM8550") || soc.startsWith("QCS8550") || soc == "KALAMA"
+        val isAdreno740 = soc.startsWith("SM8550") ||
+            soc.startsWith("QCS8550") ||
+            soc == "KALAMA" ||
+            ADRENO_740_REGEX.containsMatchIn(gpuRenderer)
         if (isAdreno740 && sdkInt >= 35) {
             return TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = true)
         }
@@ -758,6 +764,8 @@ object GameRuntime {
         // cuts Adreno 830 world FPS by ~34% without overriding Android 16 aimapper UBWC swapchains.
         return TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = false)
     }
+
+    private val ADRENO_740_REGEX = Regex("(?i)adreno[^0-9]*740\\b")
 
     private fun enableTurnip(
         context: Context,
@@ -767,10 +775,11 @@ object GameRuntime {
     ): Boolean {
         configureTurnipEnvironment(context, selectedDriver)
         if (TurnipDriver.isAdrenoDevice(context)) {
+            val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else ""
             val ubwcPolicy = resolveTurnipUbwcPolicy(
                 dxvk = dxvk,
                 sdkInt = Build.VERSION.SDK_INT,
-                socModel = Build.SOC_MODEL.orEmpty(),
+                socModel = socModel,
                 gpuRenderer = EngineEffectsConfig.readCachedGpuRenderer(context),
             )
             val options = System.getenv("TU_DEBUG").orEmpty().split(',').filterTo(linkedSetOf()) { it.isNotBlank() }

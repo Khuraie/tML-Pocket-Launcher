@@ -152,10 +152,19 @@ class GameRuntimeHeapLimitTest {
             GameRuntime.TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false),
             GameRuntime.resolveTurnipUbwcPolicy(dxvk = true, sdkInt = 36, socModel = "SM8550", gpuRenderer = "Adreno (TM) 740"),
         )
-        // Android 15+ SM8550 (Adreno 740) keeps full UBWC with the flag hint on Vulkan/ANGLE.
+        // Android 15+ SM8550 (Adreno 740) keeps full UBWC with the flag hint on Vulkan/ANGLE,
+        // including devices with non-standard Build.SOC_MODEL that report Adreno 740 in GL_RENDERER.
         assertEquals(
             GameRuntime.TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = true),
             GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 35, socModel = "SM8550", gpuRenderer = "Adreno (TM) 740"),
+        )
+        assertEquals(
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = true),
+            GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 35, socModel = "", gpuRenderer = "Adreno (TM) 740"),
+        )
+        assertEquals(
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = false),
+            GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 35, socModel = "", gpuRenderer = "Adreno (TM) 7400"),
         )
         // Adreno 830 (SM8750/SM8750P) & Adreno 810 keep UBWC enabled on Vulkan (noubwc+sysmem regressed FPS ~34%).
         assertEquals(

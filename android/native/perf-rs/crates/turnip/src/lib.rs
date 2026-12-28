@@ -26,7 +26,9 @@ const VK_STRUCTURE_TYPE_APPLICATION_INFO: i32 = 0;
 const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: i32 = 1;
 const VK_API_VERSION_1_0: u32 = 1 << 22;
 const VK_API_VERSION_1_1: u32 = (1 << 22) | (1 << 12);
+const VK_PHYSICAL_DEVICE_TYPE_CPU: u32 = 4;
 const QUALCOMM_VENDOR_ID: u32 = 0x5143;
+const VULKAN_PTR_ENV: &[u8] = b"VULKAN_PTR\0";
 
 type VkResult = i32;
 type VkInstance = *mut c_void;
@@ -129,6 +131,8 @@ extern "C" {
         priority: c_int,
     ) -> bool;
     fn SDL_ResetHint(name: *const c_char) -> bool;
+    fn SDL_setenv_unsafe(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    fn SDL_unsetenv_unsafe(name: *const c_char) -> c_int;
 }
 
 #[cfg(not(target_os = "android"))]
@@ -145,6 +149,8 @@ mod stubs {
     pub unsafe fn adrenotools_set_turbo(_t: bool) {}
     pub unsafe fn SDL_SetHintWithPriority(_n: *const c_char, _v: *const c_char, _p: c_int) -> bool { false }
     pub unsafe fn SDL_ResetHint(_n: *const c_char) -> bool { false }
+    pub unsafe fn SDL_setenv_unsafe(_n: *const c_char, _v: *const c_char, _o: c_int) -> c_int { 0 }
+    pub unsafe fn SDL_unsetenv_unsafe(_n: *const c_char) -> c_int { 0 }
 }
 #[cfg(not(target_os = "android"))]
 use stubs::*;
@@ -159,18 +165,32 @@ fn log_msg(prio: c_int, msg: &str) {
 
 struct LoaderState {
     loader_handle: *mut c_void,
+    loaded_driver_path: Option<String>,
 }
 
 unsafe impl Send for LoaderState {}
 
 static LOADER_LOCK: Mutex<LoaderState> = Mutex::new(LoaderState {
     loader_handle: ptr::null_mut(),
+    loaded_driver_path: None,
 });
 
 static TURNIP_PROC: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 pub fn is_valid_soname(soname: &str) -> bool {
     !soname.is_empty() && !soname.contains('/') && !soname.contains("..")
+}
+
+pub const fn is_accepted_device(
+    vendor_id: u32,
+    device_type: u32,
+    require_qualcomm: bool,
+) -> bool {
+    if require_qualcomm {
+        vendor_id == QUALCOMM_VENDOR_ID
+    } else {
+        vendor_id != 0 && device_type != VK_PHYSICAL_DEVICE_TYPE_CPU
+    }
 }
 
 pub const fn select_instance_api_version(requested: u32, loader_version: u32) -> u32 {
@@ -317,7 +337,11 @@ fn library_loaded(_path: &str) -> bool {
     false
 }
 
-unsafe fn check_device(proc: PfnVkGetInstanceProcAddr, driver_path: &str) -> bool {
+unsafe fn check_device(
+    proc: PfnVkGetInstanceProcAddr,
+    driver_path: &str,
+    require_qualcomm: bool,
+) -> bool {
     let Some(create_raw) = proc(ptr::null_mut(), b"vkCreateInstance\0".as_ptr() as *const c_char)
     else {
         return false;
@@ -387,9 +411,14 @@ unsafe fn check_device(proc: PfnVkGetInstanceProcAddr, driver_path: &str) -> boo
                     let dev_name = CStr::from_ptr(gpu.device_name.as_ptr()).to_string_lossy();
                     log_msg(
                         ANDROID_LOG_INFO,
-                        &format!("Driver reports {dev_name} (vendor {:#x})", gpu.vendor_id),
+                        &format!(
+                            "Driver reports {dev_name} (vendor {:#x}, type {})",
+                            gpu.vendor_id, gpu.device_type
+                        ),
                     );
-                    if gpu.vendor_id == QUALCOMM_VENDOR_ID && library_loaded(driver_path) {
+                    if is_accepted_device(gpu.vendor_id, gpu.device_type, require_qualcomm)
+                        && library_loaded(driver_path)
+                    {
                         found = true;
                     }
                 }
@@ -407,7 +436,9 @@ unsafe fn check_device(proc: PfnVkGetInstanceProcAddr, driver_path: &str) -> boo
 pub unsafe extern "C" fn rs_turnip_prepare(
     native_dir: *const c_char,
     driver_dir: *const c_char,
+    tmp_lib_dir: *const c_char,
     library_name: *const c_char,
+    require_qualcomm: bool,
 ) -> bool {
     if native_dir.is_null() || driver_dir.is_null() || library_name.is_null() {
         return false;
@@ -424,22 +455,39 @@ pub unsafe extern "C" fn rs_turnip_prepare(
     if !is_valid_soname(soname) {
         return false;
     }
+    let effective_tmp_dir = if !tmp_lib_dir.is_null() && *tmp_lib_dir != 0 {
+        tmp_lib_dir
+    } else {
+        driver_dir
+    };
+    let driver_path = if !drv_dir.is_empty() && drv_dir.ends_with('/') {
+        format!("{drv_dir}{soname}")
+    } else {
+        format!("{drv_dir}/{soname}")
+    };
 
-    {
+    let loader_handle = {
         let mut state = match LOADER_LOCK.lock() {
             Ok(g) => g,
             Err(e) => e.into_inner(),
         };
-        if state.loader_handle.is_null() {
-            let driver_path = if !drv_dir.is_empty() && drv_dir.ends_with('/') {
-                format!("{drv_dir}{soname}")
-            } else {
-                format!("{drv_dir}/{soname}")
-            };
+        if !state.loader_handle.is_null() {
+            if state.loaded_driver_path.as_deref() != Some(driver_path.as_str()) {
+                log_msg(
+                    ANDROID_LOG_WARN,
+                    &format!(
+                        "Custom Vulkan driver already loaded ({}); refusing switch to {driver_path}",
+                        state.loaded_driver_path.as_deref().unwrap_or("<unknown>")
+                    ),
+                );
+                return false;
+            }
+            state.loader_handle
+        } else {
             let handle = adrenotools_open_libvulkan(
                 RTLD_NOW | RTLD_LOCAL,
                 ADRENOTOOLS_DRIVER_CUSTOM,
-                driver_dir,
+                effective_tmp_dir,
                 native_dir,
                 driver_dir,
                 library_name,
@@ -455,13 +503,23 @@ pub unsafe extern "C" fn rs_turnip_prepare(
                 return false;
             }
             let proc: PfnVkGetInstanceProcAddr = std::mem::transmute(proc_ptr);
-            if !check_device(proc, &driver_path) {
+            if !check_device(proc, &driver_path, require_qualcomm) {
                 dlclose(handle);
                 return false;
             }
             state.loader_handle = handle;
+            state.loaded_driver_path = Some(driver_path);
             TURNIP_PROC.store(proc_ptr, Ordering::Release);
+            handle
         }
+    };
+
+    if let Ok(ptr_str) = CString::new(format!("{loader_handle:p}")) {
+        SDL_setenv_unsafe(
+            VULKAN_PTR_ENV.as_ptr() as *const c_char,
+            ptr_str.as_ptr(),
+            1,
+        );
     }
 
     let lib_dir = lib_dir.trim_end_matches('/');
@@ -480,6 +538,7 @@ pub unsafe extern "C" fn rs_turnip_clear_hint() {
     // Reset to NULL rather than "" because SDL3 Android_Vulkan_LoadLibrary only falls back to
     // "libvulkan.so" when SDL_GetHint(SDL_HINT_VULKAN_LIBRARY) is NULL.
     SDL_ResetHint(SDL_HINT_VULKAN_LIBRARY.as_ptr() as *const c_char);
+    SDL_unsetenv_unsafe(VULKAN_PTR_ENV.as_ptr() as *const c_char);
 }
 
 #[no_mangle]
@@ -530,5 +589,20 @@ mod tests {
         let vk_1_2 = (1 << 22) | (2 << 12);
         assert_eq!(select_instance_api_version(0, vk_1_2), VK_API_VERSION_1_1);
         assert_eq!(select_instance_api_version(vk_1_2, vk_1_2), vk_1_2);
+    }
+
+    #[test]
+    fn validates_device_vendor_for_bundled_vs_imported_drivers() {
+        const ARM_VENDOR_ID: u32 = 0x13B5;
+        const AMD_VENDOR_ID: u32 = 0x1002;
+        const INTEGRATED_GPU: u32 = 1;
+
+        assert!(is_accepted_device(QUALCOMM_VENDOR_ID, INTEGRATED_GPU, true));
+        assert!(is_accepted_device(QUALCOMM_VENDOR_ID, INTEGRATED_GPU, false));
+        assert!(!is_accepted_device(ARM_VENDOR_ID, INTEGRATED_GPU, true));
+        assert!(is_accepted_device(ARM_VENDOR_ID, INTEGRATED_GPU, false));
+        assert!(is_accepted_device(AMD_VENDOR_ID, INTEGRATED_GPU, false));
+        assert!(!is_accepted_device(ARM_VENDOR_ID, VK_PHYSICAL_DEVICE_TYPE_CPU, false));
+        assert!(!is_accepted_device(0, INTEGRATED_GPU, false));
     }
 }

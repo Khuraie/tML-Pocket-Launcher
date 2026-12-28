@@ -1,0 +1,261 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 2e16de5..fda5847 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -848,6 +848,7 @@ typedef struct WindowData
+ 
+ #ifdef SDL_PLATFORM_ANDROID
+     VkSurfaceTransformFlagBitsKHR surfaceTransform;
++    bool opaqueSwapchainUnsupported;
+ #endif
+ 
+     // Swapchain images
+@@ -5115,6 +5116,24 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+ #ifdef SDL_PLATFORM_APPLE
+     windowData->width = swapchainSupportDetails.capabilities.currentExtent.width;
+     windowData->height = swapchainSupportDetails.capabilities.currentExtent.height;
++#elif defined(SDL_PLATFORM_ANDROID)
++    {
++        const VkSurfaceCapabilitiesKHR *sizeCaps = &swapchainSupportDetails.capabilities;
++        Uint32 baseWidth = (sizeCaps->currentExtent.width != 0xFFFFFFFFu && sizeCaps->currentExtent.width > 0)
++            ? sizeCaps->currentExtent.width
++            : windowData->swapchainCreateWidth;
++        Uint32 baseHeight = (sizeCaps->currentExtent.height != 0xFFFFFFFFu && sizeCaps->currentExtent.height > 0)
++            ? sizeCaps->currentExtent.height
++            : windowData->swapchainCreateHeight;
++        windowData->width = SDL_clamp(
++            baseWidth,
++            sizeCaps->minImageExtent.width,
++            sizeCaps->maxImageExtent.width);
++        windowData->height = SDL_clamp(
++            baseHeight,
++            sizeCaps->minImageExtent.height,
++            sizeCaps->maxImageExtent.height);
++    }
+ #else
+     windowData->width = SDL_clamp(
+         windowData->swapchainCreateWidth,
+@@ -5171,16 +5190,17 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+     swapchainCreateInfo.pQueueFamilyIndices = NULL;
+ #ifdef SDL_PLATFORM_ANDROID
+     swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++    windowData->surfaceTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+     const VkSurfaceCapabilitiesKHR *caps = &swapchainSupportDetails.capabilities;
+     VkSurfaceTransformFlagBitsKHR desiredTransform =
+         renderer->gpuProfile.allowPrerotate
+             ? caps->currentTransform
+             : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+-    windowData->surfaceTransform = desiredTransform;
+     bool swapAxes = desiredTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+                     desiredTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+     bool opaqueSwapchainUnsupported =
+         (caps->supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0;
++    windowData->opaqueSwapchainUnsupported = opaqueSwapchainUnsupported;
+     {
+         SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
+         if (globalProps != 0) {
+@@ -5198,10 +5218,17 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+         SDL_GPUTextureFormat format = SwapchainCompositionToSDLFormat(windowData->swapchainComposition, windowData->usingFallbackFormat);
+         if (VULKAN_INTERNAL_PreparePresentPipeline(renderer, format)) {
+             swapchainCreateInfo.preTransform = desiredTransform;
+-            // Android reports the requested window size in its current orientation.
+-            // Clamp the rotated buffer axes against Vulkan's image extent limits.
+-            Uint32 imageWidth = swapAxes ? windowData->swapchainCreateHeight : windowData->swapchainCreateWidth;
+-            Uint32 imageHeight = swapAxes ? windowData->swapchainCreateWidth : windowData->swapchainCreateHeight;
++            windowData->surfaceTransform = desiredTransform;
++            // Android reports the live ANativeWindow size in its current orientation via
++            // currentExtent; fall back to swapchainCreateWidth/Height only when undefined.
++            Uint32 baseWidth = (caps->currentExtent.width != 0xFFFFFFFFu && caps->currentExtent.width > 0)
++                ? caps->currentExtent.width
++                : windowData->swapchainCreateWidth;
++            Uint32 baseHeight = (caps->currentExtent.height != 0xFFFFFFFFu && caps->currentExtent.height > 0)
++                ? caps->currentExtent.height
++                : windowData->swapchainCreateHeight;
++            Uint32 imageWidth = swapAxes ? baseHeight : baseWidth;
++            Uint32 imageHeight = swapAxes ? baseWidth : baseHeight;
+             swapchainCreateInfo.imageExtent.width = SDL_clamp(imageWidth, caps->minImageExtent.width, caps->maxImageExtent.width);
+             swapchainCreateInfo.imageExtent.height = SDL_clamp(imageHeight, caps->minImageExtent.height, caps->maxImageExtent.height);
+         } else {
+@@ -5714,13 +5741,16 @@ static bool VULKAN_INTERNAL_SavePipelineCacheNow(VulkanRenderer *renderer)
+     }
+ 
+     if (writeOk && SDL_RenamePath(tmpPath, renderer->pipelineCachePath)) {
+-        renderer->pipelineCacheLastSavedSize = dataSize;
+-        renderer->pipelineCacheLastSavedCrc = crc;
+         SDL_AddAtomicInt(&renderer->pipelineCacheDirtyCount, -snapshotDirty);
+         if (renderer->pipelineCacheThreadLock != NULL) {
+             SDL_LockMutex(renderer->pipelineCacheThreadLock);
++            renderer->pipelineCacheLastSavedSize = dataSize;
++            renderer->pipelineCacheLastSavedCrc = crc;
+             renderer->pipelineCacheLastSaveTicks = SDL_GetTicks();
+             SDL_UnlockMutex(renderer->pipelineCacheThreadLock);
++        } else {
++            renderer->pipelineCacheLastSavedSize = dataSize;
++            renderer->pipelineCacheLastSavedCrc = crc;
+         }
+         SDL_LogInfo(
+             SDL_LOG_CATEGORY_GPU,
+@@ -5914,6 +5944,115 @@ static bool SDLCALL VULKAN_INTERNAL_PipelineCacheEventWatch(void *userdata, SDL_
+     return true;
+ }
+ 
++#define VULKAN_PIPELINE_CACHE_MAX_KEPT_FILES 4
++
++typedef struct VulkanPipelineCachePruneEntry {
++    char *fullPath;
++    SDL_Time modifyTime;
++} VulkanPipelineCachePruneEntry;
++
++typedef struct VulkanPipelineCachePruneContext {
++    const char *activeName;
++    VulkanPipelineCachePruneEntry *entries;
++    size_t count;
++    size_t capacity;
++} VulkanPipelineCachePruneContext;
++
++static SDL_EnumerationResult SDLCALL VULKAN_INTERNAL_PrunePipelineCacheCallback(
++    void *userdata,
++    const char *dirname,
++    const char *fname)
++{
++    VulkanPipelineCachePruneContext *ctx = (VulkanPipelineCachePruneContext *)userdata;
++    size_t nameLen;
++    char *fullPath = NULL;
++    SDL_PathInfo info;
++
++    if (fname == NULL || SDL_strncmp(fname, "vk_pipeline_", 12) != 0) {
++        return SDL_ENUM_CONTINUE;
++    }
++    if (ctx->activeName != NULL && SDL_strcmp(fname, ctx->activeName) == 0) {
++        return SDL_ENUM_CONTINUE;
++    }
++
++    nameLen = SDL_strlen(fname);
++    if (nameLen > 8 && SDL_strcmp(fname + nameLen - 8, ".bin.tmp") == 0) {
++        if (SDL_asprintf(&fullPath, "%s%s", dirname, fname) > 0 && fullPath != NULL) {
++            SDL_RemovePath(fullPath);
++            SDL_free(fullPath);
++        }
++        return SDL_ENUM_CONTINUE;
++    }
++    if (nameLen <= 4 || SDL_strcmp(fname + nameLen - 4, ".bin") != 0) {
++        return SDL_ENUM_CONTINUE;
++    }
++
++    if (SDL_asprintf(&fullPath, "%s%s", dirname, fname) <= 0 || fullPath == NULL) {
++        return SDL_ENUM_CONTINUE;
++    }
++    if (!SDL_GetPathInfo(fullPath, &info) || info.type != SDL_PATHTYPE_FILE) {
++        SDL_free(fullPath);
++        return SDL_ENUM_CONTINUE;
++    }
++
++    if (ctx->count == ctx->capacity) {
++        size_t newCapacity = (ctx->capacity == 0) ? 8 : (ctx->capacity * 2);
++        VulkanPipelineCachePruneEntry *grown = (VulkanPipelineCachePruneEntry *)SDL_realloc(
++            ctx->entries,
++            newCapacity * sizeof(VulkanPipelineCachePruneEntry));
++        if (grown == NULL) {
++            SDL_free(fullPath);
++            return SDL_ENUM_CONTINUE;
++        }
++        ctx->entries = grown;
++        ctx->capacity = newCapacity;
++    }
++    ctx->entries[ctx->count].fullPath = fullPath;
++    ctx->entries[ctx->count].modifyTime = info.modify_time;
++    ctx->count += 1;
++    return SDL_ENUM_CONTINUE;
++}
++
++static void VULKAN_INTERNAL_PruneStalePipelineCaches(const char *cacheDir, const char *activePath)
++{
++    VulkanPipelineCachePruneContext ctx;
++    const char *activeName;
++    size_t i, j;
++    size_t maxInactive;
++
++    if (cacheDir == NULL || cacheDir[0] == '\0' || activePath == NULL) {
++        return;
++    }
++
++    activeName = SDL_strrchr(activePath, '/');
++    activeName = (activeName != NULL) ? (activeName + 1) : activePath;
++
++    SDL_zero(ctx);
++    ctx.activeName = activeName;
++    SDL_EnumerateDirectory(cacheDir, VULKAN_INTERNAL_PrunePipelineCacheCallback, &ctx);
++
++    maxInactive = (VULKAN_PIPELINE_CACHE_MAX_KEPT_FILES > 1) ? (VULKAN_PIPELINE_CACHE_MAX_KEPT_FILES - 1) : 0;
++    if (ctx.count > maxInactive) {
++        for (i = 1; i < ctx.count; i += 1) {
++            VulkanPipelineCachePruneEntry key = ctx.entries[i];
++            j = i;
++            while (j > 0 && ctx.entries[j - 1].modifyTime < key.modifyTime) {
++                ctx.entries[j] = ctx.entries[j - 1];
++                j -= 1;
++            }
++            ctx.entries[j] = key;
++        }
++        for (i = maxInactive; i < ctx.count; i += 1) {
++            SDL_RemovePath(ctx.entries[i].fullPath);
++        }
++    }
++
++    for (i = 0; i < ctx.count; i += 1) {
++        SDL_free(ctx.entries[i].fullPath);
++    }
++    SDL_free(ctx.entries);
++}
++
+ static void VULKAN_INTERNAL_InitPipelineCache(VulkanRenderer *renderer)
+ {
+     VkPipelineCacheCreateInfo cacheCreateInfo;
+@@ -6005,6 +6144,9 @@ static void VULKAN_INTERNAL_InitPipelineCache(VulkanRenderer *renderer)
+             }
+         }
+         SDL_free(legacyPath);
++        if (!SDL_getenv("TML_VULKAN_PIPELINE_CACHE")) {
++            VULKAN_INTERNAL_PruneStalePipelineCaches(SDL_getenv("TML_ANDROID_CACHE"), renderer->pipelineCachePath);
++        }
+     }
+ 
+     if (renderer->pipelineCache == VK_NULL_HANDLE) {
+@@ -8155,7 +8297,9 @@ static SDL_GPUSampler *VULKAN_CreateSampler(
+     vkSamplerCreateInfo.addressModeW = SDLToVK_SamplerAddressMode[createinfo->address_mode_w];
+     vkSamplerCreateInfo.mipLodBias = createinfo->mip_lod_bias;
+     vkSamplerCreateInfo.anisotropyEnable = (createinfo->enable_anisotropy && renderer->desiredDeviceFeatures.samplerAnisotropy) ? VK_TRUE : VK_FALSE;
+-    vkSamplerCreateInfo.maxAnisotropy = createinfo->max_anisotropy;
++    vkSamplerCreateInfo.maxAnisotropy = vkSamplerCreateInfo.anisotropyEnable
++        ? SDL_clamp(createinfo->max_anisotropy, 1.0f, renderer->physicalDeviceProperties.properties.limits.maxSamplerAnisotropy)
++        : 1.0f;
+     vkSamplerCreateInfo.compareEnable = createinfo->enable_compare;
+     vkSamplerCreateInfo.compareOp = SDLToVK_CompareOp[createinfo->compare_op];
+     vkSamplerCreateInfo.minLod = createinfo->min_lod;
+@@ -10840,7 +10984,7 @@ static void VULKAN_INTERNAL_BlitPrerotated(SDL_GPUCommandBuffer *commandBuffer,
+     target.store_op = SDL_GPU_STOREOP_STORE;
+     bool useCas = renderer->presentCasEnabled &&
+         renderer->presentCasPipelines[format] != NULL &&
+-        (info->source.w != info->destination.w || info->source.h != info->destination.h);
++        (info->source.w < info->destination.w || info->source.h < info->destination.h);
+     SDL_GPUTextureSamplerBinding binding = {
+         info->source.texture, renderer->presentSamplers[(useCas || info->filter == SDL_GPU_FILTER_LINEAR) ? 1 : 0]
+     };
+@@ -10871,8 +11015,15 @@ static void VULKAN_Blit(
+ #ifdef SDL_PLATFORM_ANDROID
+     WindowData *prerotatedWindow = ((VulkanTextureContainer *)info->destination.texture)->prerotatedWindow;
+     if (prerotatedWindow) {
+-        VULKAN_INTERNAL_BlitPrerotated(commandBuffer, info, prerotatedWindow);
+-        return;
++        bool needShaderPresent =
++            prerotatedWindow->surfaceTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ||
++            prerotatedWindow->opaqueSwapchainUnsupported ||
++            (renderer->presentCasEnabled &&
++             (info->source.w < info->destination.w || info->source.h < info->destination.h));
++        if (needShaderPresent) {
++            VULKAN_INTERNAL_BlitPrerotated(commandBuffer, info, prerotatedWindow);
++            return;
++        }
+     }
+ #endif
+ 

@@ -206,6 +206,22 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeSetEnv(
     return result;
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeUnsetEnv(
+    JNIEnv* env,
+    jclass,
+    jstring name
+) {
+    if (name == nullptr) return -1;
+    const char* name_chars = env->GetStringUTFChars(name, nullptr);
+    if (name_chars == nullptr) return -1;
+    // Clear both SDL3's environment snapshot and POSIX environ so renderer fallback
+    // never inherits stale plugin or custom-driver variables.
+    const int result = SDL_unsetenv_unsafe(name_chars);
+    env->ReleaseStringUTFChars(name, name_chars);
+    return result;
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeLastError(JNIEnv* env, jclass) {
     return env->NewStringUTF(mobile_launcher::dotnet::last_error().c_str());

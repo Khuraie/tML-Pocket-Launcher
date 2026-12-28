@@ -1,0 +1,143 @@
+diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
+index c6b111d..321d7e5 100644
+--- a/src/FNA3D_Driver_SDL.c
++++ b/src/FNA3D_Driver_SDL.c
+@@ -356,6 +356,7 @@ typedef struct SDLGPU_TextureHandle /* Cast from FNA3D_Texture* */
+ 	Uint8 pendingClearStencil;
+ #ifdef SDL_PLATFORM_ANDROID
+ 	SDL_AtomicInt hasBeenSampled;
++	SDL_AtomicInt astcWatchSampled;
+ #endif
+ 	uint32_t astcBusy;
+ 	uint8_t pendingFree;
+@@ -2772,7 +2773,8 @@ static void SDLGPU_VerifyVertexSampler(
+ 		if (renderer->astcEncoder != NULL)
+ 		{
+ #ifdef SDL_PLATFORM_ANDROID
+-			if (textureHandle->tryAstc && !__atomic_load_n(&textureHandle->hasBeenSampled.value, __ATOMIC_RELAXED))
++			if (__atomic_load_n(&textureHandle->astcWatchSampled.value, __ATOMIC_RELAXED) &&
++				!__atomic_load_n(&textureHandle->hasBeenSampled.value, __ATOMIC_RELAXED))
+ 			{
+ 				SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 1);
+ 			}
+@@ -2838,7 +2840,8 @@ static void SDLGPU_VerifySampler(
+ 		if (renderer->astcEncoder != NULL)
+ 		{
+ #ifdef SDL_PLATFORM_ANDROID
+-			if (textureHandle->tryAstc && !__atomic_load_n(&textureHandle->hasBeenSampled.value, __ATOMIC_RELAXED))
++			if (__atomic_load_n(&textureHandle->astcWatchSampled.value, __ATOMIC_RELAXED) &&
++				!__atomic_load_n(&textureHandle->hasBeenSampled.value, __ATOMIC_RELAXED))
+ 			{
+ 				SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 1);
+ 			}
+@@ -3750,6 +3753,7 @@ static SDLGPU_TextureHandle* SDLGPU_INTERNAL_CreateTextureWithHandle(
+ 	textureHandle->pendingClearStencil = 0;
+ #ifdef SDL_PLATFORM_ANDROID
+ 	SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 0);
++	SDL_SetAtomicInt(&textureHandle->astcWatchSampled, 0);
+ #endif
+ 	textureHandle->astcBusy = 0;
+ 	textureHandle->pendingFree = 0;
+@@ -3895,6 +3899,19 @@ static void SDLGPU_ResetBackbuffer(
+ 		swapchainComposition,
+ 		presentMode
+ 	);
++#ifdef SDL_PLATFORM_ANDROID
++	{
++		SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++		if (globalProps != 0)
++		{
++			renderer->opaqueSwapchainUnsupported = SDL_GetBooleanProperty(
++				globalProps,
++				"tml.gpu.vulkan.opaque_swapchain_unsupported",
++				false
++			);
++		}
++	}
++#endif
+ 
+ 	SDL_UnlockMutex(renderer->copyPassMutex);
+ 	SDL_UnlockMutex(renderer->presentMutex);
+@@ -3965,6 +3982,9 @@ static FNA3D_Texture* SDLGPU_CreateTexture2D(
+ 		format == FNA3D_SURFACEFORMAT_COLOR && levelCount == 1 && !isRenderTarget)
+ 	{
+ 		handle->tryAstc = 1;
++#ifdef SDL_PLATFORM_ANDROID
++		SDL_SetAtomicInt(&handle->astcWatchSampled, 1);
++#endif
+ 	}
+ 	return (FNA3D_Texture*) handle;
+ }
+@@ -4379,7 +4399,9 @@ static uint8_t SDLGPU_INTERNAL_TryUploadAstc(
+ 	}
+ #endif
+ 
+-	SDL_LockMutex(renderer->astcMutex);
++	/* TmlAstcEncoder is internally thread-safe and textureHandle->astcBusy pins
++	 * the texture handle; avoid holding astcMutex across CPU-bound ASTC encoding
++	 * so main-thread SwapBuffers disposal draining does not stall. */
+ 	original = TmlAstc_Encode(
+ 		renderer->astcEncoder,
+ 		width,
+@@ -4389,7 +4411,6 @@ static uint8_t SDLGPU_INTERNAL_TryUploadAstc(
+ 		&blocks,
+ 		&blockSize
+ 	);
+-	SDL_UnlockMutex(renderer->astcMutex);
+ 	if (original == NULL)
+ 	{
+ 		return 0;
+@@ -4630,6 +4651,12 @@ static void SDLGPU_SetTextureData2D(
+ 			}
+ 			SDL_LockMutex(renderer->astcMutex);
+ 			textureHandle->astcBusy -= 1;
++#ifdef SDL_PLATFORM_ANDROID
++			if (shouldTryAstc)
++			{
++				SDL_SetAtomicInt(&textureHandle->astcWatchSampled, 0);
++			}
++#endif
+ 			deferFree = (textureHandle->astcBusy == 0 && textureHandle->pendingFree);
+ 			if (renderer->astcCond != NULL)
+ 			{
+@@ -5694,6 +5721,20 @@ static void SDLGPU_INTERNAL_FreeEffectHandle(
+ 					renderer->lastBindingsValid = 0;
+ 					renderer->lastBindingsVertexShader = NULL;
+ 				}
++				if (shaderData == renderer->currentVertexShader)
++				{
++					renderer->currentVertexShader = NULL;
++					renderer->lastVertexUniformSize = 0;
++					renderer->dirtyUniformStages |= 0x1;
++					renderer->needNewGraphicsPipeline = 1;
++				}
++				if (shaderData == renderer->currentFragmentShader)
++				{
++					renderer->currentFragmentShader = NULL;
++					renderer->lastFragmentUniformSize = 0;
++					renderer->dirtyUniformStages |= 0x2;
++					renderer->needNewGraphicsPipeline = 1;
++				}
+ 				SDLGPU_INTERNAL_EvictShaderPipelines(
+ 					renderer,
+ 					shaderData
+@@ -6554,6 +6595,19 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+ 		FNA3D_LogError("Failed to set up swapchain: %s", SDL_GetError());
+ 		goto fail;
+ 	}
++#ifdef SDL_PLATFORM_ANDROID
++	{
++		SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++		if (globalProps != 0)
++		{
++			renderer->opaqueSwapchainUnsupported = SDL_GetBooleanProperty(
++				globalProps,
++				"tml.gpu.vulkan.opaque_swapchain_unsupported",
++				false
++			);
++		}
++	}
++#endif
+ 
+ 	SDLGPU_INTERNAL_CreateFauxBackbuffer(
+ 		renderer,
