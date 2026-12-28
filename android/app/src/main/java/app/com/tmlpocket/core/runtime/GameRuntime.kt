@@ -30,6 +30,7 @@ import app.com.tmlpocket.feature.renderers.RendererPluginRepository
 import app.com.tmlpocket.feature.renderers.TurnipDriver
 import app.com.tmlpocket.feature.renderers.RendererSelection
 import java.io.File
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 object GameRuntime {
@@ -308,9 +309,11 @@ object GameRuntime {
             if (engine == Fna3dVersion.CURRENT && supportsAstc && !isVulkanDirect && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
         )
         val glesMode = preferences.optString("glesMode", "fast")
+        val systemAngleActive = !selectedRenderer.angleActive &&
+            EngineEffectsConfig.readCachedGpuRenderer(context).contains("ANGLE", ignoreCase = true)
         glesModeEnvironment(
             glesMode = glesMode,
-            isAngle = selectedRenderer.angleActive,
+            isAngle = selectedRenderer.angleActive || systemAngleActive,
             supportsAstc = supportsAstc,
             glesDiscardTargetsPref = preferences.optBoolean("glesDiscardTargets", true),
         ).forEach { (name, value) -> setEnvironment(name, value) }
@@ -634,6 +637,39 @@ object GameRuntime {
         }
     }
 
+    internal fun shaderCacheFingerprint(
+        buildFingerprint: String,
+        incremental: String,
+        driverOrPluginKey: String,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$buildFingerprint|$incremental|$driverOrPluginKey".toByteArray(Charsets.UTF_8))
+        val hex = StringBuilder(16)
+        for (i in 0 until 8) {
+            val b = digest[i].toInt() and 0xff
+            hex.append(Character.forDigit(b ushr 4, 16))
+            hex.append(Character.forDigit(b and 0x0f, 16))
+        }
+        return hex.toString()
+    }
+
+    internal fun prepareVersionedCacheDirectory(parentDir: File, fingerprint: String): File? {
+        val target = File(parentDir, fingerprint)
+        if (!target.isDirectory && !target.mkdirs()) return null
+        parentDir.listFiles()?.forEach { child ->
+            if (child.name != fingerprint) {
+                runCatching { child.deleteRecursively() }
+            }
+        }
+        return target
+    }
+
+    private fun pluginBinaryStamp(directory: File, libraries: List<String>): String =
+        libraries.joinToString(",") { name ->
+            val file = File(directory, name)
+            "$name:${file.length()}:${file.lastModified()}"
+        }
+
     internal fun glesModeEnvironment(
         glesMode: String,
         isAngle: Boolean,
@@ -651,7 +687,7 @@ object GameRuntime {
         )
     } else {
         mapOf(
-            "TML_GLES_NO_ERROR" to "1",
+            "TML_GLES_NO_ERROR" to if (isAngle) "0" else "1",
             "FNA3D_OPENGL_USE_MAP_BUFFER_RANGE" to if (isAngle) "0" else "1",
             "TML_GLES_TEXTURE_STORAGE" to "1",
             "TML_GLES_SAMPLER_OBJECTS" to "1",
@@ -811,10 +847,13 @@ object GameRuntime {
         unsetEnvironment("DXVK_CONFIG")
         val identity = preferences.optString("rendererPlugin", "native")
         setEnvironment("TML_VULKAN_DRIVER_ID", "system")
+        val osBuildFingerprint = Build.FINGERPRINT.orEmpty()
+        val osBuildIncremental = Build.VERSION.INCREMENTAL.orEmpty()
+        val nativeFp = shaderCacheFingerprint(osBuildFingerprint, osBuildIncremental, "native")
+        setEnvironment("TML_SHADER_CACHE_FINGERPRINT", nativeFp)
         if (identity == "native") {
-            val nativeBlobDir = File(File(context.cacheDir, "egl-blob-cache"), "native")
-            if (nativeBlobDir.isDirectory || nativeBlobDir.mkdirs()) {
-                setEnvironment("TML_EGL_BLOB_CACHE_DIR", nativeBlobDir.absolutePath)
+            prepareVersionedCacheDirectory(File(File(context.cacheDir, "egl-blob-cache"), "native"), nativeFp)?.let {
+                setEnvironment("TML_EGL_BLOB_CACHE_DIR", it.absolutePath)
             }
             return SelectedRendererCapabilities(supportsAstc = true, angleActive = false)
         }
@@ -881,9 +920,14 @@ object GameRuntime {
                 }
                 setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
                 Log.i(TAG, "Effective Vulkan driver: $effectiveDriver")
-                val blobCacheDir = File(File(context.cacheDir, "angle-blob-cache"), effectiveDriver)
-                if (blobCacheDir.isDirectory || blobCacheDir.mkdirs()) {
-                    setEnvironment("TML_EGL_BLOB_CACHE_DIR", blobCacheDir.absolutePath)
+                val angleFp = shaderCacheFingerprint(
+                    osBuildFingerprint,
+                    osBuildIncremental,
+                    "angle:$effectiveDriver:${pluginBinaryStamp(staged.libraryDirectory, staged.backend.requiredLibraries)}",
+                )
+                setEnvironment("TML_SHADER_CACHE_FINGERPRINT", angleFp)
+                prepareVersionedCacheDirectory(File(File(context.cacheDir, "angle-blob-cache"), effectiveDriver), angleFp)?.let {
+                    setEnvironment("TML_EGL_BLOB_CACHE_DIR", it.absolutePath)
                 }
             } else if (staged.backend == RendererBackend.DXVK) {
                 var effectiveDriver = "system"
@@ -911,6 +955,13 @@ object GameRuntime {
                 for (library in staged.backend.requiredLibraries) {
                     System.load(File(staged.libraryDirectory, library).absolutePath)
                 }
+            } else {
+                val pluginFp = shaderCacheFingerprint(
+                    osBuildFingerprint,
+                    osBuildIncremental,
+                    "${staged.backend.name}:${pluginBinaryStamp(staged.libraryDirectory, staged.backend.requiredLibraries)}",
+                )
+                setEnvironment("TML_SHADER_CACHE_FINGERPRINT", pluginFp)
             }
             Log.i(TAG, "Using renderer plugin $identity from ${staged.libraryDirectory.absolutePath}")
             val isAngle = staged.backend == RendererBackend.ANGLE
@@ -927,9 +978,10 @@ object GameRuntime {
             setEnvironment("FNA3D_OPENGL_FORCE_ES3", "1")
             setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
             setEnvironment("TML_PERF_SWAPPY_VK", "1")
-            val nativeBlobDir = File(File(context.cacheDir, "egl-blob-cache"), "native")
-            if (nativeBlobDir.isDirectory || nativeBlobDir.mkdirs()) {
-                setEnvironment("TML_EGL_BLOB_CACHE_DIR", nativeBlobDir.absolutePath)
+            val nativeFp = shaderCacheFingerprint(osBuildFingerprint, osBuildIncremental, "native")
+            setEnvironment("TML_SHADER_CACHE_FINGERPRINT", nativeFp)
+            prepareVersionedCacheDirectory(File(File(context.cacheDir, "egl-blob-cache"), "native"), nativeFp)?.let {
+                setEnvironment("TML_EGL_BLOB_CACHE_DIR", it.absolutePath)
             }
             AndroidBridge.setStartupStatus(
                 "使用系统渲染器",

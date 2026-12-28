@@ -22,29 +22,29 @@ static int tml_isSdfGraphics(const MOJOSHADER_effectTechnique *tech)
  * ES 3 can index the packed uniform array directly. Approximate a quadratic
  * with eight edges, using the same winding and distance test as a polygon. */
 static const char tml_sdfPath[] =
-    "void edge(vec2 p, vec2 a, vec2 b, inout float d, inout bool inside) {\n"
-    "    vec2 v = b-a, q = p-a;\n"
-    "    float t = clamp(dot(q,v)/max(dot(v,v), 1e-8), 0.0, 1.0);\n"
+    "void edge(highp vec2 p, highp vec2 a, highp vec2 b, inout highp float d, inout bool inside) {\n"
+    "    highp vec2 v = b-a, q = p-a;\n"
+    "    highp float t = clamp(dot(q,v)/max(dot(v,v), 1e-8), 0.0, 1.0);\n"
     "    d = min(d, length(q-v*t));\n"
     "    if ((a.y>p.y) != (b.y>p.y) && q.x < v.x*q.y/v.y) inside = !inside;\n"
     "}\n"
-    "float shape(vec2 p) {\n"
-    "    float d = 1e6;\n"
+    "highp float shape(highp vec2 p) {\n"
+    "    highp float d = 1e6;\n"
     "    bool inside = false;\n"
-    "    vec2 a = ps_uniforms_vec4[0].xy;\n"
+    "    highp vec2 a = ps_uniforms_vec4[0].xy;\n"
     "#ifdef uVectors\n"
     "    int n = clamp(int(uCurrentPointCount.x), 1, 24);\n"
     "    for (int i=1; i<n; ++i) {\n"
-    "        vec2 b = ps_uniforms_vec4[i].xy;\n"
+    "        highp vec2 b = ps_uniforms_vec4[i].xy;\n"
     "        edge(p,a,b,d,inside); a=b;\n"
     "    }\n"
     "#else\n"
     "    int n = clamp(int(uCurrentPointCount.x), 1, 9);\n"
     "    for (int i=2; i<n; i+=2) {\n"
-    "        vec2 start = a, ctrl = ps_uniforms_vec4[i-1].xy, endPt = ps_uniforms_vec4[i].xy;\n"
+    "        highp vec2 start = a, ctrl = ps_uniforms_vec4[i-1].xy, endPt = ps_uniforms_vec4[i].xy;\n"
     "        for (int j=1; j<=8; ++j) {\n"
-    "            float t = float(j)*0.125;\n"
-    "            vec2 b = mix(mix(start,ctrl,t),mix(ctrl,endPt,t),t);\n"
+    "            highp float t = float(j)*0.125;\n"
+    "            highp vec2 b = mix(mix(start,ctrl,t),mix(ctrl,endPt,t),t);\n"
     "            edge(p,a,b,d,inside); a=b;\n"
     "        }\n"
     "    }\n"
@@ -55,8 +55,8 @@ static const char tml_sdfPath[] =
 
 static const char tml_sdfPaint[] =
     "void main() {\n"
-    "    float d = shape(ps_v0.xy);\n"
-    "    vec2 aa = uTransition.xy;\n"
+    "    highp float d = shape(ps_v0.xy);\n"
+    "    highp vec2 aa = uTransition.xy;\n"
     "#ifdef uBackgroundColor\n"
     "    vec4 color = uBackgroundColor;\n"
     "#ifdef uBorderColor\n"
@@ -73,14 +73,14 @@ static const char *tml_sdfShape(const char *shape)
     if (!strcmp(shape, "Polygon") || !strcmp(shape, "ChainedQuadraticBezier"))
         return tml_sdfPath;
     if (!strcmp(shape, "Cross"))
-        return "float shape(vec2 p) { vec2 q=abs(p-uSizeOver2.xy);"
+        return "highp float shape(highp vec2 p) { highp vec2 q=abs(p-uSizeOver2.xy);"
                " return length(q-0.5*min(q.x+q.y,uRound.y))-uRound.x+uInnerShrinkage.x; }\n";
     if (!strcmp(shape, "Round"))
-        return "float shape(vec2 p) { return length(p-uSizeOver2.xy)-uSizeOver2.x+uInnerShrinkage.x; }\n";
+        return "highp float shape(highp vec2 p) { return length(p-uSizeOver2.xy)-uSizeOver2.x+uInnerShrinkage.x; }\n";
     /* Use a simple silhouette for other rejected decorations. */
-    return "float shape(vec2 p) {\n"
+    return "highp float shape(highp vec2 p) {\n"
            "#ifdef uSizeOver2\n"
-           "    vec2 q = abs(p-uSizeOver2.xy)-uSizeOver2.xy;\n"
+           "    highp vec2 q = abs(p-uSizeOver2.xy)-uSizeOver2.xy;\n"
            "    return max(q.x,q.y);\n"
            "#else\n"
            "    return -1.0;\n"

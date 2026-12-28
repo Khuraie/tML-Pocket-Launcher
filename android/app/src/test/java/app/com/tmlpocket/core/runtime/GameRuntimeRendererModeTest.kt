@@ -35,8 +35,31 @@ class GameRuntimeRendererModeTest {
             supportsAstc = true,
             glesDiscardTargetsPref = true,
         )
-        assertEquals("1", angleFast["TML_GLES_NO_ERROR"])
+        assertEquals("0", angleFast["TML_GLES_NO_ERROR"])
         assertEquals("0", angleFast["FNA3D_OPENGL_USE_MAP_BUFFER_RANGE"])
+    }
+
+    @Test
+    fun shaderCacheFingerprintChangesAcrossOsAndDriverUpdatesAndPrunesOldDirs() {
+        val fpA = GameRuntime.shaderCacheFingerprint("fp/15/buildA", "inc1", "native")
+        val fpASame = GameRuntime.shaderCacheFingerprint("fp/15/buildA", "inc1", "native")
+        val fpOta = GameRuntime.shaderCacheFingerprint("fp/16/buildB", "inc2", "native")
+        val fpDriver = GameRuntime.shaderCacheFingerprint("fp/15/buildA", "inc1", "angle:turnip:lib1:100:1")
+
+        assertEquals(16, fpA.length)
+        assertEquals(fpA, fpASame)
+        assertFalse(fpA == fpOta)
+        assertFalse(fpA == fpDriver)
+
+        val root = temp.newFolder("egl-blob-cache-native")
+        val staleDir = File(root, fpA).apply { mkdirs() }
+        val staleBlob = File(staleDir, "0000000000000001-0000000000000002.eglblob").apply { writeBytes(ByteArray(32)) }
+        assertTrue(staleBlob.isFile)
+
+        val activeDir = GameRuntime.prepareVersionedCacheDirectory(root, fpOta)
+        assertTrue(activeDir != null && activeDir.isDirectory)
+        assertEquals(fpOta, activeDir?.name)
+        assertFalse("Old OTA cache dir should be pruned", staleDir.exists())
     }
 
     @Test

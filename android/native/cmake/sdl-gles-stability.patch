@@ -1,0 +1,398 @@
+diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
+index 4f862a4..3a22a67 100644
+--- a/src/video/SDL_egl.c
++++ b/src/video/SDL_egl.c
+@@ -551,6 +551,9 @@ typedef void (*PFNEGLSETBLOBCACHEFUNCSANDROIDPROC)(EGLDisplay dpy, EGLSetBlobFun
+ 
+ static char tml_egl_blob_dir[512];
+ static SDL_Mutex *tml_egl_blob_mutex = NULL;
++static EGLDisplay tml_egl_blob_display = EGL_NO_DISPLAY;
++static SDL_SharedObject *tml_egl_blob_dll_handle = NULL;
++static Uint64 tml_egl_blob_driver_hash = 0;
+ static int tml_egl_blob_file_count = 0;
+ static unsigned int tml_egl_blob_tmp_seq = 0;
+ 
+@@ -701,15 +704,21 @@ static Uint64 tml_egl_fnv64(Uint64 h, const void *data, size_t len)
+     return h;
+ }
+ 
+-static bool tml_egl_blob_path(const void *key, EGLsizeiANDROID keySize, char *out, size_t outSize)
++static bool tml_egl_blob_path(
++    const char *dir,
++    Uint64 driverHash,
++    const void *key,
++    EGLsizeiANDROID keySize,
++    char *out,
++    size_t outSize)
+ {
+-    if (!tml_egl_blob_dir[0] || !key || keySize <= 0 || keySize > (256 * 1024)) {
++    if (!dir || !dir[0] || !key || keySize <= 0 || keySize > (256 * 1024)) {
+         return false;
+     }
+-    Uint64 h1 = tml_egl_fnv64(14695981039346656037ULL, key, (size_t)keySize);
+-    Uint64 h2 = tml_egl_fnv64(0x9e3779b97f4a7c15ULL ^ (Uint64)keySize, key, (size_t)keySize);
++    Uint64 h1 = tml_egl_fnv64(14695981039346656037ULL ^ driverHash, key, (size_t)keySize);
++    Uint64 h2 = tml_egl_fnv64((0x9e3779b97f4a7c15ULL ^ (driverHash >> 17)) ^ (Uint64)keySize, key, (size_t)keySize);
+     int n = SDL_snprintf(out, outSize, "%s/%016llx-%016llx.eglblob",
+-                         tml_egl_blob_dir,
++                         dir,
+                          (unsigned long long)h1,
+                          (unsigned long long)h2);
+     return n > 0 && (size_t)n < outSize;
+@@ -717,119 +726,185 @@ static bool tml_egl_blob_path(const void *key, EGLsizeiANDROID keySize, char *ou
+ 
+ static void tml_egl_set_blob(const void *key, EGLsizeiANDROID keySize, const void *value, EGLsizeiANDROID valueSize)
+ {
++    char dir[sizeof(tml_egl_blob_dir)];
+     char path[640];
+     char tmpPath[680];
+-    if (!value || valueSize <= 0 || valueSize > (4 * 1024 * 1024)) {
++    Uint64 driverHash = 0;
++    unsigned int seq = 0;
++
++    if (!tml_egl_blob_mutex || !value || valueSize <= 0 || valueSize > (4 * 1024 * 1024)) {
+         return;
+     }
++
+     SDL_LockMutex(tml_egl_blob_mutex);
+-    if (!tml_egl_blob_path(key, keySize, path, sizeof(path))) {
++    if (!tml_egl_blob_dir[0]) {
+         SDL_UnlockMutex(tml_egl_blob_mutex);
+         return;
+     }
+-    const char *name = path + SDL_strlen(tml_egl_blob_dir) + 1;
+-    unsigned int seq = ++tml_egl_blob_tmp_seq;
++    SDL_strlcpy(dir, tml_egl_blob_dir, sizeof(dir));
++    driverHash = tml_egl_blob_driver_hash;
++    seq = ++tml_egl_blob_tmp_seq;
++    SDL_UnlockMutex(tml_egl_blob_mutex);
++
++    if (!tml_egl_blob_path(dir, driverHash, key, keySize, path, sizeof(path))) {
++        return;
++    }
+     if (SDL_snprintf(tmpPath, sizeof(tmpPath), "%s.%d.%u.tmp", path, (int)getpid(), seq) <= 0) {
+-        SDL_UnlockMutex(tml_egl_blob_mutex);
+         return;
+     }
++
++    // Perform CRC32 and flash I/O outside tml_egl_blob_mutex so parallel driver compiler threads do not serialize.
+     FILE *fp = fopen(tmpPath, "wb");
+-    if (fp) {
+-        Uint32 magic = 0x324C4745u; // 'EGL2'
+-        Uint32 ks = (Uint32)keySize;
+-        Uint32 vs = (Uint32)valueSize;
+-        Uint32 crc = SDL_crc32(0, value, (size_t)vs);
+-        bool ok = fwrite(&magic, 4, 1, fp) == 1 &&
+-                  fwrite(&ks, 4, 1, fp) == 1 &&
+-                  fwrite(&vs, 4, 1, fp) == 1 &&
+-                  fwrite(&crc, 4, 1, fp) == 1 &&
+-                  fwrite(key, 1, (size_t)ks, fp) == (size_t)ks &&
+-                  fwrite(value, 1, (size_t)vs, fp) == (size_t)vs;
+-        if (fclose(fp) == 0 && ok) {
+-            const Uint64 size = 16ULL + (Uint64)ks + (Uint64)vs;
+-            if (tml_egl_make_room(name, size) && rename(tmpPath, path) == 0) {
+-                tml_egl_record_blob(name, size, time(NULL), ++tml_egl_blob_order);
+-            } else {
+-                remove(tmpPath);
+-            }
+-        } else {
+-            remove(tmpPath);
+-        }
++    if (!fp) {
++        return;
++    }
++    Uint32 magic = 0x324C4745u; // 'EGL2'
++    Uint32 ks = (Uint32)keySize;
++    Uint32 vs = (Uint32)valueSize;
++    Uint32 crc = SDL_crc32(0, value, (size_t)vs);
++    bool ok = fwrite(&magic, 4, 1, fp) == 1 &&
++              fwrite(&ks, 4, 1, fp) == 1 &&
++              fwrite(&vs, 4, 1, fp) == 1 &&
++              fwrite(&crc, 4, 1, fp) == 1 &&
++              fwrite(key, 1, (size_t)ks, fp) == (size_t)ks &&
++              fwrite(value, 1, (size_t)vs, fp) == (size_t)vs;
++    if (fclose(fp) != 0 || !ok) {
++        remove(tmpPath);
++        return;
++    }
++
++    const char *slash = SDL_strrchr(path, '/');
++    const char *name = slash ? (slash + 1) : path;
++    const Uint64 size = 16ULL + (Uint64)ks + (Uint64)vs;
++    bool committed = false;
++    SDL_LockMutex(tml_egl_blob_mutex);
++    if (SDL_strcmp(dir, tml_egl_blob_dir) == 0 &&
++        driverHash == tml_egl_blob_driver_hash &&
++        tml_egl_make_room(name, size) &&
++        rename(tmpPath, path) == 0) {
++        tml_egl_record_blob(name, size, time(NULL), ++tml_egl_blob_order);
++        committed = true;
+     }
+     SDL_UnlockMutex(tml_egl_blob_mutex);
++    if (!committed) {
++        remove(tmpPath);
++    }
+ }
+ 
+ static EGLsizeiANDROID tml_egl_get_blob(const void *key, EGLsizeiANDROID keySize, void *value, EGLsizeiANDROID valueSize)
+ {
++    char dir[sizeof(tml_egl_blob_dir)];
+     char path[640];
++    Uint64 driverHash = 0;
++
++    if (!tml_egl_blob_mutex) {
++        return 0;
++    }
++
+     SDL_LockMutex(tml_egl_blob_mutex);
+-    if (!tml_egl_blob_path(key, keySize, path, sizeof(path))) {
++    if (!tml_egl_blob_dir[0]) {
+         SDL_UnlockMutex(tml_egl_blob_mutex);
+         return 0;
+     }
++    SDL_strlcpy(dir, tml_egl_blob_dir, sizeof(dir));
++    driverHash = tml_egl_blob_driver_hash;
++    SDL_UnlockMutex(tml_egl_blob_mutex);
++
++    if (!tml_egl_blob_path(dir, driverHash, key, keySize, path, sizeof(path))) {
++        return 0;
++    }
++
+     EGLsizeiANDROID result = 0;
++    bool corrupt = false;
++    bool missing = false;
++    struct stat st;
++    bool haveStat = false;
+     FILE *fp = fopen(path, "rb");
+     if (fp) {
+-        struct stat st;
+         Uint32 magic = 0, ks = 0, vs = 0, expectedCrc = 0;
+-        bool corrupt = true;
+-        if (fstat(fileno(fp), &st) == 0 &&
+-            S_ISREG(st.st_mode) &&
+-            fread(&magic, 4, 1, fp) == 1 &&
+-            fread(&ks, 4, 1, fp) == 1 &&
+-            fread(&vs, 4, 1, fp) == 1 &&
+-            fread(&expectedCrc, 4, 1, fp) == 1 &&
+-            magic == 0x324C4745u &&
+-            ks == (Uint32)keySize &&
+-            vs > 0 && vs <= (4 * 1024 * 1024) &&
+-            (Uint64)st.st_size == 16ULL + (Uint64)ks + (Uint64)vs) {
+-            void *keyBuf = SDL_malloc(ks);
+-            if (keyBuf) {
+-                if (fread(keyBuf, 1, ks, fp) == ks && SDL_memcmp(keyBuf, key, ks) == 0) {
+-                    if (value && valueSize >= (EGLsizeiANDROID)vs) {
+-                        if (fread(value, 1, vs, fp) == vs &&
+-                            SDL_crc32(0, value, (size_t)vs) == expectedCrc) {
+-                            result = (EGLsizeiANDROID)vs;
++        corrupt = true;
++        if (fstat(fileno(fp), &st) == 0) {
++            haveStat = true;
++            if (S_ISREG(st.st_mode) &&
++                fread(&magic, 4, 1, fp) == 1 &&
++                fread(&ks, 4, 1, fp) == 1 &&
++                fread(&vs, 4, 1, fp) == 1 &&
++                fread(&expectedCrc, 4, 1, fp) == 1 &&
++                magic == 0x324C4745u &&
++                ks > 0 && ks <= (256 * 1024) &&
++                vs > 0 && vs <= (4 * 1024 * 1024) &&
++                (Uint64)st.st_size == 16ULL + (Uint64)ks + (Uint64)vs) {
++                if (ks != (Uint32)keySize) {
++                    // Valid file belonging to a different key that collided on hash; keep it intact.
++                    corrupt = false;
++                } else {
++                    void *keyBuf = SDL_malloc(ks);
++                    if (keyBuf) {
++                        if (fread(keyBuf, 1, ks, fp) == ks && SDL_memcmp(keyBuf, key, ks) == 0) {
++                            if (value && valueSize >= (EGLsizeiANDROID)vs) {
++                                if (fread(value, 1, vs, fp) == vs &&
++                                    SDL_crc32(0, value, (size_t)vs) == expectedCrc) {
++                                    result = (EGLsizeiANDROID)vs;
++                                    corrupt = false;
++                                }
++                            } else {
++                                result = (EGLsizeiANDROID)vs;
++                                corrupt = false;
++                            }
++                        } else {
+                             corrupt = false;
+                         }
++                        SDL_free(keyBuf);
+                     } else {
+-                        result = (EGLsizeiANDROID)vs;
+                         corrupt = false;
+                     }
+-                } else {
+-                    corrupt = false;
+                 }
+-                SDL_free(keyBuf);
+-            } else {
+-                corrupt = false;
+             }
+         }
+         fclose(fp);
+-        if (corrupt) {
+-            unlink(path);
+-            int i = tml_egl_find_blob(path + SDL_strlen(tml_egl_blob_dir) + 1);
+-            if (i >= 0) {
+-                tml_egl_forget_blob(i);
+-            }
+-        } else if (result && value && valueSize >= result) {
+-            int i = tml_egl_find_blob(path + SDL_strlen(tml_egl_blob_dir) + 1);
+-            if (i >= 0) {
+-                TmlEglBlob *entry = &tml_egl_blobs[i];
+-                entry->access = ++tml_egl_blob_order;
+-                // Persist recency across launches without writing on every hit.
+-                time_t now = time(NULL);
+-                if (now - entry->modified >= 60 && utime(path, NULL) == 0) {
+-                    entry->modified = now;
++    } else if (errno == ENOENT) {
++        missing = true;
++    }
++
++    const char *slash = SDL_strrchr(path, '/');
++    const char *name = slash ? (slash + 1) : path;
++    bool needUtime = false;
++    if (corrupt || missing || (result && value && valueSize >= result)) {
++        SDL_LockMutex(tml_egl_blob_mutex);
++        if (SDL_strcmp(dir, tml_egl_blob_dir) == 0 && driverHash == tml_egl_blob_driver_hash) {
++            if (corrupt) {
++                struct stat curSt;
++                if (!haveStat || (lstat(path, &curSt) == 0 && curSt.st_ino == st.st_ino)) {
++                    unlink(path);
++                    int i = tml_egl_find_blob(name);
++                    if (i >= 0) {
++                        tml_egl_forget_blob(i);
++                    }
++                }
++            } else if (missing) {
++                int i = tml_egl_find_blob(name);
++                if (i >= 0) {
++                    tml_egl_forget_blob(i);
++                }
++            } else {
++                int i = tml_egl_find_blob(name);
++                if (i >= 0) {
++                    TmlEglBlob *entry = &tml_egl_blobs[i];
++                    entry->access = ++tml_egl_blob_order;
++                    // Persist recency across launches without writing on every hit.
++                    time_t now = time(NULL);
++                    if (now - entry->modified >= 60) {
++                        entry->modified = now;
++                        needUtime = true;
++                    }
+                 }
+             }
+         }
+-    } else if (errno == ENOENT) {
+-        int i = tml_egl_find_blob(path + SDL_strlen(tml_egl_blob_dir) + 1);
+-        if (i >= 0) {
+-            tml_egl_forget_blob(i);
+-        }
++        SDL_UnlockMutex(tml_egl_blob_mutex);
++    }
++    if (needUtime) {
++        utime(path, NULL);
+     }
+-    SDL_UnlockMutex(tml_egl_blob_mutex);
+     return result;
+ }
+ 
+@@ -839,6 +914,10 @@ static void tml_egl_attach_blob_cache(SDL_VideoDevice *_this)
+     if (!dir || !dir[0] || !_this || !_this->egl_data || !_this->egl_data->eglGetProcAddress) {
+         return;
+     }
++    EGLDisplay dpy = _this->egl_data->egl_display;
++    if (dpy == EGL_NO_DISPLAY) {
++        return;
++    }
+     PFNEGLSETBLOBCACHEFUNCSANDROIDPROC setBlobFuncs =
+         (PFNEGLSETBLOBCACHEFUNCSANDROIDPROC)_this->egl_data->eglGetProcAddress("eglSetBlobCacheFuncsANDROID");
+     if (!setBlobFuncs) {
+@@ -853,13 +932,41 @@ static void tml_egl_attach_blob_cache(SDL_VideoDevice *_this)
+             return;
+         }
+     }
++
++    Uint64 driverHash = 14695981039346656037ULL;
++    if (_this->egl_data->eglQueryString) {
++        const char *vendor = _this->egl_data->eglQueryString(dpy, EGL_VENDOR);
++        const char *version = _this->egl_data->eglQueryString(dpy, EGL_VERSION);
++        if (vendor) {
++            driverHash = tml_egl_fnv64(driverHash, vendor, SDL_strlen(vendor) + 1);
++        }
++        if (version) {
++            driverHash = tml_egl_fnv64(driverHash, version, SDL_strlen(version) + 1);
++        }
++    }
++    const char *fingerprint = SDL_getenv("TML_SHADER_CACHE_FINGERPRINT");
++    if (fingerprint && fingerprint[0]) {
++        driverHash = tml_egl_fnv64(driverHash, fingerprint, SDL_strlen(fingerprint) + 1);
++    }
++
+     mkdir(dir, 0700);
+     DIR *dp = opendir(dir);
+     if (!dp) {
+         return;
+     }
++    SDL_SharedObject *dllHandle = _this->egl_data->egl_dll_handle;
++    bool needRegister = false;
+     SDL_LockMutex(tml_egl_blob_mutex);
++    if (dpy == tml_egl_blob_display &&
++        dllHandle == tml_egl_blob_dll_handle &&
++        SDL_strcmp(dir, tml_egl_blob_dir) == 0 &&
++        driverHash == tml_egl_blob_driver_hash) {
++        SDL_UnlockMutex(tml_egl_blob_mutex);
++        closedir(dp);
++        return;
++    }
+     SDL_strlcpy(tml_egl_blob_dir, dir, sizeof(tml_egl_blob_dir));
++    tml_egl_blob_driver_hash = driverHash;
+     tml_egl_blob_file_count = 0;
+     tml_egl_blob_bytes = tml_egl_blob_order = 0;
+     time_t now = time(NULL);
+@@ -868,8 +975,21 @@ static void tml_egl_attach_blob_cache(SDL_VideoDevice *_this)
+         tml_egl_index_blob(ent->d_name, now);
+     }
+     closedir(dp);
++    if (dpy != tml_egl_blob_display || dllHandle != tml_egl_blob_dll_handle) {
++        tml_egl_blob_display = dpy;
++        tml_egl_blob_dll_handle = dllHandle;
++        needRegister = true;
++    }
+     SDL_UnlockMutex(tml_egl_blob_mutex);
+-    setBlobFuncs(_this->egl_data->egl_display, tml_egl_set_blob, tml_egl_get_blob);
++
++    if (needRegister) {
++        setBlobFuncs(dpy, tml_egl_set_blob, tml_egl_get_blob);
++        // Android HWUI may have already registered system BlobCache on EGL_DEFAULT_DISPLAY,
++        // causing EGL_BAD_PARAMETER per EGL_ANDROID_blob_cache; drain it from the error stack.
++        if (_this->egl_data->eglGetError) {
++            (void)_this->egl_data->eglGetError();
++        }
++    }
+ }
+ #endif
+ 
+diff --git a/src/video/android/SDL_androidrenderer.c b/src/video/android/SDL_androidrenderer.c
+index de974b7..64d33e2 100644
+--- a/src/video/android/SDL_androidrenderer.c
++++ b/src/video/android/SDL_androidrenderer.c
+@@ -193,13 +193,16 @@ bool Android_LoadRenderer(const char *renderer_name)
+         loaded_egl_path[0] = '\0';
+         renderer_handle = Android_DlopenRendererLibrary(backend->egl_library, loaded_egl_path, sizeof(loaded_egl_path));
+         if (!renderer_handle) {
++            if (gles_handle) {
++                dlclose(gles_handle);
++                gles_handle = NULL;
++            }
+             current_renderer = &renderer_backends[0];
+             return false;
+         }
+     }
+ 
+     const char *egl_target = loaded_egl_path[0] ? loaded_egl_path : backend->egl_library;
+-    SDL_setenv_unsafe("LD_PRELOAD", egl_target, 1);
+     SDL_setenv_unsafe("SDL_VIDEO_GL_DRIVER", egl_target, 1);
+     SDL_setenv_unsafe("FNA3D_OPENGL_DRIVER", backend->name, 1);
+ 

@@ -1,0 +1,496 @@
+diff --git a/MojoShader/mojoshader_opengl.c b/MojoShader/mojoshader_opengl.c
+index 405767c..7bac6a5 100644
+--- a/MojoShader/mojoshader_opengl.c
++++ b/MojoShader/mojoshader_opengl.c
+@@ -63,9 +63,11 @@ enum {
+ #include <dirent.h>
+ #include <errno.h>
+ #include <fcntl.h>
++#include <limits.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <sys/stat.h>
++#include <time.h>
+ #include <unistd.h>
+ #endif
+ 
+@@ -75,6 +77,9 @@ enum {
+ #ifndef GL_NUM_PROGRAM_BINARY_FORMATS
+ #define GL_NUM_PROGRAM_BINARY_FORMATS 0x87FE
+ #endif
++#ifndef GL_PROGRAM_BINARY_FORMATS
++#define GL_PROGRAM_BINARY_FORMATS 0x87FF
++#endif
+ #ifndef GL_PROGRAM_BINARY_RETRIEVABLE_HINT
+ #define GL_PROGRAM_BINARY_RETRIEVABLE_HINT 0x8257
+ #endif
+@@ -265,6 +270,7 @@ struct MOJOSHADER_glContext
+     int have_GL_ARB_instanced_arrays;
+     int have_GL_ARB_ES2_compatibility;
+     int have_GL_ARB_gl_spirv;
++    int have_GL_ARB_get_program_binary;
+ 
+     // Entry points...
+     PFNGLGETSTRINGPROC glGetString;
+@@ -334,6 +340,8 @@ struct MOJOSHADER_glContext
+     int program_cache_checked;
+     int program_cache_enabled;
+     uint64 program_cache_driver_hash;
++    GLint program_cache_formats[32];
++    GLint program_cache_format_count;
+     size_t program_cache_bytes_since_prune;
+     int program_cache_saves_since_prune;
+     char program_cache_dir[512];
+@@ -960,11 +968,18 @@ static void tml_prune_gl_program_cache(const char *dirPath)
+     free(entries);
+ }
+ 
++static volatile int tml_glbin_inflight_count = 0, tml_glbin_tmp_seq = 0;
++static volatile int tml_glbin_async_saves = 0, tml_glbin_pruning = 0;
++static volatile size_t tml_glbin_async_bytes = 0;
++
+ static void tml_init_gl_program_cache(void)
+ {
+     const char *envToggle;
+     const char *cacheRoot;
++    const char *fingerprint;
+     GLint numFormats = 0;
++    GLint *formats = NULL;
++    GLint i;
+     const char *vendor;
+     const char *renderer;
+     const char *version;
+@@ -975,8 +990,9 @@ static void tml_init_gl_program_cache(void)
+         return;
+     ctx->program_cache_checked = 1;
+     ctx->program_cache_enabled = 0;
++    ctx->program_cache_format_count = 0;
+ 
+-    if ((!ctx->have_opengl_es3 && !ctx->have_opengl_2) ||
++    if ((!ctx->have_opengl_es3 && !ctx->have_GL_ARB_get_program_binary) ||
+         ctx->glGetProgramBinary == NULL ||
+         ctx->glProgramBinary == NULL ||
+         ctx->glProgramParameteri == NULL)
+@@ -991,28 +1007,55 @@ static void tml_init_gl_program_cache(void)
+         return;
+ 
+     ctx->glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &numFormats);
+-    if (numFormats <= 0)
++    if (numFormats <= 0 || numFormats > 256)
+         return;
+ 
++    formats = (GLint *) Malloc((size_t) numFormats * sizeof (GLint));
++    if (formats == NULL)
++        return;
++    memset(formats, 0, (size_t) numFormats * sizeof (GLint));
++    ctx->glGetIntegerv(GL_PROGRAM_BINARY_FORMATS, formats);
++
+     n = snprintf(ctx->program_cache_dir, sizeof (ctx->program_cache_dir), "%s/gl-program-cache", cacheRoot);
+     if (n <= 0 || (size_t) n >= sizeof (ctx->program_cache_dir))
++    {
++        Free(formats);
+         return;
++    }
+     if (mkdir(ctx->program_cache_dir, 0700) != 0 && errno != EEXIST)
++    {
++        Free(formats);
+         return;
++    }
+ 
+     vendor = (const char *) ctx->glGetString(GL_VENDOR);
+     renderer = (const char *) ctx->glGetString(GL_RENDERER);
+     version = (const char *) ctx->glGetString(GL_VERSION);
++    fingerprint = getenv("TML_SHADER_CACHE_FINGERPRINT");
+     driverHash = 14695981039346656037ULL;
+     if (vendor) driverHash = tml_fnv1a_64_update(driverHash, vendor, strlen(vendor) + 1);
+     if (renderer) driverHash = tml_fnv1a_64_update(driverHash, renderer, strlen(renderer) + 1);
+     if (version) driverHash = tml_fnv1a_64_update(driverHash, version, strlen(version) + 1);
++    if (fingerprint && fingerprint[0] != '\0')
++        driverHash = tml_fnv1a_64_update(driverHash, fingerprint, strlen(fingerprint) + 1);
+     driverHash = tml_fnv1a_64_update(driverHash, ctx->profile, strlen(ctx->profile) + 1);
++    driverHash = tml_fnv1a_64_update(driverHash, formats, (size_t) numFormats * sizeof (GLint));
++
++    ctx->program_cache_format_count = numFormats < 32 ? numFormats : 32;
++    for (i = 0; i < ctx->program_cache_format_count; i++)
++    {
++        ctx->program_cache_formats[i] = formats[i];
++    }
++    Free(formats);
+ 
+     ctx->program_cache_driver_hash = driverHash;
+     ctx->program_cache_bytes_since_prune = 0;
+     ctx->program_cache_saves_since_prune = 0;
+-    tml_prune_gl_program_cache(ctx->program_cache_dir);
++    if (__sync_bool_compare_and_swap(&tml_glbin_pruning, 0, 1))
++    {
++        tml_prune_gl_program_cache(ctx->program_cache_dir);
++        __sync_lock_release(&tml_glbin_pruning);
++    }
+     ctx->program_cache_enabled = 1;
+ }
+ 
+@@ -1072,6 +1115,27 @@ static int tml_try_load_program_binary(GLuint program, const char *path)
+         return 0;
+     }
+ 
++    /* Validate binaryFormat against active GL_PROGRAM_BINARY_FORMATS before calling
++     * glProgramBinary so GL_KHR_no_error contexts never hit GL_INVALID_ENUM UB. */
++    {
++        int formatSupported = 0;
++        GLint fi;
++        for (fi = 0; fi < ctx->program_cache_format_count; fi++)
++        {
++            if ((uint32) ctx->program_cache_formats[fi] == header.binaryFormat)
++            {
++                formatSupported = 1;
++                break;
++            }
++        }
++        if (!formatSupported)
++        {
++            fclose(fp);
++            remove(path);
++            return 0;
++        }
++    }
++
+     data = Malloc(header.binaryLength);
+     if (data == NULL)
+     {
+@@ -1116,10 +1180,6 @@ typedef struct TmlGlBinWriteJob {
+     size_t len;
+ } TmlGlBinWriteJob;
+ 
+-static volatile int tml_glbin_inflight_count = 0, tml_glbin_tmp_seq = 0;
+-static volatile int tml_glbin_async_saves = 0, tml_glbin_pruning = 0;
+-static volatile size_t tml_glbin_async_bytes = 0;
+-
+ static void *tml_glbin_write_worker(void *arg)
+ {
+     TmlGlBinWriteJob *job = (TmlGlBinWriteJob *) arg;
+@@ -1189,7 +1249,7 @@ static void tml_save_program_binary(GLuint program, const char *path)
+         return;
+     }
+ 
+-    n = snprintf(tmpPath, sizeof (tmpPath), "%s.tmp", path);
++    n = snprintf(tmpPath, sizeof (tmpPath), "%s.%u.tmp", path, (unsigned int) __sync_add_and_fetch(&tml_glbin_tmp_seq, 1));
+     if (n <= 0 || (size_t) n >= sizeof (tmpPath))
+     {
+         Free(data);
+@@ -1202,8 +1262,8 @@ static void tml_save_program_binary(GLuint program, const char *path)
+     header.payloadHash = tml_fnv1a_32(data, (size_t) actualLen);
+     header.driverHash = ctx->program_cache_driver_hash;
+ 
+-    /* Offload .glbin disk write to a detached worker so the GL thread never stalls on flash I/O. */
+-    if (__sync_add_and_fetch(&tml_glbin_inflight_count, 1) <= 16)
++    /* Offload .glbin disk write to a bounded detached worker (compact stack for ARM32). */
++    if (__sync_add_and_fetch(&tml_glbin_inflight_count, 1) <= 4)
+     {
+         size_t pathLen = strlen(path);
+         size_t tmpLen = strlen(tmpPath);
+@@ -1213,10 +1273,17 @@ static void tml_save_program_binary(GLuint program, const char *path)
+             void *copy = job ? malloc((size_t) actualLen) : NULL;
+             if (job && copy)
+             {
++                size_t stackSize = 256u * 1024u;
++#ifdef PTHREAD_STACK_MIN
++                if (stackSize < (size_t) PTHREAD_STACK_MIN)
++                {
++                    stackSize = (size_t) PTHREAD_STACK_MIN;
++                }
++#endif
+                 job->header = header;
+                 memcpy(job->dirPath, ctx->program_cache_dir, sizeof (job->dirPath));
+                 memcpy(job->path, path, pathLen + 1);
+-                snprintf(job->tmpPath, sizeof(job->tmpPath), "%s.%u.tmp", path, (unsigned int) __sync_add_and_fetch(&tml_glbin_tmp_seq, 1));
++                memcpy(job->tmpPath, tmpPath, tmpLen + 1);
+                 memcpy(copy, data, (size_t) actualLen);
+                 job->data = copy;
+                 job->len = (size_t) actualLen;
+@@ -1225,6 +1292,7 @@ static void tml_save_program_binary(GLuint program, const char *path)
+                 pthread_attr_t attr;
+                 pthread_attr_init(&attr);
+                 pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++                pthread_attr_setstacksize(&attr, stackSize);
+                 if (pthread_create(&th, &attr, tml_glbin_write_worker, job) == 0)
+                 {
+                     pthread_attr_destroy(&attr);
+@@ -1257,12 +1325,14 @@ static void tml_save_program_binary(GLuint program, const char *path)
+             {
+                 ctx->program_cache_bytes_since_prune += sizeof (header) + (size_t) actualLen;
+                 ctx->program_cache_saves_since_prune++;
+-                if (ctx->program_cache_bytes_since_prune >= TML_GLBIN_PRUNE_TRIGGER_BYTES ||
+-                    ctx->program_cache_saves_since_prune >= TML_GLBIN_PRUNE_TRIGGER_SAVES)
++                if ((ctx->program_cache_bytes_since_prune >= TML_GLBIN_PRUNE_TRIGGER_BYTES ||
++                     ctx->program_cache_saves_since_prune >= TML_GLBIN_PRUNE_TRIGGER_SAVES) &&
++                    __sync_bool_compare_and_swap(&tml_glbin_pruning, 0, 1))
+                 {
+                     ctx->program_cache_bytes_since_prune = 0;
+                     ctx->program_cache_saves_since_prune = 0;
+                     tml_prune_gl_program_cache(ctx->program_cache_dir);
++                    __sync_lock_release(&tml_glbin_pruning);
+                 }
+             }
+         }
+@@ -1930,8 +2000,15 @@ static void load_extensions(MOJOSHADER_glGetProcAddress lookup, void *d)
+     ctx->have_GL_ARB_instanced_arrays = 1;
+     ctx->have_GL_ARB_ES2_compatibility = 1;
+     ctx->have_GL_ARB_gl_spirv = 1;
++    ctx->have_GL_ARB_get_program_binary = 1;
+ 
+     lookup_entry_points(lookup, d);
++    if (ctx->glGetProgramBinary == NULL ||
++        ctx->glProgramBinary == NULL ||
++        ctx->glProgramParameteri == NULL)
++    {
++        ctx->have_GL_ARB_get_program_binary = 0;
++    }
+ 
+     if (!ctx->have_core_opengl)
+         set_error("missing basic OpenGL entry points");
+@@ -2035,6 +2112,7 @@ static void load_extensions(MOJOSHADER_glGetProcAddress lookup, void *d)
+     VERIFY_EXT(GL_ARB_instanced_arrays, 3, 3);
+     VERIFY_EXT(GL_ARB_ES2_compatibility, 4, 1);
+     VERIFY_EXT(GL_ARB_gl_spirv, -1, -1);
++    VERIFY_EXT(GL_ARB_get_program_binary, 4, 1);
+ 
+     #undef VERIFY_EXT
+ 
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+index 0cfaaeb..eee1697 100644
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -1927,6 +1927,10 @@ static uint8_t TmlOpenGL_PresentCas(
+ 	renderer->tmlGlUseProgram((GLuint) prevProgram);
+ 	if (renderer->textures[0] != NULL)
+ 	{
++		if (renderer->textures[0]->target != GL_TEXTURE_2D)
++		{
++			renderer->glBindTexture(GL_TEXTURE_2D, 0);
++		}
+ 		renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
+ 	}
+ 	else
+@@ -2062,16 +2066,19 @@ static void OPENGL_SwapBuffers(
+ 				GL_LINEAR
+ 			);
+ 			/* Invalidate the MSAA faux-backbuffer (single color + depth/stencil only) */
+-			if (renderer->supports_ARB_invalidate_subdata)
++			if (renderer->supports_ARB_invalidate_subdata &&
++				(renderer->discardTargetOnBind || renderer->discardTransientDepth))
+ 			{
+ 				const GLenum fauxDiscard[3] = {
+ 					GL_COLOR_ATTACHMENT0,
+ 					GL_DEPTH_ATTACHMENT,
+ 					GL_STENCIL_ATTACHMENT
+ 				};
++				const GLsizei discardCount =
++					renderer->backbuffer->depthFormat != FNA3D_DEPTHFORMAT_NONE ? 3 : 1;
+ 				renderer->glInvalidateFramebuffer(
+ 					GL_READ_FRAMEBUFFER,
+-					3,
++					discardCount,
+ 					fauxDiscard
+ 				);
+ 			}
+@@ -2093,16 +2100,19 @@ static void OPENGL_SwapBuffers(
+ 			);
+ 		}
+ 		/* Invalidate the faux-backbuffer (single color + depth/stencil only) */
+-		if (renderer->supports_ARB_invalidate_subdata)
++		if (renderer->supports_ARB_invalidate_subdata &&
++			(renderer->discardTargetOnBind || renderer->discardTransientDepth))
+ 		{
+ 			const GLenum fauxDiscard[3] = {
+ 				GL_COLOR_ATTACHMENT0,
+ 				GL_DEPTH_ATTACHMENT,
+ 				GL_STENCIL_ATTACHMENT
+ 			};
++			const GLsizei discardCount =
++				renderer->backbuffer->depthFormat != FNA3D_DEPTHFORMAT_NONE ? 3 : 1;
+ 			renderer->glInvalidateFramebuffer(
+ 				GL_READ_FRAMEBUFFER,
+-				3,
++				discardCount,
+ 				fauxDiscard
+ 			);
+ 		}
+@@ -2981,10 +2991,13 @@ static void OPENGL_ApplyRasterizerState(
+ 	if (rasterizerState->fillMode != renderer->fillMode)
+ 	{
+ 		renderer->fillMode = rasterizerState->fillMode;
+-		renderer->glPolygonMode(
+-			GL_FRONT_AND_BACK,
+-			XNAToGL_GLFillMode[renderer->fillMode]
+-		);
++		if (renderer->glPolygonMode != NULL)
++		{
++			renderer->glPolygonMode(
++				GL_FRONT_AND_BACK,
++				XNAToGL_GLFillMode[renderer->fillMode]
++			);
++		}
+ 	}
+ 
+ 	realDepthBias = rasterizerState->depthBias * XNAToGL_DepthBiasScale[
+@@ -3034,7 +3047,10 @@ static void OPENGL_ApplyRasterizerState(
+ 	if (rasterizerState->multiSampleAntiAlias != renderer->multiSampleEnable)
+ 	{
+ 		renderer->multiSampleEnable = rasterizerState->multiSampleAntiAlias;
+-		ToggleGLState(renderer, GL_MULTISAMPLE, renderer->multiSampleEnable);
++		if (!renderer->useES3)
++		{
++			ToggleGLState(renderer, GL_MULTISAMPLE, renderer->multiSampleEnable);
++		}
+ 	}
+ }
+ 
+@@ -3964,13 +3980,15 @@ static void OPENGL_ResolveTarget(
+ 			GL_COLOR_BUFFER_BIT,
+ 			GL_LINEAR
+ 		);
+-		/* Invalidate the MSAA buffer */
+-		if (renderer->supports_ARB_invalidate_subdata)
++		/* Invalidate the MSAA buffer (resolveFramebufferRead only attaches COLOR_ATTACHMENT0) */
++		if (renderer->supports_ARB_invalidate_subdata &&
++			(renderer->discardTargetOnBind || renderer->discardTransientDepth))
+ 		{
++			const GLenum resolveDiscard[1] = { GL_COLOR_ATTACHMENT0 };
+ 			renderer->glInvalidateFramebuffer(
+ 				GL_READ_FRAMEBUFFER,
+-				renderer->numAttachments + 2,
+-				renderer->drawBuffersArray
++				1,
++				resolveDiscard
+ 			);
+ 		}
+ 		if (renderer->scissorTestEnable)
+@@ -4075,6 +4093,10 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+ 				);
+ 				if (renderer->textures[0] != NULL)
+ 				{
++					if (renderer->textures[0]->target != GL_TEXTURE_2D)
++					{
++						renderer->glBindTexture(GL_TEXTURE_2D, 0);
++					}
+ 					renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
+ 				}
+ 				else
+@@ -4272,6 +4294,10 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+ 				);
+ 				if (renderer->textures[0] != NULL)
+ 				{
++					if (renderer->textures[0]->target != GL_TEXTURE_2D)
++					{
++						renderer->glBindTexture(GL_TEXTURE_2D, 0);
++					}
+ 					renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
+ 				}
+ 				else
+@@ -5082,6 +5108,8 @@ static void OPENGL_INTERNAL_DestroyTexture(
+ 		{
+ 			renderer->boundColorFramebuffer = 0;
+ 			renderer->renderTargetBound = 0;
++			renderer->boundTargetPreservesContents = 0;
++			ApplySRGBFlag(renderer, renderer->backbuffer->isSrgb);
+ 		}
+ 		if (renderer->currentReadFramebuffer == fbo)
+ 		{
+@@ -5154,14 +5182,14 @@ static uint8_t TryUploadAstc(
+ 		return 0;
+ 	}
+ 
+-	if (!renderer->astcNoErrorContext && !renderer->loggedAstcUpload)
++	if (!renderer->astcNoErrorContext)
+ 	{
+ 		for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
+ 	}
+ 	renderer->glCompressedTexImage2D(GL_TEXTURE_2D, 0, TML_GL_COMPRESSED_RGBA_ASTC_6x6,
+ 		width, height, 0, (GLsizei) blockSize, blocks);
+ 	TmlAstc_FreeBlocks(blocks);
+-	if (!renderer->astcNoErrorContext && !renderer->loggedAstcUpload && renderer->astcGetError() != 0)
++	if (!renderer->astcNoErrorContext && renderer->astcGetError() != 0)
+ 	{
+ 		TmlAstc_FreeOriginal(original);
+ 		return 0;
+@@ -7675,15 +7703,28 @@ static inline void LoadEntryPoints(
+ 	}
+ 
+ 	/* Check this before KHR_debug inits, to prevent complaints about
+-	 * unsupported render formats from showing up
++	 * unsupported render formats from showing up. Under GL_KHR_no_error on ES3,
++	 * querying compressed or non-ES3-renderable formats is undefined behavior.
+ 	 */
+ 	if (renderer->supports_ARB_internalformat_query)
+ 	{
+ 		for (i = 0; i < 21; i += 1)
+ 		{
++			const GLenum internalFmt = (GLenum) XNAToGL_TextureInternalFormat[i];
++			if (renderer->useES3 &&
++				internalFmt != GL_RGBA8 &&
++				internalFmt != GL_RGB8 &&
++				internalFmt != GL_RGB5_A1 &&
++				internalFmt != GL_RGBA4 &&
++				internalFmt != GL_RG8 &&
++				internalFmt != GL_RGB10_A2_EXT)
++			{
++				renderer->maxMultiSampleCountFormat[i] = 0;
++				continue;
++			}
+ 			renderer->glGetInternalformativ(
+ 				GL_RENDERBUFFER,
+-				XNAToGL_TextureInternalFormat[i],
++				internalFmt,
+ 				GL_SAMPLES,
+ 				1,
+ 				&renderer->maxMultiSampleCountFormat[i]
+@@ -8132,6 +8173,20 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 			renderer->useES3,
+ 			&renderer->gpuInfo
+ 		);
++		/* On Android, eglGetProcAddress may return non-NULL stubs for ES 3.2 functions
++		 * even on ES 3.0/3.1 contexts (e.g. Compatible Mode). Verify version/extension. */
++		if (renderer->useES3 && renderer->supports_ARB_draw_elements_base_vertex)
++		{
++			uint8_t hasBaseVertex =
++				(renderer->gpuInfo.esMajor > 3 ||
++				 (renderer->gpuInfo.esMajor == 3 && renderer->gpuInfo.esMinor >= 2)) ||
++				SDL_GL_ExtensionSupported("GL_OES_draw_elements_base_vertex") ||
++				SDL_GL_ExtensionSupported("GL_EXT_draw_elements_base_vertex");
++			if (!hasBaseVertex)
++			{
++				renderer->supports_ARB_draw_elements_base_vertex = 0;
++			}
++		}
+ 		FNA3D_OpenGLProfile_Resolve(
+ 			&renderer->gpuInfo,
+ 			renderer->supports_ARB_map_buffer_range,
+@@ -8389,6 +8444,10 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 		{
+ 			renderer->maxSamplerAnisotropy = SDL_min(renderer->maxSamplerAnisotropy, renderer->qualityMaxAnisotropy);
+ 		}
++		if (renderer->maxSamplerAnisotropy < 1)
++		{
++			renderer->maxSamplerAnisotropy = 1;
++		}
+ 	}
+ 
+ 	renderer->astcEncoder = NULL;
+@@ -8399,9 +8458,15 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 		GLint maxTex = 0;
+ 		renderer->astcMaxTextureSize = 2048;
+ 		renderer->astcNoErrorContext = 0;
+-		if (SDL_GL_GetAttribute(SDL_GL_CONTEXT_NO_ERROR, &noErrAttr) && noErrAttr)
++		if (SDL_GL_GetAttribute(SDL_GL_CONTEXT_NO_ERROR, &noErrAttr) && noErrAttr &&
++			SDL_GL_ExtensionSupported("GL_KHR_no_error"))
+ 		{
+-			renderer->astcNoErrorContext = 1;
++			GLint ctxFlags = 0;
++			renderer->glGetIntegerv(0x821E /* GL_CONTEXT_FLAGS */, &ctxFlags);
++			if ((ctxFlags & 0x00000008 /* GL_CONTEXT_FLAG_NO_ERROR_BIT_KHR */) != 0)
++			{
++				renderer->astcNoErrorContext = 1;
++			}
+ 		}
+ 		renderer->glGetIntegerv(0x0D33 /* GL_MAX_TEXTURE_SIZE */, &maxTex);
+ 		if (maxTex > 0)
