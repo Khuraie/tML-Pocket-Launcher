@@ -371,12 +371,14 @@ void FNA3D_OpenGLProfile_Resolve(
 	if (killTexStore == 0)
 	{
 		outProfile->allowTextureStorage = 0;
+		outProfile->source = FNA3D_PROFILE_SOURCE_COMPAT_KILLSWITCH;
 	}
 
 	killSamplers = parse_env_tribool(get_env(envFn, envUserdata, "TML_GLES_SAMPLER_OBJECTS"));
 	if (killSamplers == 0)
 	{
 		outProfile->allowSamplerObjects = 0;
+		outProfile->source = FNA3D_PROFILE_SOURCE_COMPAT_KILLSWITCH;
 	}
 
 	/* TML_GLES_DISCARD_TARGETS defaults OFF unless enabled by launcher (preserves existing contract). */
@@ -390,6 +392,7 @@ void FNA3D_OpenGLProfile_Resolve(
 	if (killDiscardDepth == 0)
 	{
 		outProfile->allowDiscardDepth = 0;
+		outProfile->source = FNA3D_PROFILE_SOURCE_COMPAT_KILLSWITCH;
 	}
 
 	/* Clamp against actual GL extension support. */

@@ -215,6 +215,7 @@ void FNA3D_VulkanProfile_Resolve(
 	FNA3D_VulkanProfile *outProfile
 ) {
 	VKPresetKind preset;
+	int hasProfileOverride = 0;
 	int ov;
 	int killUma, killSingleSubmit, killBatchInit, killPrerotate;
 
@@ -229,6 +230,7 @@ void FNA3D_VulkanProfile_Resolve(
 
 	if (parse_vk_profile_override(get_env_vk(envFn, envUserdata, "FNA3D_GPU_PROFILE"), &preset))
 	{
+		hasProfileOverride = 1;
 		outProfile->source = FNA3D_PROFILE_SOURCE_PROFILE_OVERRIDE;
 	}
 
@@ -246,8 +248,13 @@ void FNA3D_VulkanProfile_Resolve(
 	if (ov != -1)
 	{
 		/* Guard Adreno 8xx proprietary even if someone toggles color dont-care generically,
-		 * unless they also forced a non-Adreno8 profile override. */
-		if (ov == 1 && preset == VK_PRESET_QUALCOMM_ADRENO8_PROP)
+		 * unless they explicitly forced a non-Adreno8 FNA3D_GPU_PROFILE override. */
+		int isAdreno8Prop = (preset == VK_PRESET_QUALCOMM_ADRENO8_PROP) ||
+			(!hasProfileOverride &&
+			 info != NULL &&
+			 info->driverClass == FNA3D_VK_DRIVER_QUALCOMM_PROPRIETARY &&
+			 info->arch == FNA3D_GPU_ARCH_ADRENO_8XX);
+		if (ov == 1 && isAdreno8Prop)
 		{
 			outProfile->allowColorDontCareLoadOp = 0;
 		}

@@ -996,12 +996,20 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
         return !onMainThread && (style != 0) != fullscreenLayout.getAsBoolean();
     }
 
+    @SuppressWarnings("deprecation")
     private boolean hasFullscreenLayout() {
+        View target = mLayout != null ? mLayout : mSurface;
+        if (target == null) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 30 /* Android 11 (R) */) {
+            android.graphics.Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
+            return bounds.width() == target.getWidth() && bounds.height() == target.getHeight();
+        }
         Display display = ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay();
         DisplayMetrics realMetrics = new DisplayMetrics();
         display.getRealMetrics(realMetrics);
-        View target = mLayout != null ? mLayout : mSurface;
-        return target != null && realMetrics.widthPixels == target.getWidth() && realMetrics.heightPixels == target.getHeight();
+        return realMetrics.widthPixels == target.getWidth() && realMetrics.heightPixels == target.getHeight();
     }
 
     protected boolean sendCommand(int command, Object data) {
@@ -1010,7 +1018,9 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
         msg.obj = data;
         boolean result = commandHandler.sendMessage(msg);
 
+        boolean inMultiWindow = Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode();
         if (result && command == COMMAND_CHANGE_WINDOW_STYLE && data instanceof Integer && mSurface != null &&
+                !inMultiWindow &&
                 shouldWaitForResize(Looper.myLooper() == Looper.getMainLooper(), (Integer) data, this::hasFullscreenLayout)) {
             // SDLMain needs the new surface size before returning to native code. Some devices
             // never send a resize, so keep SDL's bounded wait for that thread.

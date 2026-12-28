@@ -234,6 +234,9 @@ object GameRuntime {
         vulkanModeEnvironment(vulkanMode).forEach { (name, value) -> setEnvironment(name, value) }
         setEnvironment("TML_VULKAN_MAILBOX", if (useVulkanMailbox) "1" else "0")
         setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", if (forceVulkanMailboxVsync) "1" else "0")
+        if (forceVulkanMailboxVsync) {
+            setEnvironment("TML_PERF_SWAPPY_VK", "0")
+        }
         if (useVulkanMailbox || forceVulkanMailboxVsync) {
             Log.i(TAG, "Vulkan MAILBOX enabled (frameRateCap=$frameRateCap, swappy=$swappyEnabled, vsyncMailbox=$forceVulkanMailboxVsync, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
         } else if (vulkanCompatible) {
@@ -801,6 +804,11 @@ object GameRuntime {
         val angleActive: Boolean,
     )
 
+    private fun logRenderEvidence(message: String) {
+        Log.i(TAG, message)
+        runCatching { NativeCoreClr.nativeAppendGameLog("runtime", message) }
+    }
+
     private fun applyRendererSelection(
         context: Context,
         preferences: org.json.JSONObject,
@@ -843,7 +851,7 @@ object GameRuntime {
                     Log.i(TAG, "Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo, SDL presentation)")
                 } else Log.w(TAG, "Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
             }
-            Log.i(TAG, "Effective Vulkan driver: $effectiveDriver")
+            logRenderEvidence("Effective Vulkan driver: $effectiveDriver")
             setEnvironment("FNA3D_FORCE_DRIVER", "Vulkan")
             setEnvironment("SDL_GPU_DRIVER", "vulkan")
             setEnvironment("TML_VULKAN_GLES_FALLBACK", "1")
@@ -880,7 +888,7 @@ object GameRuntime {
                     } else Log.w(TAG, "ANGLE Vulkan driver '$selectedDriver' unavailable; using system Vulkan")
                 }
                 setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
-                Log.i(TAG, "Effective Vulkan driver: $effectiveDriver")
+                logRenderEvidence("Effective Vulkan driver: $effectiveDriver")
                 val blobCacheDir = File(File(context.cacheDir, "angle-blob-cache"), effectiveDriver)
                 if (blobCacheDir.isDirectory || blobCacheDir.mkdirs()) {
                     setEnvironment("TML_EGL_BLOB_CACHE_DIR", blobCacheDir.absolutePath)
@@ -898,7 +906,7 @@ object GameRuntime {
                 val dxvkConfig = RendererLaunchEnvironment.dxvkConfig(useTurnip = effectiveDriver != "system")
                 setEnvironment("DXVK_CONFIG", dxvkConfig)
                 setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
-                Log.i(TAG, "Effective Vulkan driver: $effectiveDriver (DXVK_CONFIG=$dxvkConfig)")
+                logRenderEvidence("Effective Vulkan driver: $effectiveDriver (DXVK_CONFIG=$dxvkConfig)")
                 check(!shouldBlockSystemDxvk(effectiveDriver, supportsSystemVulkan13(context))) {
                     "DXVK requires Vulkan 1.3+ (system driver is older); use OpenGL/ANGLE or Turnip on Adreno"
                 }

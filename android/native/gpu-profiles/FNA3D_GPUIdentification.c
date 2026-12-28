@@ -167,19 +167,96 @@ static void parse_gles_version(const char *versionStr, uint8_t *outIsES, uint8_t
 	}
 }
 
+static int parse_first_uint_bounded(const char *s, uint32_t *outVal)
+{
+	uint32_t val = 0;
+	int found = 0;
+	if (s == NULL)
+	{
+		return 0;
+	}
+	while (*s != '\0' && *s != ',' && *s != ';' && !isdigit((unsigned char) *s))
+	{
+		s += 1;
+	}
+	while (*s != '\0' && isdigit((unsigned char) *s))
+	{
+		found = 1;
+		if (val < 1000000u)
+		{
+			val = val * 10u + (uint32_t) (*s - '0');
+		}
+		s += 1;
+	}
+	if (found && outVal != NULL)
+	{
+		*outVal = val;
+	}
+	return found;
+}
+
+static int parse_freedreno_a_model(const char *s, uint32_t *outVal)
+{
+	const char *p;
+	if (s == NULL)
+	{
+		return 0;
+	}
+	for (p = s; *p != '\0' && *p != ',' && *p != ';'; p += 1)
+	{
+		if (ascii_tolower((unsigned char) *p) == 'a' &&
+			(p == s || !isalnum((unsigned char) p[-1])) &&
+			isdigit((unsigned char) p[1]) &&
+			isdigit((unsigned char) p[2]) &&
+			isdigit((unsigned char) p[3]) &&
+			!isdigit((unsigned char) p[4]))
+		{
+			uint32_t val = (uint32_t) (p[1] - '0') * 100u +
+				(uint32_t) (p[2] - '0') * 10u +
+				(uint32_t) (p[3] - '0');
+			if (val >= 600u && val < 900u)
+			{
+				if (outVal != NULL)
+				{
+					*outVal = val;
+				}
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 static FNA3D_GPUArchFamily classify_adreno(const char *text, uint16_t *outModel)
 {
 	const char *p = find_ci(text, "adreno");
 	uint32_t model = 0;
+	int parsed = 0;
 	if (outModel != NULL)
 	{
 		*outModel = 0;
 	}
-	if (p == NULL)
+	if (p != NULL)
 	{
-		return FNA3D_GPU_ARCH_ADRENO_OTHER;
+		parsed = parse_first_uint_bounded(p + 6, &model);
 	}
-	if (parse_first_uint(p + 6, &model))
+	else
+	{
+		p = find_ci(text, "freedreno");
+		if (p != NULL)
+		{
+			parsed = parse_freedreno_a_model(p + 9, &model);
+		}
+		if (!parsed)
+		{
+			p = find_ci(text, "turnip");
+			if (p != NULL)
+			{
+				parsed = parse_freedreno_a_model(p + 6, &model);
+			}
+		}
+	}
+	if (parsed)
 	{
 		if (outModel != NULL && model <= 65535u)
 		{
@@ -209,17 +286,22 @@ static FNA3D_GPUArchFamily classify_arm_mali(const char *text)
 	immortalis = find_ci(text, "immortalis");
 	if (immortalis != NULL)
 	{
-		const char *g = find_ci(immortalis + 10, "g");
-		if (g != NULL && isdigit((unsigned char) g[1]) && parse_first_uint(g + 1, &model))
+		const char *scan = immortalis + 10;
+		const char *g;
+		while ((g = find_ci(scan, "g")) != NULL)
 		{
-			if (model == 715u)
+			if (isdigit((unsigned char) g[1]) && parse_first_uint(g + 1, &model))
 			{
-				return FNA3D_GPU_ARCH_MALI_VALHALL;
+				if (model == 715u)
+				{
+					return FNA3D_GPU_ARCH_MALI_VALHALL;
+				}
+				if (model == 1u || model >= 720u)
+				{
+					return FNA3D_GPU_ARCH_MALI_5TH_GEN;
+				}
 			}
-			if (model >= 720u)
-			{
-				return FNA3D_GPU_ARCH_MALI_5TH_GEN;
-			}
+			scan = g + 1;
 		}
 	}
 
@@ -240,7 +322,8 @@ static FNA3D_GPUArchFamily classify_arm_mali(const char *text)
 	}
 	if (p != NULL && parse_first_uint(p + 6, &model))
 	{
-		if (model == 620u || model == 720u || model == 725u || model >= 920u)
+		/* ARM 5th-Gen includes Mali-G620/625/720/725/92x and Mali-G1-Ultra/Premium/Pro. */
+		if (model == 1u || model == 620u || model == 625u || model == 720u || model == 725u || model >= 920u)
 		{
 			return FNA3D_GPU_ARCH_MALI_5TH_GEN;
 		}
@@ -326,6 +409,9 @@ static void identify_gpu_from_strings(
 	*outArch = FNA3D_GPU_ARCH_UNKNOWN;
 	*outAdrenoModel = 0;
 
+	/* Match specific GPU families in rendererStr before falling back to vendorStr so
+	 * e.g. Samsung Exynos Mali devices (vendor="Samsung", renderer="Mali-G78") are not
+	 * misclassified as Samsung Xclipse. */
 	if (str_contains_ci(rendererStr, "swiftshader") ||
 		str_contains_ci(rendererStr, "llvmpipe") ||
 		str_contains_ci(rendererStr, "lavapipe") ||
@@ -336,51 +422,95 @@ static void identify_gpu_from_strings(
 		return;
 	}
 	if (str_contains_ci(rendererStr, "adreno") || str_contains_ci(rendererStr, "turnip") ||
-		str_contains_ci(rendererStr, "freedreno") || str_contains_ci(vendorStr, "qualcomm"))
+		str_contains_ci(rendererStr, "freedreno"))
 	{
 		*outVendor = FNA3D_GPU_VENDOR_QUALCOMM;
 		*outArch = classify_adreno(rendererStr, outAdrenoModel);
 		return;
 	}
-	if (str_contains_ci(rendererStr, "xclipse") || str_contains_ci(vendorStr, "samsung"))
+	if (str_contains_ci(rendererStr, "xclipse"))
 	{
 		*outVendor = FNA3D_GPU_VENDOR_SAMSUNG_AMD;
 		*outArch = classify_xclipse(rendererStr);
 		return;
 	}
 	if (str_contains_ci(rendererStr, "mali") || str_contains_ci(rendererStr, "immortalis") ||
-		str_contains_ci(rendererStr, "panvk") || str_contains_ci(vendorStr, "arm"))
+		str_contains_ci(rendererStr, "panvk"))
 	{
 		*outVendor = FNA3D_GPU_VENDOR_ARM;
 		*outArch = classify_arm_mali(rendererStr);
 		return;
 	}
-	if (str_contains_ci(rendererStr, "powervr") || str_contains_ci(rendererStr, "img ") ||
-		str_contains_ci(vendorStr, "imagination"))
+	if (str_contains_ci(rendererStr, "powervr") || str_contains_ci(rendererStr, "img "))
 	{
 		*outVendor = FNA3D_GPU_VENDOR_POWERVR;
 		*outArch = classify_powervr(rendererStr);
 		return;
 	}
-	if (str_contains_ci(rendererStr, "maleoon") || str_contains_ci(vendorStr, "huawei"))
+	if (str_contains_ci(rendererStr, "maleoon"))
 	{
 		*outVendor = FNA3D_GPU_VENDOR_HUAWEI;
 		*outArch = classify_maleoon(rendererStr);
 		return;
 	}
-	if (str_contains_ci(vendorStr, "nvidia") || str_contains_ci(rendererStr, "nvidia") ||
-		str_contains_ci(rendererStr, "tegra"))
+	if (str_contains_ci(rendererStr, "nvidia") || str_contains_ci(rendererStr, "tegra"))
 	{
 		*outVendor = FNA3D_GPU_VENDOR_NVIDIA;
 		return;
 	}
-	if (str_contains_ci(vendorStr, "intel") || str_contains_ci(rendererStr, "intel"))
+	if (str_contains_ci(rendererStr, "intel"))
 	{
 		*outVendor = FNA3D_GPU_VENDOR_INTEL;
 		return;
 	}
-	if (str_contains_ci(vendorStr, "amd") || str_contains_ci(vendorStr, "ati ") ||
-		str_contains_ci(rendererStr, "radeon"))
+	if (str_contains_ci(rendererStr, "radeon"))
+	{
+		*outVendor = FNA3D_GPU_VENDOR_AMD;
+		return;
+	}
+
+	/* Vendor-string fallback when rendererStr did not identify a GPU family. */
+	if (str_contains_ci(vendorStr, "qualcomm"))
+	{
+		*outVendor = FNA3D_GPU_VENDOR_QUALCOMM;
+		*outArch = classify_adreno(rendererStr, outAdrenoModel);
+		return;
+	}
+	if (str_contains_ci(vendorStr, "samsung"))
+	{
+		*outVendor = FNA3D_GPU_VENDOR_SAMSUNG_AMD;
+		*outArch = classify_xclipse(rendererStr);
+		return;
+	}
+	if (str_contains_ci(vendorStr, "arm"))
+	{
+		*outVendor = FNA3D_GPU_VENDOR_ARM;
+		*outArch = classify_arm_mali(rendererStr);
+		return;
+	}
+	if (str_contains_ci(vendorStr, "imagination"))
+	{
+		*outVendor = FNA3D_GPU_VENDOR_POWERVR;
+		*outArch = classify_powervr(rendererStr);
+		return;
+	}
+	if (str_contains_ci(vendorStr, "huawei"))
+	{
+		*outVendor = FNA3D_GPU_VENDOR_HUAWEI;
+		*outArch = classify_maleoon(rendererStr);
+		return;
+	}
+	if (str_contains_ci(vendorStr, "nvidia"))
+	{
+		*outVendor = FNA3D_GPU_VENDOR_NVIDIA;
+		return;
+	}
+	if (str_contains_ci(vendorStr, "intel"))
+	{
+		*outVendor = FNA3D_GPU_VENDOR_INTEL;
+		return;
+	}
+	if (str_contains_ci(vendorStr, "amd") || str_contains_ci(vendorStr, "ati "))
 	{
 		*outVendor = FNA3D_GPU_VENDOR_AMD;
 		return;

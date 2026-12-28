@@ -64,7 +64,7 @@ final class LoadingSurface extends SDLSurface {
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (layer != null && width > 0 && height > 0) {
+        if (layer != null && width > 0 && height > 0 && !shouldSkipSurfaceChange(width, height)) {
             try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
                 transaction.setBufferSize(layer, width, height).apply();
             }

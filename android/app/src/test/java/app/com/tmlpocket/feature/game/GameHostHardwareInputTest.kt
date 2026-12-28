@@ -79,4 +79,15 @@ class GameHostHardwareInputTest {
         assertEquals(120f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 120f, 144f), 120))
         assertEquals(144f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 120f, 144f), 0))
     }
+
+    @Test fun surfaceFrameRateOverrideAvoidsFightingSwappyOnLtpoSixtyFpsCap() {
+        // 60 FPS cap on 120 Hz display with Swappy active (non-HyperOS): defer Surface.setFrameRate to Swappy.
+        assertFalse(GameHostActivity.shouldApplySurfaceFrameRateOverride(60, 120f, swappyEnabled = true, hyperOs = false))
+        // HyperOS still requires explicit FIXED_SOURCE override to defeat Joyose 60 Hz lock.
+        assertTrue(GameHostActivity.shouldApplySurfaceFrameRateOverride(60, 120f, swappyEnabled = true, hyperOs = true))
+        // Matching 120 FPS / 120 Hz, uncapped, or Swappy disabled all apply the explicit override.
+        assertTrue(GameHostActivity.shouldApplySurfaceFrameRateOverride(120, 120f, swappyEnabled = true, hyperOs = false))
+        assertTrue(GameHostActivity.shouldApplySurfaceFrameRateOverride(0, 120f, swappyEnabled = true, hyperOs = false))
+        assertTrue(GameHostActivity.shouldApplySurfaceFrameRateOverride(60, 120f, swappyEnabled = false, hyperOs = false))
+    }
 }

@@ -157,6 +157,50 @@ static void test_opengl_mali_and_immortalis(void)
 		"ARM", "Mali-T880", "OpenGL ES 3.2 v1.r22p0", NULL, 1, &info
 	);
 	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_MIDGARD);
+
+	/* 5th-Gen Mali-G625, Mali-G1-Ultra/Premium/Pro, and Immortalis with intervening 'G' */
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"ARM", "Mali-G625 MC6", "OpenGL ES 3.2", NULL, 1, &info
+	);
+	CHECK(info.vendor == FNA3D_GPU_VENDOR_ARM);
+	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_5TH_GEN);
+
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"ARM", "Mali-G1-Ultra MC12", "OpenGL ES 3.2", NULL, 1, &info
+	);
+	CHECK(info.vendor == FNA3D_GPU_VENDOR_ARM);
+	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_5TH_GEN);
+
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"ARM", "Immortalis GPU G925 MC12", "OpenGL ES 3.2", NULL, 1, &info
+	);
+	CHECK(info.vendor == FNA3D_GPU_VENDOR_ARM);
+	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_5TH_GEN);
+
+	/* Samsung Exynos device with ARM Mali GPU must not be misclassified as Samsung Xclipse */
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"Samsung Electronics Co., Ltd.", "Mali-G78 MP14", "OpenGL ES 3.2 v1.r38p1", NULL, 1, &info
+	);
+	CHECK(info.vendor == FNA3D_GPU_VENDOR_ARM);
+	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_VALHALL);
+	FNA3D_OpenGLProfile_Resolve(&info, 1, 1, 1, 1, NULL, NULL, &prof);
+	CHECK_STR(prof.profileName, "mali");
+
+	/* Freedreno/Turnip a<NNN> naming and bounded Adreno model parsing */
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"Mesa", "freedreno a750", "OpenGL ES 3.2", NULL, 1, &info
+	);
+	CHECK(info.vendor == FNA3D_GPU_VENDOR_QUALCOMM);
+	CHECK(info.arch == FNA3D_GPU_ARCH_ADRENO_7XX);
+	CHECK(info.adrenoModel == 750);
+
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"Google Inc. (Qualcomm)", "ANGLE (Qualcomm, Adreno, OpenGL ES 3.2 Vulkan 1.3)",
+		"OpenGL ES 3.2.0 (ANGLE)", NULL, 1, &info
+	);
+	CHECK(info.vendor == FNA3D_GPU_VENDOR_QUALCOMM);
+	CHECK(info.arch == FNA3D_GPU_ARCH_ADRENO_OTHER);
+	CHECK(info.adrenoModel == 0);
 }
 
 static void test_opengl_powervr_xclipse_maleoon(void)
@@ -325,6 +369,29 @@ static void test_opengl_overrides_and_killswitches(void)
 		CHECK(prof.allowSamplerObjects == 0);
 		CHECK(prof.allowDiscardTargets == 0);
 		CHECK(prof.allowDiscardDepth == 0);
+	}
+
+	/* Individual GLES kill switches also report COMPAT_KILLSWITCH source */
+	{
+		const FakeEnvPair killTex[] = { { "TML_GLES_TEXTURE_STORAGE", "0" } };
+		FakeEnv env = { killTex, 1 };
+		FNA3D_OpenGLProfile_Resolve(&adrenoInfo, 1, 1, 1, 1, fake_env_lookup, &env, &prof);
+		CHECK(prof.allowTextureStorage == 0);
+		CHECK(prof.source == FNA3D_PROFILE_SOURCE_COMPAT_KILLSWITCH);
+	}
+	{
+		const FakeEnvPair killSamp[] = { { "TML_GLES_SAMPLER_OBJECTS", "0" } };
+		FakeEnv env = { killSamp, 1 };
+		FNA3D_OpenGLProfile_Resolve(&adrenoInfo, 1, 1, 1, 1, fake_env_lookup, &env, &prof);
+		CHECK(prof.allowSamplerObjects == 0);
+		CHECK(prof.source == FNA3D_PROFILE_SOURCE_COMPAT_KILLSWITCH);
+	}
+	{
+		const FakeEnvPair killDepth[] = { { "TML_GLES_DISCARD_DEPTH", "0" } };
+		FakeEnv env = { killDepth, 1 };
+		FNA3D_OpenGLProfile_Resolve(&adrenoInfo, 1, 1, 1, 1, fake_env_lookup, &env, &prof);
+		CHECK(prof.allowDiscardDepth == 0);
+		CHECK(prof.source == FNA3D_PROFILE_SOURCE_COMPAT_KILLSWITCH);
 	}
 
 	/* A/B testing RingSubData on Mali with custom ring slots */

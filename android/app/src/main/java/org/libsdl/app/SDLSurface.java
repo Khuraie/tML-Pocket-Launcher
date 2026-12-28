@@ -106,6 +106,81 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         SDLActivity.onNativeSurfaceDestroyed();
     }
 
+    private Display getCurrentDisplay() {
+        Display current = null;
+        if (Build.VERSION.SDK_INT >= 30 /* Android 11 (R) */) {
+            current = getDisplay();
+            if (current == null) {
+                current = getContext().getDisplay();
+            }
+        }
+        if (current != null) {
+            mDisplay = current;
+            return current;
+        }
+        return mDisplay;
+    }
+
+    static boolean shouldBypassOrientationSkip(
+        int sdkInt,
+        boolean inMultiWindow,
+        int smallestScreenWidthDp,
+        int width,
+        int height
+    ) {
+        if (width <= 0 || height <= 0) {
+            return false;
+        }
+        double min = Math.min(width, height);
+        double max = Math.max(width, height);
+        // Allow square / near-square foldable inner screens (e.g. Galaxy Z Fold 1.201, Pixel Fold).
+        if (max / min < 1.25) {
+            return true;
+        }
+        if (sdkInt >= 24 /* Android 7.0 (N) */ && inMultiWindow) {
+            return true;
+        }
+        // Android 16+ ignores orientation locks on large screens (sw >= 600dp).
+        if (sdkInt >= 36 && smallestScreenWidthDp >= 600) {
+            return true;
+        }
+        return false;
+    }
+
+    boolean shouldSkipSurfaceChange(int width, int height) {
+        if (SDLActivity.mSingleton == null) {
+            return false;
+        }
+        boolean skip = false;
+        int requestedOrientation = SDLActivity.mSingleton.getRequestedOrientation();
+
+        if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT) {
+            if (width > height) {
+                skip = true;
+            }
+        } else if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) {
+            if (width < height) {
+                skip = true;
+            }
+        }
+
+        if (skip) {
+            boolean inMultiWindow = Build.VERSION.SDK_INT >= 24 && SDLActivity.mSingleton.isInMultiWindowMode();
+            int swDp = getResources().getConfiguration().smallestScreenWidthDp;
+            if (shouldBypassOrientationSkip(Build.VERSION.SDK_INT, inMultiWindow, swDp, width, height)) {
+                Log.v("SDL", "Bypassing orientation skip (swDp=" + swDp + ", multiWindow=" + inMultiWindow + ").");
+                skip = false;
+            }
+        }
+        return skip;
+    }
+
     // Called when the surface is resized
     @Override
     public void surfaceChanged(SurfaceHolder holder,
@@ -121,11 +196,12 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         int nDeviceWidth = width;
         int nDeviceHeight = height;
         float density = 1.0f;
+        Display activeDisplay = getCurrentDisplay();
         try
         {
-            if (Build.VERSION.SDK_INT >= 17 /* Android 4.2 (JELLY_BEAN_MR1) */) {
+            if (Build.VERSION.SDK_INT >= 17 /* Android 4.2 (JELLY_BEAN_MR1) */ && activeDisplay != null) {
                 DisplayMetrics realMetrics = new DisplayMetrics();
-                mDisplay.getRealMetrics( realMetrics );
+                activeDisplay.getRealMetrics( realMetrics );
                 nDeviceWidth = realMetrics.widthPixels;
                 nDeviceHeight = realMetrics.heightPixels;
                 // Use densityDpi instead of density to more closely match what the UI scale is
@@ -139,47 +215,7 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
             SDLActivity.getContext().notifyAll();
         }
 
-        // Prevent a screen distortion glitch,
-        // for instance when the device is in Landscape and a Portrait App is resumed.
-        boolean skip = false;
-        int requestedOrientation = SDLActivity.mSingleton.getRequestedOrientation();
-
-        if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT) {
-            if (mWidth > mHeight) {
-               skip = true;
-            }
-        } else if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) {
-            if (mWidth < mHeight) {
-               skip = true;
-            }
-        }
-
-        // Special Patch for Square Resolution: Black Berry Passport
-        if (skip) {
-           double min = Math.min(mWidth, mHeight);
-           double max = Math.max(mWidth, mHeight);
-
-           if (max / min < 1.20) {
-              Log.v("SDL", "Don't skip on such aspect-ratio. Could be a square resolution.");
-              skip = false;
-           }
-        }
-
-        // Only bypass orientation skip on Android 7+ when actually in multi-window mode;
-        // otherwise transient portrait surfaceChanged during resume triggers a spurious Device Reset.
-        if (skip && Build.VERSION.SDK_INT >= 24 /* Android 7.0 (N) */) {
-            if (SDLActivity.mSingleton != null && SDLActivity.mSingleton.isInMultiWindowMode()) {
-                skip = false;
-            }
-        }
-
-        if (skip) {
+        if (shouldSkipSurfaceChange(width, height)) {
            Log.v("SDL", "Skip .. Surface is not ready.");
            mIsSurfaceReady = false;
            return;
@@ -187,7 +223,8 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
 
         Log.v("SDL", "Window size: " + width + "x" + height);
         Log.v("SDL", "Device size: " + nDeviceWidth + "x" + nDeviceHeight);
-        SDLActivity.nativeSetScreenResolution(width, height, nDeviceWidth, nDeviceHeight, density, mDisplay.getRefreshRate());
+        float refreshRate = activeDisplay != null ? activeDisplay.getRefreshRate() : 60.0f;
+        SDLActivity.nativeSetScreenResolution(width, height, nDeviceWidth, nDeviceHeight, density, refreshRate);
         SDLActivity.onNativeResize();
 
         /* If the surface has been previously destroyed by onNativeSurfaceDestroyed, recreate it here */
@@ -341,7 +378,9 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
             int newRotation;
 
             float x, y;
-            switch (mDisplay.getRotation()) {
+            Display activeDisplay = getCurrentDisplay();
+            int rotation = activeDisplay != null ? activeDisplay.getRotation() : Surface.ROTATION_0;
+            switch (rotation) {
                 case Surface.ROTATION_0:
                 default:
                     x = event.values[0];

@@ -1,0 +1,50 @@
+diff --git a/src/video/android/SDL_androidgl.c b/src/video/android/SDL_androidgl.c
+index fc817b7..3327049 100644
+--- a/src/video/android/SDL_androidgl.c
++++ b/src/video/android/SDL_androidgl.c
+@@ -42,6 +42,7 @@ typedef bool (*OSMesaInitFn)(ANativeWindow *);
+ typedef void (*OSMesaSwapBuffersFn)(void);
+ typedef SDL_FunctionPointer (*OSMesaGetProcAddressFn)(const char *);
+ typedef int (*TmlSwappyGlInitFn)(void *);
++typedef int (*TmlSwappyGlCanSwapFn)(void);
+ typedef int (*TmlSwappyGlSwapFn)(void *, void *, void *);
+ typedef void (*TmlSwappyGlSetBypassedFn)(int);
+ typedef void (*TmlSwappyGlDestroyFn)(void);
+@@ -50,6 +51,7 @@ typedef struct AndroidSwappyGLBridge
+ {
+     bool resolved;
+     TmlSwappyGlInitFn init;
++    TmlSwappyGlCanSwapFn canSwap;
+     TmlSwappyGlSwapFn swap;
+     TmlSwappyGlSetBypassedFn setGlBypassed;
+     TmlSwappyGlDestroyFn destroy;
+@@ -110,6 +112,7 @@ static const AndroidSwappyGLBridge *Android_GetSwappyGLBridge(void)
+             void *main_lib = Android_GetMainLibrary();
+             if (main_lib) {
+                 bridge.init = (TmlSwappyGlInitFn)dlsym(main_lib, "tml_swappy_gl_init");
++                bridge.canSwap = (TmlSwappyGlCanSwapFn)dlsym(main_lib, "tml_swappy_gl_can_swap");
+                 bridge.swap = (TmlSwappyGlSwapFn)dlsym(main_lib, "tml_swappy_gl_swap");
+                 bridge.setGlBypassed = (TmlSwappyGlSetBypassedFn)dlsym(main_lib, "tml_swappy_gl_set_bypassed");
+                 bridge.destroy = (TmlSwappyGlDestroyFn)dlsym(main_lib, "tml_swappy_gl_destroy");
+@@ -312,15 +315,19 @@ bool Android_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
+         }
+         const AndroidSwappyGLBridge *swappy = is_custom_egl ? NULL : Android_GetSwappyGLBridge();
+         int swappy_rc = 0;
+-        const bool can_use_swappy = swappy && _this->egl_data && window && window->internal &&
++        const bool sdl_can_use_swappy = swappy && _this->egl_data && window && window->internal &&
+             !window->internal->backup_done &&
+             window->internal->native_window != NULL &&
+             _this->egl_data->egl_swapinterval != 0 &&
+             _this->egl_data->egl_display != EGL_NO_DISPLAY &&
+             window->internal->egl_surface != EGL_NO_SURFACE;
+         if (swappy && swappy->setGlBypassed) {
+-            swappy->setGlBypassed(can_use_swappy ? 0 : 1);
++            swappy->setGlBypassed(sdl_can_use_swappy ? 0 : 1);
+         }
++        // Skip ActivityMutex unlock/relock and ANativeWindow refcount churn when SwappyGL is
++        // disabled, paused, unavailable, or tripped into EGL fallback.
++        const bool can_use_swappy = sdl_can_use_swappy &&
++            (!swappy->canSwap || swappy->canSwap() != 0);
+         if (can_use_swappy) {
+             EGLDisplay display = _this->egl_data->egl_display;
+             EGLSurface surface = window->internal->egl_surface;

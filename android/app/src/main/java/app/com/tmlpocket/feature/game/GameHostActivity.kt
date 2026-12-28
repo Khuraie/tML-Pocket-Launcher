@@ -250,6 +250,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private var lastImeCoverage = 0f
     private var highRefreshRateEnabled: Boolean? = null
     private var cachedGameFrameRateCap: Int? = null
+    private var cachedSwappyEnabled: Boolean? = null
     private val editorRejoin = object : BroadcastReceiver() {
         override fun onReceive(context: Context, request: Intent) {
             if (isFinishing || failed || !bridgeAttached) return
@@ -332,6 +333,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         val wantHighRefresh = preferences.optBoolean("highRefreshRate", true).also {
             highRefreshRateEnabled = it
         }
+        cachedGameFrameRateCap = preferences.optInt("gameFrameRateCap", 60)
+        cachedSwappyEnabled = preferences.optBoolean("swappyEnabled", true)
         if (wantHighRefresh) {
             gameSurface.holder.addCallback(object : android.view.SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: android.view.SurfaceHolder) = requestHighRefresh()
@@ -980,6 +983,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         bootMusicPlayer?.resume()
         modReloadOverlay?.resumeMusic()
         sdlOnResume()
+        if (!sdlLoadFailed()) sdlSurface()?.visibility = View.VISIBLE
         viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         enterImmersiveMode()
         app.com.tmlpocket.feature.renderers.TurnipDriver.onActivityResumed()
@@ -1002,6 +1006,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             enterImmersiveMode()
             val wantHighRefresh = highRefreshRateEnabled ?: LauncherSettings(this).read().let { prefs ->
                 cachedGameFrameRateCap = prefs.optInt("gameFrameRateCap", 60)
+                cachedSwappyEnabled = prefs.optBoolean("swappyEnabled", true)
                 prefs.optBoolean("highRefreshRate", true).also { highRefreshRateEnabled = it }
             }
             if (sdlSurface() != null && wantHighRefresh) requestHighRefresh()
@@ -1013,14 +1018,21 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     @Suppress("DEPRECATION")
     private fun requestHighRefresh() {
         runCatching {
-            val display = windowManager.defaultDisplay
-            val current = display.mode
-            val sameResolution = display.supportedModes.filter {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= 30) {
+                sdlSurface()?.display ?: display ?: windowManager.defaultDisplay
+            } else {
+                windowManager.defaultDisplay
+            }
+            val current = activeDisplay.mode
+            val sameResolution = activeDisplay.supportedModes.filter {
                 it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
             }
-            val frameCap = cachedGameFrameRateCap ?: LauncherSettings(this).read().optInt("gameFrameRateCap", 60).also {
-                cachedGameFrameRateCap = it
+            val frameCap = cachedGameFrameRateCap ?: LauncherSettings(this).read().let { prefs ->
+                cachedSwappyEnabled = prefs.optBoolean("swappyEnabled", true)
+                prefs.optInt("gameFrameRateCap", 60).also { cachedGameFrameRateCap = it }
             }
+            val swappyEnabled = cachedSwappyEnabled ?: LauncherSettings(this).read()
+                .optBoolean("swappyEnabled", true).also { cachedSwappyEnabled = it }
             val preferredRate = selectPreferredRefreshRate(sameResolution.map { it.refreshRate }, frameCap) ?: return
             val best = sameResolution.minByOrNull { kotlin.math.abs(it.refreshRate - preferredRate) } ?: return
             val params = window.attributes
@@ -1029,16 +1041,20 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 params.preferredRefreshRate = best.refreshRate
                 window.attributes = params
             }
-            val surface = org.libsdl.app.SDLActivity.getNativeSurface() ?: return
-            val compatibility = if (GameRuntime.isHyperOs())
-                android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
-            else
-                android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
-            if (surface.isValid && Build.VERSION.SDK_INT >= 31)
-                surface.setFrameRate(best.refreshRate, compatibility, android.view.Surface.CHANGE_FRAME_RATE_ALWAYS)
-            else if (surface.isValid && Build.VERSION.SDK_INT >= 30)
-                surface.setFrameRate(best.refreshRate, compatibility)
-            Log.i(TAG, "Game display requested=${best.refreshRate} Hz (cap=$frameCap, hyperOs=${GameRuntime.isHyperOs()}) observed=${display.refreshRate} Hz")
+            val hyperOs = GameRuntime.isHyperOs()
+            val surface = org.libsdl.app.SDLActivity.getNativeSurface()
+            val applySurfaceRate = shouldApplySurfaceFrameRateOverride(frameCap, best.refreshRate, swappyEnabled, hyperOs)
+            if (surface != null && surface.isValid && applySurfaceRate) {
+                val compatibility = if (hyperOs)
+                    android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                else
+                    android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                if (Build.VERSION.SDK_INT >= 31)
+                    surface.setFrameRate(best.refreshRate, compatibility, android.view.Surface.CHANGE_FRAME_RATE_ALWAYS)
+                else if (Build.VERSION.SDK_INT >= 30)
+                    surface.setFrameRate(best.refreshRate, compatibility)
+            }
+            Log.i(TAG, "Game display requested=${best.refreshRate} Hz (cap=$frameCap, swappy=$swappyEnabled, surfaceRate=$applySurfaceRate, hyperOs=$hyperOs) observed=${activeDisplay.refreshRate} Hz")
         }.onFailure { Log.w(TAG, "Game refresh rate request failed", it) }
     }
 
@@ -1477,5 +1493,17 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 exact ?: harmonic ?: rates.maxOrNull()
             }
         }
+
+        /**
+         * Avoid fighting Swappy's own ANativeWindow_setFrameRate on LTPO displays when a
+         * lower FPS cap (e.g. 60 FPS) runs on a 120 Hz mode. HyperOS still requires explicit
+         * FIXED_SOURCE surface frame rate overrides to bypass Joyose 60 Hz throttling.
+         */
+        internal fun shouldApplySurfaceFrameRateOverride(
+            frameCap: Int,
+            requestedHz: Float,
+            swappyEnabled: Boolean,
+            hyperOs: Boolean,
+        ): Boolean = frameCap <= 0 || !swappyEnabled || hyperOs || requestedHz <= frameCap.toFloat() + 1.5f
     }
 }

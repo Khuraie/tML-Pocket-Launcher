@@ -93,8 +93,11 @@ internal object CrashDiagnostics {
                     important.containsMatchIn(message)) {
                     if (failures.size < 48) failures.addLast(entry)
                 }
-                if (tag in setOf("tMLPocketCoreClr", "tMLPocketStatus", "SDL", "DOTNET", "FNA3D", "app_process64", "AndroidRuntime") ||
-                    level in listOf("E", "F", "A")) {
+                if (tag in setOf(
+                        "tMLPocketCoreClr", "tMLPocketStatus", "tMLPocketTurnip", "tMLPocketAdpf",
+                        "tMLPocketNative", "GpuClockPin", "Android_GLES", "Swappy",
+                        "SDL", "DOTNET", "FNA3D", "app_process64", "AndroidRuntime"
+                    ) || level in listOf("E", "F", "A")) {
                     if ("fna-touch: polls=" in message) continue
                     if (latest.size == 40) latest.removeFirst()
                     latest.addLast(entry)

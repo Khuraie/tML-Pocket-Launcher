@@ -34,6 +34,9 @@ object NativeCoreClr {
     external fun nativeStartGameLog(path: String, diagnose: Boolean): Boolean
 
     @JvmStatic
+    external fun nativeAppendGameLog(source: String, message: String)
+
+    @JvmStatic
     external fun nativeRegisterBridgeActivity(activity: android.app.Activity)
 
     @JvmStatic
