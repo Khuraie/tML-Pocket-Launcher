@@ -60,7 +60,7 @@ jobs:
           AVAIL="$("${SDKMANAGER}" --channel=3 --list 2>/dev/null || true)"
           pick_pkg() { echo "${AVAIL}" | awk '{print $1}' | grep -E "$1" | sort -V | tail -n 1 || true; }
           PKGS=()
-          for p in '^platforms;android-37(\.0)?$' '^build-tools;37\.' '^cmake;(3\.28\.3|3\.31\.6|3\.22\.1)$' '^ndk;30\.0\.14904198$'; do
+          for p in '^platforms;android-37(\.0)?$' '^build-tools;37\.' '^cmake;3\.28\.3$' '^ndk;30\.0\.14904198$'; do
             M="$(pick_pkg "$p")"; [ -n "$M" ] && PKGS+=("$M")
           done
           echo "Installing: ${PKGS[*]}"
