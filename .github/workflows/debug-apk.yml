@@ -34,10 +34,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/powershell_7.4.6-1.deb_amd64.deb -o /tmp/powershell.deb
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq /tmp/powershell.deb
-          sudo ln -sf /usr/bin/pwsh /usr/local/bin/powershell
+          curl -fsSL https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/powershell-7.7.1-linux-x64.tar.gz -o /tmp/pwsh.tgz
+          sudo mkdir -p /opt/microsoft/powershell/7
+          sudo tar -xzf /tmp/pwsh.tgz -C /opt/microsoft/powershell/7
+          sudo chmod +x /opt/microsoft/powershell/7/pwsh
+          sudo ln -sf /opt/microsoft/powershell/7/pwsh /usr/local/bin/powershell
           powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
 
       - name: Install Android SDK, NDK, and CMake
