@@ -27,6 +27,16 @@ configure_file("${LIBS_DIR}/FNA3D/${mojo_source}" "${fna_overlay}/${mojo_source}
 get_target_property(mojo_sources mojoshader SOURCES)
 list(REMOVE_ITEM mojo_sources "${mojo_source}")
 list(APPEND mojo_sources "${fna_overlay}/${mojo_source}")
+# GLSL ES requires an explicit precision for sampler3D (Stellamod ps_s3 crash).
+set(mojo_profile_source MojoShader/profiles/mojoshader_profile_glsl.c)
+configure_file("${LIBS_DIR}/FNA3D/${mojo_profile_source}" "${fna_overlay}/${mojo_profile_source}" COPYONLY)
+file(READ "${fna_overlay}/${mojo_profile_source}" mojo_profile_text)
+set(gles3_anchor "#define texture2DRectLod textureLod\");\n        // highp float for all shaders\n        output_line(ctx, \"precision highp float;\");\n        output_line(ctx, \"precision mediump int;\");")
+set(gles3_replacement "${gles3_anchor}\n        output_line(ctx, \"precision highp sampler3D;\");")
+string(REPLACE "${gles3_anchor}" "${gles3_replacement}" mojo_profile_text "${mojo_profile_text}")
+file(WRITE "${fna_overlay}/${mojo_profile_source}" "${mojo_profile_text}")
+list(REMOVE_ITEM mojo_sources "${mojo_profile_source}")
+list(APPEND mojo_sources "${fna_overlay}/${mojo_profile_source}")
 set_property(TARGET mojoshader PROPERTY SOURCES "${mojo_sources}")
 execute_process(
     COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${fna_patch}" "${gles_patch}" "${astc_patch}"
