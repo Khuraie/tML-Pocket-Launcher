@@ -1,0 +1,80 @@
+name: Build Debug APK (GLES3 sampler3D fix)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: android/gradle/libs.versions.toml
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Android SDK, NDK, and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          AVAIL="$("${SDKMANAGER}" --channel=3 --list 2>/dev/null || true)"
+          pick_pkg() { echo "${AVAIL}" | awk '{print $1}' | grep -E "$1" | sort -V | tail -n 1 || true; }
+          PKGS=()
+          for p in '^platforms;android-37(\.0)?$' '^build-tools;37\.' '^cmake;(3\.28\.3|3\.31\.6|3\.22\.1)$' '^ndk;30\.0\.14904198$'; do
+            M="$(pick_pkg "$p")"; [ -n "$M" ] && PKGS+=("$M")
+          done
+          echo "Installing: ${PKGS[*]}"
+          (yes || true) | "${SDKMANAGER}" --channel=3 "${PKGS[@]}"
+          (yes || true) | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+
+      - name: Download tModLoader compile references
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/tml-ref"
+          curl -fSL "https://github.com/tModLoader/tModLoader/releases/download/v2026.10.3.1/tModLoader.zip" -o "${RUNNER_TEMP}/tModLoader.zip"
+          unzip -q "${RUNNER_TEMP}/tModLoader.zip" -d "${RUNNER_TEMP}/tml-ref"
+
+      - name: Build arm64 debug APK
+        env:
+          TML_REFERENCE_ROOT: ${{ runner.temp }}/tml-ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          cd android
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Publish temporary public APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find android/app/build/outputs/apk -type f -name '*arm64-v8a*.apk' | head -n 1)"
+          test -n "$APK"
+          ls -lh "$APK"
+          gh release delete temp-launcher-debug --yes || true
+          gh release create temp-launcher-debug "$APK" \
+            --title 'Temporary: tMLP launcher with GLES3 sampler3D fix' \
+            --notes 'Debug arm64 APK built from ItzOliverGuys/Rework-tML-Pocket-Launcher (fix(renderer): declare sampler3D precision for GLES3).' \
+            --prerelease
