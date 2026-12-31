@@ -30,6 +30,16 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Node shims for PowerShell build scripts
+        shell: bash
+        run: |
+          sudo ln -sf "$(command -v node)" /usr/local/bin/node.exe
+          sudo ln -sf "$(command -v npm)" /usr/local/bin/npm.cmd
+
       - name: Install PowerShell 7 (Khuraie build scripts)
         shell: bash
         run: |
